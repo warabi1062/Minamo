@@ -322,7 +322,9 @@ private struct NodeView: View {
 
     private var sockets: some View {
         ZStack(alignment: .topLeading) {
-            if let point = layout.outputSocket { dot(point, isFilled: true) }
+            if let point = layout.outputSocket {
+                dot(point, isFilled: studio.document.currentScene.graph.links.contains { $0.from == node.id })
+            }
             ForEach(layout.inputSockets, id: \.socket) { socket, point in
                 dot(point, isFilled: node.inputs.indices.contains(socket.index) && node.inputs[socket.index] != nil)
             }
