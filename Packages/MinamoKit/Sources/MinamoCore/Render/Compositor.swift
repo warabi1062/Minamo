@@ -185,7 +185,7 @@ final class Compositor {
             var layers: [Layer] = []
             for case let input? in node.inputs { draw(input, in: &frame).map { layers.append($0) } }
             layer = merge(layers, in: frame)
-        case .output:
+        case .output, .value:
             layer = nil
         }
         frame.finished[id] = .some(layer)
@@ -221,6 +221,7 @@ final class Compositor {
         guard var layer = node.mainInput.flatMap({ draw($0, in: &frame) }) else { return nil }
         guard let instance, !node.isMuted, let filter = library.compiled(instance.file) else { return layer }
         let definition = filter.definition
+        let settings = frame.graph.values(of: instance, at: node)
         let input = layer.texture
 
         var textures = [input]
@@ -231,13 +232,13 @@ final class Compositor {
         }
 
         // 重ね終わった絵は、出力の大きさを保つ
-        let padding = layer.isCanvas ? 0 : definition.paddingPixels(values: instance.values)
+        let padding = layer.isCanvas ? 0 : definition.paddingPixels(values: settings)
         guard let target = makeTexture(width: input.width + padding * 2, height: input.height + padding * 2)
         else { return layer }
 
         var uniforms = FilterUniforms(
             width: Float(input.width), height: Float(input.height), padding: Float(padding), time: Float(frame.time))
-        var values = definition.parameters.map { Float($0.value(in: instance.values)) }
+        var values = definition.parameters.map { Float($0.value(in: settings)) }
         if values.isEmpty { values = [0] }
         encode(filter.pipeline, into: target, textures: textures, commands: frame.commands) {
             $0.setFragmentBytes(&uniforms, length: MemoryLayout<FilterUniforms>.size, index: 0)

@@ -63,12 +63,13 @@ struct NodeEditor: View {
             if !studio.document.filters.isEmpty {
                 Menu("既存のフィルターと設定を共有") {
                     ForEach(studio.document.filters) { filter in
-                        Button(studio.filterTitle(filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
+                        Button(studio.sharedFilterTitle(filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
                     }
                 }
             }
         }
         Section("合成") { Button("レイヤー合成") { add { studio.insertNode(.merge) } } }
+        Section("数値") { Button("値") { add { studio.addValue() } } }
         Divider()
         Button("フィルターを新しく作る…") { studio.createFilter() }
         Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
@@ -93,7 +94,7 @@ struct NodeEditor: View {
             ForEach(layouts, id: \.node.id) { layout in
                 let origin = state.toView(layout.frame.origin)
                 NodeView(studio: studio, layout: layout, zoom: state.zoom, isUsed: used.contains(layout.node.id),
-                         movingInput: state.movingInput.flatMap { $0.node == layout.node.id ? $0.index : nil })
+                         movingInput: state.movingInput.flatMap { $0.node == layout.node.id ? $0.port : nil })
                     .offset(x: origin.x, y: origin.y)
             }
             Canvas { context, _ in drawOverlay(context, layouts) }.allowsHitTesting(false)
@@ -134,7 +135,7 @@ struct NodeEditor: View {
         for link in graph.links {
             // 引き直している線は、マウスの先に描く
             if let pending = state.pending, pending.from != nil, pending.socket == link.to { continue }
-            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index)
+            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.point(of: link.to)
             else { continue }
             let path = LinkCurve(start: state.toView(start), end: state.toView(end)).path
             let isTarget = state.insertionTarget == link || studio.selectedLink == link
@@ -150,7 +151,7 @@ struct NodeEditor: View {
             let curve = if let from = pending.from {
                 point(from)?.outputSocket.map { LinkCurve(start: state.toView($0), end: end) }
             } else {
-                pending.socket.flatMap { point($0.node)?.inputSocket($0.index) }.map { LinkCurve(start: end, end: state.toView($0)) }
+                pending.socket.flatMap { point($0.node)?.point(of: $0) }.map { LinkCurve(start: end, end: state.toView($0)) }
             }
             if let curve { context.stroke(curve.path, with: .color(.accentColor), lineWidth: 2.5) }
         }
@@ -192,7 +193,7 @@ private struct NodeView: View {
     let layout: NodeLayout
     let zoom: CGFloat
     let isUsed: Bool
-    let movingInput: Int?
+    let movingInput: InputSocket.Port?
 
     private var node: Node { layout.node }
     private var isSelected: Bool { studio.selectedNodeIDs.contains(node.id) }
@@ -234,7 +235,7 @@ private struct NodeView: View {
                 Image(systemName: item.isLocked ? "lock.fill" : "lock.open").opacity(item.isLocked ? 1 : 0.5)
                     .frame(width: (NodeLayout.lockWidth - 5) * zoom)
             }
-            if node.kind != .output {
+            if node.hasImageOutput {
                 Image(systemName: isOff ? "eye.slash" : "eye").frame(width: (NodeLayout.muteWidth - 10) * zoom)
             }
         }
@@ -250,6 +251,7 @@ private struct NodeView: View {
         case .filter: "camera.filters"
         case .merge: "square.3.layers.3d"
         case .output: "video"
+        case .value: "number"
         }
     }
 
@@ -259,6 +261,7 @@ private struct NodeView: View {
         case .filter: Color(red: 0.36, green: 0.31, blue: 0.58)
         case .merge: Color(red: 0.27, green: 0.38, blue: 0.55)
         case .output: Color(red: 0.55, green: 0.25, blue: 0.27)
+        case .value: Color(white: 0.38)
         }
     }
 
@@ -272,7 +275,8 @@ private struct NodeView: View {
                 .foregroundStyle(.orange).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
         case .setting(let setting): settingBar(setting)
-        case .parameter(let parameter): valueBar(parameter)
+        case .parameter(let parameter): parameterBar(parameter)
+        case .value(let text): valueBar("", text, ratio: 0)
         case .input(let index, let label):
             HStack(spacing: 4 * zoom) {
                 Text(label).lineLimit(1).truncationMode(.middle)
@@ -282,7 +286,7 @@ private struct NodeView: View {
                 }
             }
             .padding(.horizontal, 12 * zoom).frame(maxHeight: .infinity)
-            .background(Color.accentColor.opacity(movingInput == index ? 0.25 : 0))
+            .background(Color.accentColor.opacity(movingInput == .image(index) ? 0.25 : 0))
         }
     }
 
@@ -326,14 +330,30 @@ private struct NodeView: View {
         .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
     }
 
+    /// 「値」をつないだ設定は、ここでは変えられないので、枠をなくして数だけを見せる。
+    @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter) -> some View {
+        let graph = studio.document.currentScene.graph
+        let filter = node.filterID.flatMap { studio.document.filter($0) }
+        let value = parameter.value(in: filter.map { graph.values(of: $0, at: node) } ?? [:])
+        let text = value.formatted(parameter.format)
+        if node.valueInputs[parameter.name] != nil {
+            HStack(spacing: 4 * zoom) {
+                Text(parameter.label).lineLimit(1)
+                Spacer(minLength: 0)
+                Text(text).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 17 * zoom)
+        } else {
+            valueBar(parameter.label, text, ratio: (value - parameter.minimum) / (parameter.maximum - parameter.minimum))
+        }
+    }
+
     /// Blender と同じ、横にドラッグして変える値。
-    private func valueBar(_ parameter: FilterDefinition.Parameter) -> some View {
-        let value = parameter.value(in: node.filterID.flatMap { studio.document.filter($0) }?.values ?? [:])
-        let ratio = (value - parameter.minimum) / (parameter.maximum - parameter.minimum)
-        return HStack(spacing: 4 * zoom) {
-            Text(parameter.label).lineLimit(1)
+    private func valueBar(_ label: String, _ text: String, ratio: Double) -> some View {
+        HStack(spacing: 4 * zoom) {
+            Text(label).lineLimit(1)
             Spacer(minLength: 0)
-            Text(value, format: parameter.format).monospacedDigit()
+            Text(text).monospacedDigit()
         }
         .padding(.horizontal, 7 * zoom)
         .frame(maxHeight: .infinity)
@@ -346,20 +366,23 @@ private struct NodeView: View {
     }
 
     private var sockets: some View {
-        ZStack(alignment: .topLeading) {
+        let graph = studio.document.currentScene.graph
+        return ZStack(alignment: .topLeading) {
             if let point = layout.outputSocket {
-                dot(point, isFilled: studio.document.currentScene.graph.links.contains { $0.from == node.id })
+                dot(point, isValue: node.value != nil, isFilled: graph.links.contains { $0.from == node.id })
             }
             ForEach(layout.inputSockets, id: \.socket) { socket, point in
-                dot(point, isFilled: node.inputs.indices.contains(socket.index) && node.inputs[socket.index] != nil)
+                dot(point, isValue: socket.isValue, isFilled: graph.source(of: socket) != nil)
             }
         }
     }
 
-    private func dot(_ point: CGPoint, isFilled: Bool) -> some View {
+    /// 同じ色の●どうしをつなげる。映像は黄色、数は灰色
+    private func dot(_ point: CGPoint, isValue: Bool, isFilled: Bool) -> some View {
         let size = 11 * zoom
-        return Circle().fill(isFilled ? Color.yellow : Color(nsColor: Theme.node))
-            .overlay { Circle().strokeBorder(isFilled ? .black.opacity(0.5) : Color.yellow, lineWidth: 1.5 * zoom) }
+        let color = isValue ? Color(white: 0.6) : .yellow
+        return Circle().fill(isFilled ? color : Color(nsColor: Theme.node))
+            .overlay { Circle().strokeBorder(isFilled ? .black.opacity(0.5) : color, lineWidth: 1.5 * zoom) }
             .frame(width: size, height: size)
             .offset(x: (point.x - node.x) * zoom - size / 2, y: (point.y - node.y) * zoom - size / 2)
     }
@@ -369,9 +392,9 @@ private struct NodeView: View {
 private struct NodeHelp: View {
     private let rows = [
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
-        ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
+        ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」をつないで変える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
-        ("ソースの名前をダブルクリック", "名前を変更"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
+        ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),
         ("M", "オン・オフ"), ("X・Delete", "削除"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
     ]
@@ -387,8 +410,10 @@ private struct NodeHelp: View {
 }
 
 extension FilterDefinition.Parameter {
+    static let coarseSpan: Double = 20
+
     /// 範囲が広い項目は、小数を出さない
     var format: FloatingPointFormatStyle<Double> {
-        .number.precision(.fractionLength(maximum - minimum > 20 ? 0 : 2))
+        .number.precision(.fractionLength(maximum - minimum > Self.coarseSpan ? 0 : 2))
     }
 }

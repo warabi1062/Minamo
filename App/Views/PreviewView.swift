@@ -273,7 +273,7 @@ extension NSMenu {
         order.autoenablesItems = false
         for move in LayerMove.allCases {
             let entry = ClosureMenuItem(title: move.label) { studio.document.moveItem(item.id, move) }
-            entry.isEnabled = layer.map { move.target(from: $0.socket.index, count: $0.count) != $0.socket.index } ?? false
+            entry.isEnabled = layer.map { move.target(from: $0.index, count: $0.count) != $0.index } ?? false
             order.addItem(entry)
         }
         let holder = NSMenuItem(title: "重なりの順", action: nil, keyEquivalent: "")

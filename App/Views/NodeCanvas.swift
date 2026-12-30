@@ -32,8 +32,9 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         /// Option を押して、ノードを線から外そうとしている
         case detach(start: CGPoint, clicked: UUID)
         case link
-        case reorder(InputSocket)
-        case value(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
+        case reorder(UUID, index: Int)
+        case parameter(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
+        case value(UUID, start: CGPoint, value: Double)
     }
 
     init(studio: Studio, state: NodeEditorState) {
@@ -65,8 +66,10 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case lock(UUID)
         case name(UUID, CGRect)
         /// 「レイヤー合成」の、上下に動かせる入力の行
-        case entry(InputSocket)
+        case entry(UUID, index: Int)
         case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
+        /// 「値」ノードの数
+        case value(UUID, Double, CGRect)
         case setting(UUID, NodeLayout.SourceSetting, CGRect)
         case message(UUID, String, CGRect)
         case node(UUID)
@@ -75,8 +78,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         var node: UUID? {
             switch self {
             case .output(let id), .mute(let id), .shared(let id), .lock(let id), .name(let id, _), .setting(let id, _, _),
-                 .message(let id, _, _), .node(let id): id
-            case .input(let socket), .entry(let socket): socket.node
+                 .message(let id, _, _), .value(let id, _, _), .entry(let id, _), .node(let id): id
+            case .input(let socket): socket.node
             case .parameter(let layout, _, _): layout.node.id
             case .link: nil
             }
@@ -100,12 +103,14 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 let frame = layout.frame(ofRow: index).insetBy(dx: 10, dy: 0)
                 guard frame.contains(point) else { continue }
                 switch row {
-                case .parameter(let parameter): return .parameter(layout, parameter, frame)
+                case .parameter(let parameter) where layout.node.valueInputs[parameter.name] == nil:
+                    return .parameter(layout, parameter, frame)
+                case .value: return layout.node.value.map { .value(layout.node.id, $0, frame) }
                 case .setting(let setting): return .setting(layout.node.id, setting, frame)
                 case .message(let text): return .message(layout.node.id, text, frame)
                 case .input(let index, _) where layout.node.kind == .merge && layout.node.inputs.indices.contains(index):
-                    return .entry(InputSocket(node: layout.node.id, index: index))
-                case .output, .input: break
+                    return .entry(layout.node.id, index: index)
+                case .output, .input, .parameter: break
                 }
             }
             return .node(layout.node.id)
@@ -117,7 +122,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     private func link(at point: CGPoint) -> NodeLink? {
         let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
         return graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
-            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index)
+            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.point(of: link.to)
             else { return nil }
             let distance = LinkCurve(start: state.toView(start), end: state.toView(end)).distance(to: point)
             return distance <= Self.linkReach ? (link, distance) : nil
@@ -125,11 +130,13 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         .min { $0.distance < $1.distance }?.link
     }
 
-    /// 線を離せる入口。ノードの上ならどこで離しても、いちばん近い入口につなぐ。
-    private func dropSocket(_ point: CGPoint) -> InputSocket? {
+    /// `from` から引いた線を離せる入口。ノードの上ならどこで離しても、同じ種類のいちばん近い入口につなぐ。
+    private func dropSocket(_ point: CGPoint, from: UUID) -> InputSocket? {
+        let isValue = graph[from]?.value != nil
         let reach = Self.socketReach * 1.5 / max(state.zoom, 0.5)
         for layout in studio.nodeLayouts.reversed() where layout.frame.insetBy(dx: -reach, dy: 0).contains(point) {
-            if let nearest = layout.inputSockets.min(by: { $0.point.distance(to: point) < $1.point.distance(to: point) }) {
+            let sockets = layout.inputSockets.filter { $0.socket.isValue == isValue }
+            if let nearest = sockets.min(by: { $0.point.distance(to: point) < $1.point.distance(to: point) }) {
                 return nearest.socket
             }
         }
@@ -160,17 +167,15 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             state.pending = .init(from: id, socket: nil, end: point)
             drag = .link
         case .input(let socket):
-            let inputs = graph[socket.node]?.inputs ?? []
-            let from = inputs.indices.contains(socket.index) ? inputs[socket.index] : nil
-            state.pending = .init(from: from, socket: socket, end: point)
+            state.pending = .init(from: graph.source(of: socket), socket: socket, end: point)
             drag = .link
         case .mute(let id): studio.toggleMute([id])
         case .shared(let id): showSharedMenu(id, at: view)
         case .lock(let id): studio.toggleLock(id)
-        case .entry(let socket):
-            studio.selectedNodeIDs = [socket.node]
-            drag = .reorder(socket)
-            state.movingInput = socket
+        case .entry(let id, let index):
+            studio.selectedNodeIDs = [id]
+            drag = .reorder(id, index: index)
+            state.movingInput = InputSocket(node: id, index: index)
         case .setting(let id, let setting, let frame):
             studio.selectedNodeIDs = [id]
             change(setting, of: id, frame: state.toView(frame))
@@ -184,7 +189,14 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 editValue(parameter, filter: filter, frame: state.toView(frame))
                 return
             }
-            drag = .value(parameter, filter: id, start: view, value: parameter.value(in: filter.values))
+            drag = .parameter(parameter, filter: id, start: view, value: parameter.value(in: filter.values))
+        case .value(let id, let value, let frame):
+            studio.selectedNodeIDs = [id]
+            if event.clickCount == 2 {
+                editNumber(value, label: "値", frame: state.toView(frame)) { [studio] in studio.document.updateValue(id, to: $0) }
+                return
+            }
+            drag = .value(id, start: view, value: value)
         case .name(let id, _) where event.clickCount == 2: editName(of: id)
         case .node(let id), .name(let id, _):
             if extends {
@@ -251,23 +263,28 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             state.insertionTarget = positions.count == 1 && !isDetaching ? linkUnder(clicked) : nil
             drag = .move(start: start, positions: positions, clicked: clicked, moved: true)
         case .link: state.pending?.end = point
-        case .reorder(let socket):
-            guard let index = studio.nodeLayouts.first(where: { $0.node.id == socket.node })?.inputIndex(atY: point.y),
-                  index != socket.index else { return }
-            studio.document.updateGraph { $0.moveInput(of: socket.node, from: socket.index, to: index) }
-            let moved = InputSocket(node: socket.node, index: index)
-            drag = .reorder(moved)
-            state.movingInput = moved
-        case .value(let parameter, let filter, let start, let value):
-            // Shift を押している間は細かく動く
-            let speed = event.modifierFlags.contains(.shift) ? 0.1 : 1
-            let range = parameter.maximum - parameter.minimum
-            let new = value + (view.x - start.x) / ((NodeLayout.width - 20) * state.zoom) * range * speed
+        case .reorder(let id, let old):
+            guard let index = studio.nodeLayouts.first(where: { $0.node.id == id })?.inputIndex(atY: point.y), index != old else { return }
+            studio.document.updateGraph { $0.moveInput(of: id, from: old, to: index) }
+            drag = .reorder(id, index: index)
+            state.movingInput = InputSocket(node: id, index: index)
+        case .parameter(let parameter, let filter, let start, let value):
+            let new = value + change(from: start, to: view, span: parameter.maximum - parameter.minimum, event)
             studio.document.updateFilter(filter) {
                 $0.values[parameter.name] = min(max(new, parameter.minimum), parameter.maximum)
             }
+        case .value(let id, let start, let value):
+            let new = value + change(from: start, to: view, span: studio.valueSpan(id), event)
+            // 画面に出る桁で止める
+            let scale: Double = (studio.isCoarseValue(id) ? 1 : 100) * (event.modifierFlags.contains(.shift) ? 10 : 1)
+            studio.document.updateValue(id, to: (new * scale).rounded() / scale)
         case .detach, nil: break
         }
+    }
+
+    /// 横にドラッグしたぶんの、数の変化。端から端までで `span` だけ動く。Shift を押している間は細かく動く。
+    private func change(from start: CGPoint, to end: CGPoint, span: Double, _ event: NSEvent) -> Double {
+        (end.x - start.x) / ((NodeLayout.width - 20) * state.zoom) * span * (event.modifierFlags.contains(.shift) ? 0.1 : 1)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -302,7 +319,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             }
             return
         }
-        if let socket = dropSocket(point), socket.node != from {
+        if let socket = dropSocket(point, from: from), socket.node != from {
             studio.document.updateGraph { $0.moveLink(from: from, at: pending.socket, to: socket) }
         } else if node(at: point) == nil {
             if let old = pending.socket {
@@ -320,7 +337,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
               !graph.links.contains(where: { $0.from == id }) else { return nil }
         let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
         let candidates = graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
-            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index),
+            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.point(of: link.to),
                   let distance = LinkCurve(start: start, end: end).distance(through: frame) else { return nil }
             var copy = graph
             return copy.insert(existing: node.id, into: link) ? (link, distance) : nil
@@ -428,23 +445,33 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     }
 
     private func editValue(_ parameter: FilterDefinition.Parameter, filter: FilterInstance, frame: CGRect) {
-        let value = parameter.value(in: filter.values).formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
-        edit(value, label: "\(parameter.label) の値", frame: frame, isNumber: true) { [studio] text in
-            // 全角で打っても読めるようにする
-            let text = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
-            guard let value = Double(text), value.isFinite else { return }
+        editNumber(parameter.value(in: filter.values), label: "\(parameter.label) の値", frame: frame) { [studio] value in
             studio.document.updateFilter(filter.id) {
                 $0.values[parameter.name] = min(max(value, parameter.minimum), parameter.maximum)
             }
         }
     }
 
+    private func editNumber(_ value: Double, label: String, frame: CGRect, onCommit: @escaping (Double) -> Void) {
+        let text = value.formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
+        edit(text, label: label, frame: frame, isNumber: true) { text in
+            // 全角で打っても読めるようにする
+            let text = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+            guard let value = Double(text), value.isFinite else { return }
+            onCommit(value)
+        }
+    }
+
     private func editName(of node: UUID) {
-        guard let source = graph[node]?.item.flatMap({ studio.document.source($0.sourceID) }),
-              let frame = studio.nodeLayouts.first(where: { $0.node.id == node })?.nameFrame else { return }
+        guard let layout = studio.nodeLayouts.first(where: { $0.node.id == node }), let frame = layout.nameFrame else { return }
         studio.selectedNodeIDs = [node]
-        edit(source.name, label: "ソースの名前", frame: state.toView(frame.insetBy(dx: 0, dy: 3)), isNumber: false) { [studio] name in
-            studio.document.updateSource(source.id) { $0.name = name }
+        let title = studio.title(of: layout.node)
+        edit(title, label: "ノードの名前", frame: state.toView(frame.insetBy(dx: 0, dy: 3)), isNumber: false) { [studio] name in
+            if let item = layout.node.item {
+                if !name.isEmpty { studio.document.updateSource(item.sourceID) { $0.name = name } }
+            } else {
+                studio.document.renameNode(node, to: name == studio.defaultTitle(of: layout.node) ? "" : name)
+            }
         }
     }
 
@@ -550,8 +577,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     }
 
     /// - Parameters:
-    ///   - from: このノードの映像を、足したノードにつなぐ
-    ///   - socket: 足したノードの映像を、ここにつなぐ
+    ///   - from: このノードの映像か数を、足したノードにつなぐ
+    ///   - socket: 足したノードの映像か数を、ここにつなぐ
     ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
     ///   - link: この線の途中に挟む
     private func addEntries(
@@ -561,6 +588,22 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
         let place = CGPoint(x: point.x - (socket == nil ? 0 : NodeLayout.width), y: point.y - NodeLayout.header / 2)
         var entries: [AddEntry] = []
+        if from == nil, previous == nil, link == nil, socket?.isValue != false {
+            entries.append(AddEntry(title: "値", section: .value, keyword: "value number") { [studio] in studio.addValue(at: place, to: socket) })
+        }
+        if socket?.isValue == true { return entries }
+        if let from, graph[from]?.value != nil {
+            // どの設定につなぐかまで選べるようにする
+            for entry in studio.filterEntries {
+                for parameter in entry.definition?.parameters ?? [] {
+                    entries.append(AddEntry(title: "\(entry.name) › \(parameter.label)", section: .filter, keyword: entry.id) { [studio] in
+                        let id = studio.addNode(.filter(file: entry.id), at: place)
+                        studio.document.updateGraph { $0.connect(from, to: InputSocket(node: id, parameter: parameter.name)) }
+                    })
+                }
+            }
+            return entries
+        }
         func addNode(_ title: String, _ section: AddEntry.Section, _ keyword: String, _ new: Studio.NewNode) {
             entries.append(AddEntry(title: title, section: section, keyword: keyword) { [studio] in
                 let id = studio.addNode(new, after: previous, at: place)
@@ -586,7 +629,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
         for entry in studio.filterEntries { addNode(entry.name, .filter, entry.id, .filter(file: entry.id)) }
         for filter in studio.document.filters {
-            addNode(studio.filterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
+            addNode(studio.sharedFilterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
         }
         addNode("レイヤー合成", .merge, "merge", .merge)
         return entries
@@ -628,12 +671,15 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case .link(let link):
             studio.selectedLink = link
             add("線を削除（X）") { [studio] in studio.removeSelection() }
-            // ノードの中央が線の上に来るようにする
-            menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
+            if !link.to.isValue {
+                // ノードの中央が線の上に来るようにする
+                menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
+            }
             return menu
         case .output(let node), .mute(let node), .shared(let node), .node(let node),
-             .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _): id = node
-        case .input(let socket), .entry(let socket): id = socket.node
+             .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _),
+             .value(let node, _, _), .entry(let node, _): id = node
+        case .input(let socket): id = socket.node
         case .parameter(let layout, let parameter, _):
             id = layout.node.id
             if let filter = layout.node.filterID {
@@ -646,15 +692,26 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if !studio.selectedNodeIDs.contains(id) { studio.selectedNodeIDs = [id] }
         guard let node = graph[id] else { return nil }
 
-        menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
-        guard node.kind != .output else { return menu }
-        menu.addItem(.separator())
-        let isOff = node.item.map { !$0.isVisible } ?? node.isMuted
-        add(isOff ? "オンにする（M）" : "オフにする（M）") { [studio] in studio.toggleMute([id]) }
+        if node.name != nil {
+            // 名前を付けたあとも、何のノードかわかるようにする
+            let kind = NSMenuItem(title: studio.defaultTitle(of: node), action: nil, keyEquivalent: "")
+            kind.isEnabled = false
+            menu.insertItem(kind, at: 0)
+            menu.insertItem(.separator(), at: 1)
+        }
+        if node.value == nil {
+            menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
+            guard node.kind != .output else { return menu }
+            menu.addItem(.separator())
+            let isOff = node.item.map { !$0.isVisible } ?? node.isMuted
+            add(isOff ? "オンにする（M）" : "オフにする（M）") { [studio] in studio.toggleMute([id]) }
+        }
         add("複製（⇧D）") { [studio] in studio.duplicateSelectedNodes(linked: false) }
-        add("設定を共有して複製（⌥D）") { [studio] in studio.duplicateSelectedNodes(linked: true) }
+        if node.value == nil {
+            add("設定を共有して複製（⌥D）") { [studio] in studio.duplicateSelectedNodes(linked: true) }
+        }
+        add("名前を変更") { [weak self] in self?.editName(of: id) }
         if let item = node.item {
-            add("名前を変更") { [weak self] in self?.editName(of: id) }
             menu.addItem(.separator())
             menu.addPlacementItems(for: item, studio: studio)
         }
@@ -683,7 +740,7 @@ private final class InlineField: NSTextField, NSTextFieldDelegate {
     private var onEnd: ((String?) -> Void)?
     private let original: String
 
-    /// - Parameter onEnd: 変えなかったときと、空にしたときは nil が渡る
+    /// - Parameter onEnd: 変えなかったときと、やめたときは nil が渡る
     init(frame: CGRect, text: String, isNumber: Bool, onEnd: @escaping (String?) -> Void) {
         self.onEnd = onEnd
         original = text
@@ -705,7 +762,7 @@ private final class InlineField: NSTextField, NSTextFieldDelegate {
         self.onEnd = nil
         let text = (currentEditor()?.string ?? stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
         removeFromSuperview()
-        onEnd(commits && !text.isEmpty && text != original ? text : nil)
+        onEnd(commits && text != original ? text : nil)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

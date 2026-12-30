@@ -5,6 +5,8 @@ public struct NodeClip: Codable, Equatable, Sendable {
     public var nodes: [Node]
     public var sources: [Source]
     public var filters: [FilterInstance]
+    /// 選ばずに置いてきた「値」ノードの数。貼った先に線がなくても、見た目が変わらないようにする
+    public var values: [UUID: Double]
 }
 
 extension Document {
@@ -13,15 +15,19 @@ extension Document {
         let nodes = currentScene.graph.nodes.filter { ids.contains($0.id) && $0.kind != .output }
         guard !nodes.isEmpty else { return nil }
         let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID }), filterIDs = Set(nodes.compactMap(\.filterID))
+        let values = Set(nodes.flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
         return NodeClip(
-            nodes: nodes, sources: sources.filter { sourceIDs.contains($0.id) }, filters: filters.filter { filterIDs.contains($0.id) })
+            nodes: nodes, sources: sources.filter { sourceIDs.contains($0.id) }, filters: filters.filter { filterIDs.contains($0.id) },
+            values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.value.map { (id, $0) } }))
     }
 
-    /// 今のシーンに貼る。貼ったものどうしの線だけをつなぎ、線の途中に挟めるように、外とはつながない。
+    /// 今のシーンに貼る。貼ったものどうしの線だけをつなぎ、線の途中に挟めるように、外の映像とはつながない。
+    /// 設定につないだ「値」は、同じシーンにあればつないだままにする。
     /// - Parameter linked: 設定を元と共有する。元が残っていないものは、新しく作る
     /// - Returns: 貼ったノード
     @discardableResult
     public mutating func paste(_ clip: NodeClip, linked: Bool = false, offset: (x: Double, y: Double)) -> Set<UUID> {
+        let existing = Set(currentScene.graph.nodes.filter { $0.value != nil }.map(\.id))
         let copies = Dictionary(clip.nodes.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
         var pasted: Set<UUID> = []
         for original in clip.nodes {
@@ -30,6 +36,7 @@ extension Document {
             node.x += offset.x
             node.y += offset.y
             node.inputs = node.inputs.map { $0.flatMap { copies[$0] } }
+            node.valueInputs = original.valueInputs.compactMapValues { copies[$0] ?? (existing.contains($0) ? $0 : nil) }
             switch node.kind {
             case .source(var item):
                 item.id = node.id
@@ -46,10 +53,14 @@ extension Document {
                 if !linked || filter(id) == nil {
                     guard var filter = clip.filters.first(where: { $0.id == id }) else { continue }
                     filter.id = UUID()
+                    for (name, id) in original.valueInputs where node.valueInputs[name] == nil {
+                        if let value = clip.values[id] { filter.values[name] = value }
+                    }
                     filters.append(filter)
                     node.kind = .filter(filter.id)
                 }
             case .merge: node.inputs.removeAll { $0 == nil }
+            case .value: break
             case .output: continue
             }
             updateGraph { $0.add(node) }
