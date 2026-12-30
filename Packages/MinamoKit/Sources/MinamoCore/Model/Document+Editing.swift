@@ -223,7 +223,6 @@ extension Document {
         var scene = scenes[index]
         scene.id = UUID()
         scene.name = Self.uniqueName(scene.name, among: scenes.map(\.name))
-        scene.hotKey = nil
         scene.graph = scene.graph.copy()
         scenes.insert(scene, at: index + 1)
         currentSceneID = scene.id
@@ -236,11 +235,6 @@ extension Document {
         scenes.remove(at: index)
         if currentSceneID == id { currentSceneID = scenes[min(index, scenes.count - 1)].id }
         removeUnused()
-    }
-
-    /// 同じキーをすでに使っているシーン。
-    public func sceneUsing(_ hotKey: HotKey, except id: UUID) -> Scene? {
-        scenes.first { $0.id != id && $0.hotKey?.matches(hotKey) == true }
     }
 
     static func uniqueName(_ base: String, among names: [String]) -> String {

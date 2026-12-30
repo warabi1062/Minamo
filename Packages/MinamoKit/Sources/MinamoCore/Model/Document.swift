@@ -162,7 +162,6 @@ public struct Scene: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     public var name: String
     public var graph = Graph()
-    public var hotKey: HotKey?
 
     public init(name: String) { self.name = name }
 
@@ -204,24 +203,5 @@ public struct Placement: Codable, Equatable, Sendable {
             scaleX: size.width > 0 ? frame.width / size.width : 1,
             scaleY: size.height > 0 ? frame.height / size.height : 1
         )
-    }
-}
-
-public struct HotKey: Codable, Equatable, Hashable, Sendable {
-    /// 仮想キーコード
-    public var keyCode: UInt32
-    /// Carbon の修飾キー（cmdKey など）
-    public var modifiers: UInt32
-    /// 表示用の文字
-    public var label: String
-
-    public init(keyCode: UInt32, modifiers: UInt32, label: String) {
-        self.keyCode = keyCode
-        self.modifiers = modifiers
-        self.label = label
-    }
-
-    public func matches(_ other: HotKey) -> Bool {
-        keyCode == other.keyCode && modifiers == other.modifiers
     }
 }

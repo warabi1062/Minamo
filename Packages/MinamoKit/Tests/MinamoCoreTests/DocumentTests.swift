@@ -75,17 +75,6 @@ struct DocumentTests {
         #expect(document.scenes.count == 1)
     }
 
-    @Test func ホットキーの重複を見つける() {
-        var document = Document()
-        let key = HotKey(keyCode: 18, modifiers: 256, label: "⌘1")
-        document.scenes[0].hotKey = key
-        let second = document.addScene()
-        #expect(document.sceneUsing(key, except: second.id)?.id == document.scenes[0].id)
-        #expect(document.sceneUsing(key, except: document.scenes[0].id) == nil)
-        let copy = document.duplicateScene(document.scenes[0].id)
-        #expect(copy != nil && copy?.hotKey == nil)
-    }
-
     @Test func 保存して読み直すと同じ状態になる() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -96,11 +85,26 @@ struct DocumentTests {
         let item = document.addSource(name: "Glemir", kind: .syphon(SyphonSettings(appName: "Glemir", serverName: "S")))
         document.addSource(name: "背景", kind: .image(ImageSettings(path: "/a.png")))
         document.updateItem(item.id) { $0.isLocked = true; $0.placement = Placement(x: 1, y: 2, scaleX: 3, scaleY: 4) }
-        document.scenes[0].hotKey = HotKey(keyCode: 1, modifiers: 2, label: "x")
         let filter = document.addFilter("a.metal", after: item.id)
         document.updateFilter(filter.filterID!) { $0.values["x"] = 0.5 }
         document.duplicateNodes([filter.id], linked: true)
         try store.save(document)
+        #expect(store.load() == .loaded(document))
+    }
+
+    @Test func ホットキーがあったころの設定も失わずに読める() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DocumentStore(url: folder.appending(path: "document.json"))
+        var document = Document()
+        document.addSource(name: "A", kind: red)
+        try store.save(document)
+
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.url)) as? [String: Any])
+        var scenes = try #require(json["scenes"] as? [[String: Any]])
+        scenes[0]["hotKey"] = ["keyCode": 18, "modifiers": 256, "label": "⌘1"]
+        json["scenes"] = scenes
+        try JSONSerialization.data(withJSONObject: json).write(to: store.url)
         #expect(store.load() == .loaded(document))
     }
 

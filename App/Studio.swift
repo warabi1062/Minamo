@@ -38,7 +38,6 @@ final class Studio {
     @ObservationIgnored private let sink = CameraSink()
     @ObservationIgnored private let store = DocumentStore.standard
     @ObservationIgnored private var canSave = true
-    @ObservationIgnored private let hotKeys = HotKeyCenter()
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var statusTimer: Timer?
     @ObservationIgnored private var activity: NSObjectProtocol?
@@ -74,9 +73,6 @@ final class Studio {
         cameraExtension.refresh()
         undoManager.levelsOfUndo = 100
 
-        hotKeys.onPress = { [weak self] id in self?.selectScene(id) }
-        updateHotKeys()
-
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshStatus() }
         }
@@ -99,9 +95,6 @@ final class Studio {
         registerUndo(old)
         let remaining = selectedNodeIDs.intersection(document.currentScene.graph.nodes.map(\.id))
         if remaining != selectedNodeIDs { selectedNodeIDs = remaining }
-        if document.scenes.map(\.hotKey) != old.scenes.map(\.hotKey) || document.scenes.map(\.id) != old.scenes.map(\.id) {
-            updateHotKeys()
-        }
         // ドラッグ中に何度も書き込まないように、落ち着いてから保存する
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -339,27 +332,6 @@ final class Studio {
         guard id != document.currentSceneID, document.scenes.contains(where: { $0.id == id }) else { return }
         selectedItemID = nil
         document.currentSceneID = id
-    }
-
-    /// 重複や登録の失敗があれば、その理由を返す。
-    func setHotKey(_ hotKey: HotKey?, for sceneID: UUID) -> String? {
-        guard let index = document.scenes.firstIndex(where: { $0.id == sceneID }) else { return nil }
-        if let hotKey {
-            if let other = document.sceneUsing(hotKey, except: sceneID) {
-                return "\(hotKey.label) は「\(other.name)」で使っています"
-            }
-            guard hotKeys.canRegister(hotKey) else { return "\(hotKey.label) はほかのアプリが使っているため、設定できません" }
-        }
-        document.scenes[index].hotKey = hotKey
-        return nil
-    }
-
-    /// 設定中に、ほかのシーンのキーを押しても切り替わらず、重複を知らせられるようにする
-    @ObservationIgnored var isSettingHotKey = false { didSet { updateHotKeys() } }
-
-    private func updateHotKeys() {
-        guard !isSettingHotKey else { return hotKeys.register([]) }
-        hotKeys.register(document.scenes.compactMap { scene in scene.hotKey.map { (scene.id, $0) } })
     }
 
     // MARK: フィルター
