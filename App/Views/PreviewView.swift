@@ -55,6 +55,7 @@ final class PreviewCanvas: NSView {
             sublayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "lineDashPattern": NSNull()]
             layer?.addSublayer(sublayer)
         }
+        registerForDraggedTypes([.fileURL])
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("プレビュー")
@@ -222,6 +223,16 @@ final class PreviewCanvas: NSView {
             $0.placement.x += offset.0
             $0.placement.y += offset.1
         }
+    }
+
+    // MARK: 画像を落とす
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { sender.imageURLs.isEmpty ? [] : .copy }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = sender.imageURLs
+        studio.addImages(urls, centeredAt: toCanvas(convert(sender.draggingLocation, from: nil)))
+        return !urls.isEmpty
     }
 
     // MARK: 右クリック

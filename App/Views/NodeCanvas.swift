@@ -39,6 +39,7 @@ final class NodeCanvasView: NSView {
         self.studio = studio
         self.state = state
         super.init(frame: .zero)
+        registerForDraggedTypes([.fileURL])
         setAccessibilityElement(false)
     }
 
@@ -492,6 +493,17 @@ final class NodeCanvasView: NSView {
     }
 
     override func selectAll(_ sender: Any?) { studio.selectedNodeIDs = Set(graph.nodes.map(\.id)) }
+
+    // MARK: 画像を落とす
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { sender.imageURLs.isEmpty ? [] : .copy }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = sender.imageURLs
+        let point = state.toModel(convert(sender.draggingLocation, from: nil))
+        studio.addImages(urls, at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y - NodeLayout.header / 2))
+        return !urls.isEmpty
+    }
 
     // MARK: メニュー
 

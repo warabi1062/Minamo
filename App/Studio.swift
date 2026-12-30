@@ -3,6 +3,7 @@ import AVFoundation
 import MinamoCore
 import Observation
 import ServiceManagement
+import UniformTypeIdentifiers
 
 /// アプリ全体の状態。画面からの操作はすべてここを通り、描画と保存に伝わる。
 @MainActor
@@ -258,6 +259,23 @@ final class Studio {
         selectedItemID = item.id
     }
 
+    /// Finder から落とした画像を、ソースとして足す。
+    /// - Parameters:
+    ///   - point: ノードを置く場所。nil なら自動で決める
+    ///   - center: 映像の中で、画像の中央を置く場所。nil なら自動で決める
+    func addImages(_ urls: [URL], at point: CGPoint? = nil, centeredAt center: CGPoint? = nil) {
+        beginDrag()
+        defer { endDrag() }
+        for (index, url) in urls.enumerated() {
+            let placement = center.map { PlacementEditing.initial(forImageAt: url, centeredAt: $0) }
+                ?? PlacementEditing.initial(forImageAt: url)
+            let item = document.addSource(
+                name: url.deletingPathExtension().lastPathComponent, kind: .image(ImageSettings(path: url.path)),
+                placement: placement, at: point.map { CGPoint(x: $0.x, y: $0.y + CGFloat(index) * 100) })
+            selectedItemID = item.id
+        }
+    }
+
     func chooseImage() -> URL? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
@@ -382,5 +400,15 @@ final class Studio {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             }
         }
+    }
+}
+
+extension NSDraggingInfo {
+    /// Finder から落とされた画像ファイル
+    @MainActor var imageURLs: [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [
+            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier],
+        ]
+        return draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
     }
 }

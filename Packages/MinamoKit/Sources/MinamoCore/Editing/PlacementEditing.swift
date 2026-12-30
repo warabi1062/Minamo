@@ -109,6 +109,15 @@ public enum PlacementEditing {
         return fit(size)
     }
 
+    /// 画像を `point` に落としたときの配置。はみ出す大きさなら、落とした場所によらず画面に合わせる。
+    public static func initial(forImageAt url: URL, centeredAt point: CGPoint) -> Placement {
+        var placement = initial(forImageAt: url)
+        guard placement == Placement(), let size = ImageProvider.loadedSize(of: url) else { return placement }
+        placement.x = (point.x - size.width / 2).rounded()
+        placement.y = (point.y - size.height / 2).rounded()
+        return placement
+    }
+
     /// 大きさは変えずに中央へ。
     public static func center(_ placement: Placement, size: CGSize) -> Placement {
         centered(size, scaleX: placement.scaleX, scaleY: placement.scaleY)
