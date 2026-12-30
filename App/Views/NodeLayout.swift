@@ -120,10 +120,11 @@ struct NodeLayout {
         return CGRect(x: muteFrame.minX - Self.lockWidth, y: node.y, width: Self.lockWidth, height: Self.header)
     }
 
-    /// ソースの名前。ダブルクリックで変えられる
+    /// ノードの名前。ダブルクリックで変えられる
     var nameFrame: CGRect? {
-        guard let lockFrame else { return nil }
-        return CGRect(x: node.x + 24, y: node.y, width: lockFrame.minX - node.x - 24, height: Self.header)
+        if node.kind == .output { return nil }
+        let end = (lockFrame ?? sharedFrame ?? muteFrame)?.minX ?? frame.maxX - 8
+        return CGRect(x: node.x + 24, y: node.y, width: end - node.x - 24, height: Self.header)
     }
 
     /// 「レイヤー合成」の、その高さにある入力の番号。
@@ -154,7 +155,10 @@ struct NodeLayout {
 }
 
 extension Studio {
-    func title(of node: Node) -> String {
+    func title(of node: Node) -> String { node.name ?? defaultTitle(of: node) }
+
+    /// 名前を付けていないときに出す名前
+    func defaultTitle(of node: Node) -> String {
         switch node.kind {
         case .source(let item): document.source(item.sourceID)?.name ?? ""
         case .filter(let id): filterTitle(id)

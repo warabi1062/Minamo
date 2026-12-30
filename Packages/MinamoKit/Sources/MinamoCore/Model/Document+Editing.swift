@@ -112,6 +112,14 @@ extension Document {
         return node
     }
 
+    /// ノードに名前を付ける。空にすると、種類の名前に戻る。
+    public mutating func renameNode(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateGraph { graph in
+            graph.update(id) { if !$0.isSource, $0.kind != .output { $0.name = name.isEmpty ? nil : name } }
+        }
+    }
+
     public mutating func updateValue(_ id: UUID, to value: Double) {
         guard value.isFinite else { return }
         updateGraph { graph in

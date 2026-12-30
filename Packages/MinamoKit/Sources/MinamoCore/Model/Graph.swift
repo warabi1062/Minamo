@@ -374,6 +374,8 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
 
     public internal(set) var id: UUID
     public internal(set) var kind: Kind
+    /// 自分で付けた名前。nil なら、種類の名前を出す。ソースの名前は `Source` が持つので使わない
+    public internal(set) var name: String?
     /// 編集画面での左上の位置
     public var x: Double
     public var y: Double

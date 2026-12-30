@@ -404,6 +404,15 @@ final class Studio {
         return number == 1 ? name : "\(name) \(number)"
     }
 
+    /// 設定を選ぶ一覧に出す名前。その設定のノードに名前を付けていれば、それも書く。
+    func sharedFilterTitle(_ id: UUID) -> String {
+        var names: [String] = []
+        for node in document.scenes.flatMap(\.graph.nodes) where node.filterID == id {
+            if let name = node.name, !names.contains(name) { names.append(name) }
+        }
+        return names.isEmpty ? filterTitle(id) : "\(filterTitle(id))（\(names.joined(separator: "、"))）"
+    }
+
     func perform(_ work: () throws -> Void) {
         do { try work() } catch { notice = error.localizedDescription }
     }

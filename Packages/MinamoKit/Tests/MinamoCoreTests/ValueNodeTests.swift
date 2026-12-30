@@ -112,6 +112,24 @@ struct ValueNodeTests {
         #expect(pasted.valueInputs == [:] && strength(document, pasted.id) == 0.8)
     }
 
+    @Test func 名前はノードごとに付き空にすると消える() throws {
+        var (document, item, filter, value) = document()
+        document.renameNode(value, to: " 影の強さ ")
+        document.renameNode(filter.id, to: "文字の影")
+        document.renameNode(item, to: "ソース")
+        document.renameNode(document.currentScene.graph.output!.id, to: "出力")
+        #expect(document.currentScene.graph.nodes.compactMap(\.name).sorted() == ["影の強さ", "文字の影"].sorted())
+        #expect(try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document)) == document)
+
+        // 複製は名前を引き継ぎ、設定を共有していても、名前は別々に変えられる
+        let copies = document.duplicateNodes([filter.id], linked: true)
+        let copy = try #require(copies.first)
+        #expect(document.currentScene.graph[copy]?.name == "文字の影")
+        document.renameNode(copy, to: "  ")
+        #expect(document.currentScene.graph[copy]?.name == nil)
+        #expect(document.currentScene.graph[filter.id]?.name == "文字の影")
+    }
+
     @Test func シーンの複製と整列でも線は残る() throws {
         var (document, _, _, _) = document()
         document.duplicateScene(document.currentSceneID)

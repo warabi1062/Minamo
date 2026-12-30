@@ -463,11 +463,15 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     }
 
     private func editName(of node: UUID) {
-        guard let source = graph[node]?.item.flatMap({ studio.document.source($0.sourceID) }),
-              let frame = studio.nodeLayouts.first(where: { $0.node.id == node })?.nameFrame else { return }
+        guard let layout = studio.nodeLayouts.first(where: { $0.node.id == node }), let frame = layout.nameFrame else { return }
         studio.selectedNodeIDs = [node]
-        edit(source.name, label: "ソースの名前", frame: state.toView(frame.insetBy(dx: 0, dy: 3)), isNumber: false) { [studio] name in
-            studio.document.updateSource(source.id) { $0.name = name }
+        let title = studio.title(of: layout.node)
+        edit(title, label: "ノードの名前", frame: state.toView(frame.insetBy(dx: 0, dy: 3)), isNumber: false) { [studio] name in
+            if let item = layout.node.item {
+                if !name.isEmpty { studio.document.updateSource(item.sourceID) { $0.name = name } }
+            } else {
+                studio.document.renameNode(node, to: name == studio.defaultTitle(of: layout.node) ? "" : name)
+            }
         }
     }
 
@@ -625,7 +629,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
         for entry in studio.filterEntries { addNode(entry.name, .filter, entry.id, .filter(file: entry.id)) }
         for filter in studio.document.filters {
-            addNode(studio.filterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
+            addNode(studio.sharedFilterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
         }
         addNode("レイヤー合成", .merge, "merge", .merge)
         return entries
@@ -688,6 +692,13 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if !studio.selectedNodeIDs.contains(id) { studio.selectedNodeIDs = [id] }
         guard let node = graph[id] else { return nil }
 
+        if node.name != nil {
+            // 名前を付けたあとも、何のノードかわかるようにする
+            let kind = NSMenuItem(title: studio.defaultTitle(of: node), action: nil, keyEquivalent: "")
+            kind.isEnabled = false
+            menu.insertItem(kind, at: 0)
+            menu.insertItem(.separator(), at: 1)
+        }
         if node.value == nil {
             menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
             guard node.kind != .output else { return menu }
@@ -699,8 +710,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if node.value == nil {
             add("設定を共有して複製（⌥D）") { [studio] in studio.duplicateSelectedNodes(linked: true) }
         }
+        add("名前を変更") { [weak self] in self?.editName(of: id) }
         if let item = node.item {
-            add("名前を変更") { [weak self] in self?.editName(of: id) }
             menu.addItem(.separator())
             menu.addPlacementItems(for: item, studio: studio)
         }
@@ -729,7 +740,7 @@ private final class InlineField: NSTextField, NSTextFieldDelegate {
     private var onEnd: ((String?) -> Void)?
     private let original: String
 
-    /// - Parameter onEnd: 変えなかったときと、空にしたときは nil が渡る
+    /// - Parameter onEnd: 変えなかったときと、やめたときは nil が渡る
     init(frame: CGRect, text: String, isNumber: Bool, onEnd: @escaping (String?) -> Void) {
         self.onEnd = onEnd
         original = text
@@ -751,7 +762,7 @@ private final class InlineField: NSTextField, NSTextFieldDelegate {
         self.onEnd = nil
         let text = (currentEditor()?.string ?? stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
         removeFromSuperview()
-        onEnd(commits && !text.isEmpty && text != original ? text : nil)
+        onEnd(commits && text != original ? text : nil)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
