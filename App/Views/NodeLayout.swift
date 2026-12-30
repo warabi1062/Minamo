@@ -176,6 +176,12 @@ extension Studio {
 @Observable
 final class NodeEditorState {
     static let zoomRange: ClosedRange<CGFloat> = 0.25...2
+    private static let zoomSteps: [CGFloat] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+    enum ZoomDirection { case `in`, out }
+
+    /// ノードの上に出している入力欄を閉じる。見ている場所を変えると、欄だけが元の場所に残ってしまうため。
+    @ObservationIgnored var finishEditing: () -> Void = {}
 
     var zoom: CGFloat = 1
     var offset = CGPoint.zero
@@ -210,6 +216,23 @@ final class NodeEditorState {
         offset = CGPoint(x: point.x - anchor.x * zoom, y: point.y - anchor.y * zoom)
     }
 
+    /// 画面の中央を動かさずに、決まった刻みで 1 段拡大・縮小する。
+    func stepZoom(_ direction: ZoomDirection) {
+        // 全体表示などで刻みとほぼ同じ率になっているときに、見た目の変わらない段を踏まない
+        let next = switch direction {
+        case .in: Self.zoomSteps.first { $0 > zoom + 0.01 }
+        case .out: Self.zoomSteps.last { $0 < zoom - 0.01 }
+        }
+        if let next { setZoom(next) }
+    }
+
+    func resetZoom() { setZoom(1) }
+
+    private func setZoom(_ value: CGFloat) {
+        finishEditing()
+        zoom(by: value / zoom, at: CGPoint(x: size.width / 2, y: size.height / 2))
+    }
+
     /// 足したノードが見えていなければ、全体を表示する。
     func reveal(_ id: UUID?, in layouts: [NodeLayout]) {
         guard let frame = layouts.first(where: { $0.node.id == id })?.frame else { return }
@@ -219,6 +242,7 @@ final class NodeEditorState {
     /// すべてのノードが見えるようにする。
     func fit(_ layouts: [NodeLayout]) {
         guard let first = layouts.first, size.width > 0, size.height > 0 else { return }
+        finishEditing()
         let bounds = layouts.dropFirst().reduce(first.frame) { $0.union($1.frame) }
         let scale = min((size.width - 60) / bounds.width, (size.height - 50) / bounds.height)
         zoom = min(max(scale, Self.zoomRange.lowerBound), 1)

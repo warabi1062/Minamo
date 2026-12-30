@@ -41,6 +41,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         self.state = state
         super.init(frame: .zero)
         registerForDraggedTypes([.fileURL])
+        state.finishEditing = { [weak self] in self?.inlineField?.finish() }
         setAccessibilityElement(false)
     }
 

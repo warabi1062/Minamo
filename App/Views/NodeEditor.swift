@@ -107,6 +107,7 @@ struct NodeEditor: View {
             }
         }
         .overlay { NodeCanvas(studio: studio, state: state) }
+        .overlay(alignment: .bottomTrailing) { ZoomControl(state: state).padding(10) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             let isFirst = state.size == .zero
             state.size = size
@@ -158,6 +159,30 @@ struct NodeEditor: View {
             context.fill(path, with: .color(.accentColor.opacity(0.12)))
             context.stroke(path, with: .color(.accentColor), lineWidth: 1)
         }
+    }
+}
+
+/// 今の拡大率と、それを変えるボタン。
+private struct ZoomControl: View {
+    let state: NodeEditorState
+
+    private var percent: Int { Int((state.zoom * 100).rounded()) }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            IconButton("minus", "縮小") { state.stepZoom(.out) }
+                .disabled(state.zoom <= NodeEditorState.zoomRange.lowerBound)
+            Text("\(percent)%").font(.callout.monospacedDigit()).frame(width: 44)
+                .accessibilityLabel("拡大率 \(percent)%")
+            IconButton("plus", "拡大") { state.stepZoom(.in) }
+                .disabled(state.zoom >= NodeEditorState.zoomRange.upperBound)
+            Divider().frame(height: 16)
+            IconButton("arrow.counterclockwise", "100%に戻す") { state.resetZoom() }
+                .disabled(percent == 100)
+        }
+        .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(Color(nsColor: Theme.node), in: .rect(cornerRadius: 7))
+        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: Theme.nodeBorder)) }
     }
 }
 
