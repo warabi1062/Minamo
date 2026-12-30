@@ -120,3 +120,18 @@ Backups.backupdb
 .MobileBackups.trash
 MobileBackups.trash
 tmbootpicker.efi
+
+# Minamo
+## ビルド成果物・配布物
+DerivedData/
+build/
+dist/
+*.app
+*.dmg
+*.xcarchive
+
+## 署名関連（リポジトリに含めない）
+*.provisionprofile
+*.p12
+*.cer
+*.certSigningRequest
