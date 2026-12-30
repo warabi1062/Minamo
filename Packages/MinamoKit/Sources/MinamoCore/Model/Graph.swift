@@ -3,7 +3,7 @@ import Foundation
 
 /// シーンの映像の作り方。ソース → フィルター → レイヤー合成 → 出力 を、ノードと線で表す。
 ///
-/// どのノードも出口は 1 つで、線はつなぎ先のノードが持つ。線を流れるのは映像か、「値」ノードの数。
+/// どのノードも出口は 1 つで、線はつなぎ先のノードが持つ。線を流れるのは映像か、「値」「周期」ノードの数。
 public struct Graph: Codable, Equatable, Sendable {
     public private(set) var nodes: [Node]
 
@@ -63,7 +63,7 @@ public struct Graph: Codable, Equatable, Sendable {
     public func canConnect(_ from: UUID, to socket: InputSocket) -> Bool {
         guard let source = self[from], let node = self[socket.node] else { return false }
         switch socket.port {
-        case .value: return source.value != nil && node.filterID != nil
+        case .value: return source.number != nil && node.filterID != nil
         case .image(let index):
             return index >= 0 && source.hasImageOutput && node.hasImageInput && !isUsed(node.id, by: from)
         }
@@ -110,7 +110,7 @@ public struct Graph: Codable, Equatable, Sendable {
 
     /// ノードを線から外す。前後はつなぎ直し、外したノードどうしの線は残す。
     ///
-    /// フィルターを外しても、設定につないだ「値」はそのまま。映像の通り道ではないため。
+    /// フィルターを外しても、設定につないだ数のノードはそのまま。映像の通り道ではないため。
     public mutating func detach(_ ids: Set<UUID>) {
         let ids = ids.filter { self[$0].map { $0.kind != .output } ?? false }
         let old = self
@@ -157,7 +157,7 @@ public struct Graph: Codable, Equatable, Sendable {
     /// ノードを消す。通り道だったノードは前後をつなぎ直し、映像が途切れないようにする。
     public mutating func remove(_ id: UUID) {
         guard let node = self[id], node.kind != .output else { return }
-        if node.value != nil { disconnectAll(from: id) }
+        if node.number != nil { disconnectAll(from: id) }
         for index in nodes.indices {
             if nodes[index].kind == .merge {
                 nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
@@ -204,9 +204,10 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// 「値」がつながっている設定は、その数に置き換えた設定値。
-    public func values(of filter: FilterInstance, at node: Node) -> [String: Double] {
-        filter.values.merging(node.valueInputs.compactMapValues { self[$0]?.value }) { $1 }
+    /// 数のノードがつながっている設定は、その数に置き換えた設定値。
+    /// - Parameter numbers: 時間で変わるノードの、今の数。なければ、ふだんの値を使う
+    public func values(of filter: FilterInstance, at node: Node, numbers: [UUID: Double] = [:]) -> [String: Double] {
+        filter.values.merging(node.valueInputs.compactMapValues { numbers[$0] ?? self[$0]?.number }) { $1 }
     }
 
     /// 出力の映像に使われているノード。
@@ -370,6 +371,10 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         case output
         /// 数を 1 つ出す。フィルターの設定につなぐ
         case value(Double)
+        /// 時間に合わせて変わる数を出す。「値」と同じところにつなぐ
+        case cycle(CycleSettings)
+
+        var isCycle: Bool { if case .cycle = self { true } else { false } }
     }
 
     public internal(set) var id: UUID
@@ -385,7 +390,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     public internal(set) var inputs: [UUID?] = []
     /// 前の版で保存した設定にはないので、Optional で持つ
     private var parameterLinks: [String: UUID]?
-    /// フィルターの設定（`@param` の名前）につないだ「値」ノード
+    /// フィルターの設定（`@param` の名前）につないだ、数を出すノード
     public internal(set) var valueInputs: [String: UUID] {
         get { parameterLinks ?? [:] }
         set { parameterLinks = newValue.isEmpty ? nil : newValue }
@@ -405,9 +410,12 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     public var item: SceneItem? { if case .source(let item) = kind { item } else { nil } }
     public var filterID: UUID? { if case .filter(let id) = kind { id } else { nil } }
     public var value: Double? { if case .value(let value) = kind { value } else { nil } }
+    public var cycle: CycleSettings? { if case .cycle(let settings) = kind { settings } else { nil } }
+    /// 数を出すノードの、時間で変わらない数。「周期」では、ふだんの値。数を出さないノードなら nil
+    public var number: Double? { value ?? cycle?.rest }
     public var isSource: Bool { item != nil }
-    public var hasImageInput: Bool { !isSource && value == nil }
-    public var hasImageOutput: Bool { kind != .output && value == nil }
+    public var hasImageInput: Bool { !isSource && number == nil }
+    public var hasImageOutput: Bool { kind != .output && number == nil }
 }
 
 /// 線のつなぎ先。

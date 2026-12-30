@@ -42,7 +42,7 @@ struct RenderTests {
 
     private func draw(_ engine: RenderEngine, _ document: Document) throws -> Image {
         engine.setDocument(document)
-        return Image(try #require(engine.drawFrame(time: 0)).0)
+        return Image(try #require(engine.drawFrame(time: 0)).buffer)
     }
 
     private func color(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1, width: Int = 100, height: Int = 100) -> SourceKind {
@@ -117,6 +117,130 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 128, g: 0, b: 0)))
         document.updateValue(value.id, to: 9)
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+    }
+
+    @Test func 周期が起きている間だけフィルターに効く() throws {
+        let engine = try engine(filters: ["red.metal": """
+            // @param level "強さ" 0 1 1
+            float4 filter(float2 uv, Input in) { return float4(level, 0, 0, 1); }
+            """])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0, 0, 1))
+        let filter = document.addFilter("red.metal", after: item.id)
+        let cycle = document.addCycle(to: InputSocket(node: filter.id, parameter: "level"))
+        for field in [CycleSettings.Field.peakMaximum, .peakMinimum, .lengthMaximum, .lengthMinimum] { document.updateCycle(cycle.id, field, to: 1) }
+        engine.setDocument(document)
+        func red(at time: Double) throws -> Int { Image(try #require(engine.drawFrame(time: time)).buffer)[50, 50].r }
+        #expect(try red(at: 0) == 0)
+        engine.fireCycle(cycle.id)
+        #expect(try red(at: 1) == 255)
+        #expect(try red(at: 1.9) == 255)
+        #expect(try red(at: 2.1) == 0)
+    }
+
+    /// 色と不透明度がなめらかに変わる絵。左上の角のあたりは透明
+    private let pattern = """
+        float4 filter(float2 uv, Input in) { return float4(uv.x, uv.y, 1.0 - uv.x, smoothstep(0.3, 0.8, uv.x + uv.y)); }
+        """
+
+    /// 白い背景に重ねた模様に、フィルターをかけて 1 秒動かした絵
+    private func patternImage(_ engine: RenderEngine, filter file: String?, strength: Double? = nil) throws -> Image {
+        var document = Document()
+        document.addSource(name: "白", kind: color(1, 1, 1, width: 640, height: 480))
+        let item = document.addSource(name: "模様", kind: color(0, 0, 0, width: 640, height: 480))
+        let pattern = document.addFilter("pattern.metal", after: item.id)
+        if let file {
+            let filter = document.addFilter(file, after: pattern.id)
+            if let strength { document.updateFilter(filter.filterID!) { $0.values["strength"] = strength } }
+        }
+        engine.setDocument(document)
+        for frame in 0..<30 { _ = engine.drawFrame(time: Double(frame) / 30) }
+        return Image(try #require(engine.drawFrame(time: 1)).buffer)
+    }
+
+    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon", "trail", "feedback", "chromatic-aberration"])
+    func 強さが0なら元の絵のままで効かせても透明なところは黒くならない(_ name: String) throws {
+        let engine = try engine(filters: ["pattern.metal": pattern])
+        let original = try patternImage(engine, filter: nil)
+        let off = try patternImage(engine, filter: name + ".metal", strength: 0)
+        let on = try patternImage(engine, filter: name + ".metal")
+        var changed = 0, differences = 0
+        for y in stride(from: 0, to: 480, by: 7) {
+            for x in stride(from: 0, to: 640, by: 7) {
+                if off[x, y] != original[x, y] { differences += 1 }
+                if !on[x, y].isClose(to: original[x, y], tolerance: 8) { changed += 1 }
+            }
+        }
+        #expect(differences == 0)
+        // 残像は、動かない絵を変えない
+        #expect(name == "trail" ? changed == 0 : changed > 300, "\(changed)")
+        #expect(on[5, 5].isClose(to: Pixel(r: 255, g: 255, b: 255)), "\(on[5, 5])")
+    }
+
+    /// 描くたびに 0.2 ずつ明るくなる。余白が変わっても、前の絵の位置はずれない
+    private let count = """
+        // @previous
+        // @param pad "余白" 0 20 0
+        // @padding pad
+        float4 filter(float2 uv, Input in) {
+            if (any(uv < 0.0) || any(uv > 1.0)) { return float4(0.0); }
+            return float4(in.previous(uv).r + (uv.x < 0.5 ? 0.2 : 0.0), 0, 0, 1);
+        }
+        """
+
+    @Test func 前の絵を読めて描かれなかった後は透明から始まる() throws {
+        let engine = try engine(filters: ["count.metal": count])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0, 0, 0))
+        let filter = document.addFilter("count.metal", after: item.id)
+        let first = document.currentSceneID
+        func expect(_ red: Int, line: Int = #line) throws {
+            let image = try draw(engine, document)
+            let values = [image[2, 50].r, image[47, 50].r, image[52, 50].r]
+            #expect(zip(values, [red, red, 0]).allSatisfy { abs($0 - $1) <= 1 }, "\(line)行目: \(values)")
+        }
+        try expect(51)
+        try expect(102)
+        document.updateFilter(filter.filterID!) { $0.values["pad"] = 20 }
+        try expect(153)
+
+        // ほかのシーンを見て戻ると、前の絵は残っていない
+        document.duplicateScene(first)
+        let second = document.currentSceneID
+        try expect(51)
+        document.currentSceneID = first
+        try expect(51)
+        document.currentSceneID = second
+        try expect(51)
+        try expect(102)
+
+        // オフにして戻したときと、ソースの大きさが変わったとき
+        let copy = document.currentScene.graph.nodes.first { $0.filterID != nil }!.id
+        document.updateGraph { $0.update(copy) { $0.isMuted = true } }
+        try expect(0)
+        document.updateGraph { $0.update(copy) { $0.isMuted = false } }
+        try expect(51)
+        document.updateSource(item.sourceID) { $0.kind = color(0, 0, 0, width: 104) }
+        try expect(51)
+    }
+
+    @Test func 残像は動いた跡に残って消えていく() throws {
+        let engine = try engine(filters: ["pattern.metal": """
+            // @param x "位置" 0 1 0
+            float4 filter(float2 uv, Input in) { return abs(uv.x - x) < 0.2 ? float4(0, 0, 1, 1) : float4(0.0); }
+            """])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0, 0, 0))
+        let shape = document.addFilter("pattern.metal", after: item.id)
+        document.addFilter("trail.metal", after: shape.id)
+        for _ in 0..<30 { _ = try draw(engine, document) }
+        #expect(try draw(engine, document)[10, 50].b > 250)
+        document.updateFilter(shape.filterID!) { $0.values["x"] = 1 }
+        let moved = try draw(engine, document)
+        #expect(moved[10, 50].b > 150 && moved[90, 50].b > 100)
+        for _ in 0..<150 { _ = try draw(engine, document) }
+        let last = try draw(engine, document)
+        #expect(last[10, 50].b == 0 && last[90, 50].b > 250)
     }
 
     @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
@@ -254,7 +378,7 @@ struct RenderTests {
         for _ in 0..<100 where engine.drawFrame(time: 0)?.1[item.sourceID]?.status != .ready {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let (buffer, infos) = try #require(engine.drawFrame(time: 0))
+        let (buffer, infos, _) = try #require(engine.drawFrame(time: 0))
         #expect(infos[item.sourceID]?.size == CGSize(width: 40, height: 40))
         let image = Image(buffer)
         #expect(image[20, 5] == Pixel(r: 0, g: 0, b: 255))

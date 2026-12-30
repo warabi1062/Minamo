@@ -14,6 +14,11 @@ struct NodeLayout {
         case parameter(FilterDefinition.Parameter)
         /// 「値」ノードの数。出口も兼ねる
         case value(String)
+        /// 「周期」ノードの、最小と最大がある設定
+        case range(String, CycleSettings.Field, CycleSettings.Field)
+        case field(String, CycleSettings.Field)
+        /// 「周期」ノードを今すぐ起こすボタン
+        case fire
         case input(Int, String)
     }
 
@@ -80,7 +85,19 @@ struct NodeLayout {
             rows = inputs(["映像"])
         case .value(let value):
             rows = [.value(value.formatted(.number.precision(studio.isCoarseValue(node.id) ? .fractionLength(0...2) : .fractionLength(2...3))))]
+        case .cycle:
+            let reading = studio.cycles[node.id]
+            let status = reading.map { $0.isActive ? "起きています" : "あと\(Self.duration($0.remaining))" } ?? ""
+            rows = [
+                .output(status), .range("間隔（秒）", .intervalMinimum, .intervalMaximum), .range("長さ（秒）", .lengthMinimum, .lengthMaximum),
+                .range("起きたときの値", .peakMinimum, .peakMaximum), .field("ふだんの値", .rest), .field("なめらかさ", .smoothness), .fire,
+            ]
         }
+    }
+
+    private static func duration(_ seconds: Double) -> String {
+        let seconds = Int(seconds)
+        return seconds < 120 ? "\(seconds)秒" : "\(seconds / 60)分\(seconds % 60)秒"
     }
 
     private static func settings(_ kind: SourceKind) -> [SourceSetting] {
@@ -102,6 +119,15 @@ struct NodeLayout {
 
     func frame(ofRow index: Int) -> CGRect {
         CGRect(x: node.x, y: node.y + Self.header + CGFloat(index) * Self.row, width: Self.width, height: Self.row)
+    }
+
+    static let rangeWidth: CGFloat = 40
+    static let rangeGap: CGFloat = 14
+
+    /// 最小と最大の、つかめる場所。`row` は左右の余白を除いた行
+    static func rangeFrames(in row: CGRect) -> (minimum: CGRect, maximum: CGRect) {
+        let maximum = CGRect(x: row.maxX - rangeWidth, y: row.minY, width: rangeWidth, height: row.height)
+        return (maximum.offsetBy(dx: -rangeWidth - rangeGap, dy: 0), maximum)
     }
 
     var muteFrame: CGRect? {
@@ -147,7 +173,7 @@ struct NodeLayout {
             switch value {
             case .input(let index, _): socket = InputSocket(node: node.id, index: index)
             case .parameter(let parameter): socket = InputSocket(node: node.id, parameter: parameter.name)
-            case .output, .message, .setting, .value: return nil
+            case .output, .message, .setting, .value, .range, .field, .fire: return nil
             }
             return (socket, CGPoint(x: node.x, y: frame(ofRow: row).midY))
         }
@@ -165,10 +191,32 @@ extension Studio {
         case .merge: "レイヤー合成"
         case .output: "最終出力"
         case .value: "値"
+        case .cycle: "周期"
         }
     }
 
-    /// 「値」を端から端までドラッグしたときに変わる量。つないだ設定のうち、いちばん細かいものに合わせる。
+    /// 「周期」ノードの上に出す数
+    func text(of field: CycleSettings.Field, in settings: CycleSettings, node: UUID) -> String {
+        let digits = switch field {
+        case .intervalMinimum, .intervalMaximum: 0...1
+        case .lengthMinimum, .lengthMaximum: 0...2
+        case .peakMinimum, .peakMaximum, .rest: isCoarseValue(node) ? 0...1 : 2...2
+        case .smoothness: 2...2
+        }
+        return settings[field].formatted(.number.precision(.fractionLength(digits)).grouping(.never))
+    }
+
+    /// 「周期」ノードの数を、端から端までドラッグしたときに変わる量と、止める細かさ
+    func dragScale(of field: CycleSettings.Field, node: UUID, from value: Double) -> (span: Double, step: Double) {
+        switch field {
+        case .intervalMinimum, .intervalMaximum: value < 10 ? (20, 0.1) : (200, 1)
+        case .lengthMinimum, .lengthMaximum: (10, 0.1)
+        case .peakMinimum, .peakMaximum, .rest: (valueSpan(node), isCoarseValue(node) ? 1 : 0.01)
+        case .smoothness: (1, 0.01)
+        }
+    }
+
+    /// 「値」や「周期」の数を端から端までドラッグしたときに変わる量。つないだ設定のうち、いちばん細かいものに合わせる。
     func valueSpan(_ id: UUID) -> Double {
         let graph = document.currentScene.graph
         return graph.links.filter { $0.from == id }.compactMap { parameter(at: $0.to) }.map { $0.maximum - $0.minimum }.min() ?? 1

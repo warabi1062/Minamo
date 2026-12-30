@@ -172,18 +172,57 @@ public final class FilterLibrary: @unchecked Sendable {
         try writeNewFile(baseName: "new-filter", title: "新しいフィルター", text: Self.template)
     }
 
+    /// ファイルを自作フォルダにコピーして、使えるようにする。使えないファイルなら、理由を投げてコピーしない。
+    /// - Returns: 取り込んだフィルターの `Entry.id`
+    public func importFile(_ url: URL) throws -> String {
+        func failure(_ reason: String) -> FilterError {
+            FilterError(message: "「\(url.lastPathComponent)」を取り込めませんでした。\n\n\(reason)")
+        }
+        // まちがえて巨大なファイルを選んでも、固まらないようにする
+        let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard let size, size <= 1_000_000, let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw failure("テキストのファイルとして読めません。")
+        }
+        guard text.contains(/\bfilter\s*\(/) else {
+            throw failure("\(Self.appName)用に書かれたフィルターではないようです。拡張子が同じでも、ほかのアプリ用のファイルは使えません。")
+        }
+        let definition: FilterDefinition
+        do { definition = try compiler.compile(text).definition } catch { throw failure(error.localizedDescription) }
+
+        // 同じ中身がもうあれば、増やさずにそれを使う
+        if let same = lock.withLock({ loaded.first { $0.value.text == text }?.key }) { return same }
+
+        // ファイル名には英数字だけを使う。元の名前は、画面に出す名前として残す
+        let original = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
+        let isPlain = original.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil
+        let new = try newFile(baseName: isPlain ? original : "imported-filter").url
+        // 画面の名前がそのままでよければ、中身は変えない
+        let shown = definition.name ?? new.deletingPathExtension().lastPathComponent
+        let title = Document.uniqueName(definition.name ?? original, among: entries.map(\.name))
+        try (title == shown ? text : FilterDefinition.settingName(title, in: text)).write(to: new, atomically: true, encoding: .utf8)
+        queue.sync { reload() }
+        return Self.key(new)
+    }
+
+    private static var appName: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "このアプリ" }
+
     private func writeNewFile(baseName: String, title: String, text: String) throws -> URL {
-        try FileManager.default.createDirectory(at: userFolder, withIntermediateDirectories: true)
-        var number = 1
-        var url: URL
-        repeat {
-            let name = number == 1 ? baseName : "\(baseName)-\(number)"
-            url = userFolder.appending(path: "\(name).\(Self.fileExtension)")
-            number += 1
-        } while FileManager.default.fileExists(atPath: url.path)
-        let numberedTitle = number == 2 ? title : "\(title) \(number - 1)"
+        let (url, number) = try newFile(baseName: baseName)
+        let numberedTitle = number == 1 ? title : "\(title) \(number)"
         try FilterDefinition.settingName(numberedTitle, in: text).write(to: url, atomically: true, encoding: .utf8)
         return url
+    }
+
+    /// まだ使っていないファイル名。同じ名前があれば番号を付ける。同梱のフィルターも、知らないうちに置き換えない。
+    private func newFile(baseName: String) throws -> (url: URL, number: Int) {
+        try FileManager.default.createDirectory(at: userFolder, withIntermediateDirectories: true)
+        let builtIn = Set(Self.filterFiles(in: builtInFolder).map { Self.key($0).lowercased() })
+        var number = 1
+        while true {
+            let url = userFolder.appending(path: "\(number == 1 ? baseName : "\(baseName)-\(number)").\(Self.fileExtension)")
+            if !builtIn.contains(url.lastPathComponent.lowercased()), !FileManager.default.fileExists(atPath: url.path) { return (url, number) }
+            number += 1
+        }
     }
 
     static let template = """

@@ -55,6 +55,8 @@ public struct FilterDefinition: Equatable, Sendable {
     public var parameters: [Parameter] = []
     public var inputs: [Input] = []
     public var padding: Padding = .pixels(0)
+    /// 1 つ前のフレームで自分が出した絵を読む
+    public var usesPrevious = false
 
     public init() {}
 
@@ -76,7 +78,7 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public static func parse(_ text: String) throws -> FilterDefinition {
         var definition = FilterDefinition()
-        var paddingLine = 0
+        var paddingLine = 0, previousInputLine = 0
         for (index, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = index + 1
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -106,6 +108,9 @@ public struct FilterDefinition: Equatable, Sendable {
                     throw ParseError(line: line, message: "@input は\(maximumInputs)つまでです")
                 }
                 definition.inputs.append(input)
+                if input.name == "previous" { previousInputLine = line }
+            } else if directive("@previous", in: body) != nil {
+                definition.usesPrevious = true
             } else if let rest = directive("@padding", in: body) {
                 let word = rest.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
                 if let pixels = Double(word), pixels.isFinite, pixels >= 0 {
@@ -121,6 +126,10 @@ public struct FilterDefinition: Equatable, Sendable {
         if case .parameter(let name) = definition.padding,
            !definition.parameters.contains(where: { $0.name == name }) {
             throw ParseError(line: paddingLine, message: "@padding の \(name) に当たる @param がありません")
+        }
+        // この名前の入力を使っている今までのフィルターは、@previous を書かない限りそのまま動く
+        if definition.usesPrevious, previousInputLine > 0 {
+            throw ParseError(line: previousInputLine, message: "@previous を使うときは、@input に previous という名前を付けられません")
         }
         return definition
     }

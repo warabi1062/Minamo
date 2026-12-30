@@ -77,9 +77,13 @@ struct NodeEditor: View {
             }
         }
         Section("合成") { Button("レイヤー合成") { add { studio.insertNode(.merge) } } }
-        Section("数値") { Button("値") { add { studio.addValue() } } }
+        Section("数値") { 
+            Button("値") { add { studio.addValue() } }
+            Button("周期") { add { studio.addCycle() } }
+        }
         Divider()
         Button("フィルターを新しく作る…") { studio.createFilter() }
+        Button("フィルターのファイルを取り込む…") { add { studio.chooseFilterFiles() } }
         Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
     }
 
@@ -262,6 +266,7 @@ private struct NodeView: View {
         case .merge: "square.3.layers.3d"
         case .output: "video"
         case .value: "number"
+        case .cycle: "metronome"
         }
     }
 
@@ -271,7 +276,7 @@ private struct NodeView: View {
         case .filter: Color(red: 0.36, green: 0.31, blue: 0.58)
         case .merge: Color(red: 0.27, green: 0.38, blue: 0.55)
         case .output: Color(red: 0.55, green: 0.25, blue: 0.27)
-        case .value: Color(white: 0.38)
+        case .value, .cycle: Color(white: 0.38)
         }
     }
 
@@ -287,6 +292,22 @@ private struct NodeView: View {
         case .setting(let setting): settingBar(setting)
         case .parameter(let parameter): parameterBar(parameter)
         case .value(let text): valueBar("", text, ratio: 0)
+        case .range(let label, let minimum, let maximum):
+            HStack(spacing: 0) {
+                Text(label).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 2 * zoom)
+                numberBox(minimum)
+                Text("〜").foregroundStyle(.secondary).frame(width: NodeLayout.rangeGap * zoom)
+                numberBox(maximum)
+            }
+            .padding(.leading, 17 * zoom).padding(.trailing, 10 * zoom)
+        case .field(let label, let field):
+            valueBar(label, text(field), ratio: field == .smoothness ? node.cycle?[.smoothness] ?? 0 : 0)
+        case .fire:
+            Label("今すぐ試す", systemImage: "play.fill")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.primary.opacity(0.14)).clipShape(.rect(cornerRadius: 4 * zoom))
+                .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
         case .input(let index, let label):
             HStack(spacing: 4 * zoom) {
                 Text(label).lineLimit(1).truncationMode(.middle)
@@ -327,6 +348,17 @@ private struct NodeView: View {
         }
     }
 
+    private func text(_ field: CycleSettings.Field) -> String {
+        node.cycle.map { studio.text(of: field, in: $0, node: node.id) } ?? ""
+    }
+
+    private func numberBox(_ field: CycleSettings.Field) -> some View {
+        Text(text(field)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            .padding(.horizontal, 3 * zoom)
+            .frame(width: NodeLayout.rangeWidth * zoom, height: (NodeLayout.row - 4) * zoom)
+            .background(.primary.opacity(0.08)).clipShape(.rect(cornerRadius: 4 * zoom))
+    }
+
     private func bar(_ label: String, @ViewBuilder value: () -> some View) -> some View {
         HStack(spacing: 5 * zoom) {
             Text(label).foregroundStyle(.secondary).lineLimit(1).fixedSize()
@@ -340,11 +372,11 @@ private struct NodeView: View {
         .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
     }
 
-    /// 「値」をつないだ設定は、ここでは変えられないので、枠をなくして数だけを見せる。
+    /// 「値」や「周期」をつないだ設定は、ここでは変えられないので、枠をなくして数だけを見せる。
     @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter) -> some View {
         let graph = studio.document.currentScene.graph
         let filter = node.filterID.flatMap { studio.document.filter($0) }
-        let value = parameter.value(in: filter.map { graph.values(of: $0, at: node) } ?? [:])
+        let value = parameter.value(in: filter.map { graph.values(of: $0, at: node, numbers: studio.cycles.mapValues(\.value)) } ?? [:])
         let text = value.formatted(parameter.format)
         if node.valueInputs[parameter.name] != nil {
             HStack(spacing: 4 * zoom) {
@@ -379,7 +411,7 @@ private struct NodeView: View {
         let graph = studio.document.currentScene.graph
         return ZStack(alignment: .topLeading) {
             if let point = layout.outputSocket {
-                dot(point, isValue: node.value != nil, isFilled: graph.links.contains { $0.from == node.id })
+                dot(point, isValue: node.number != nil, isFilled: graph.links.contains { $0.from == node.id })
             }
             ForEach(layout.inputSockets, id: \.socket) { socket, point in
                 dot(point, isValue: socket.isValue, isFilled: graph.source(of: socket) != nil)
@@ -402,7 +434,7 @@ private struct NodeView: View {
 private struct NodeHelp: View {
     private let rows = [
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
-        ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」をつないで変える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
+        ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」や「周期」をつないで変える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
         ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),

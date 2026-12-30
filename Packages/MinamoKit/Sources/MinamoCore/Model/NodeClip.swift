@@ -5,7 +5,7 @@ public struct NodeClip: Codable, Equatable, Sendable {
     public var nodes: [Node]
     public var sources: [Source]
     public var filters: [FilterInstance]
-    /// 選ばずに置いてきた「値」ノードの数。貼った先に線がなくても、見た目が変わらないようにする
+    /// 選ばずに置いてきた、数を出すノードの数。貼った先に線がなくても、見た目が変わらないようにする
     public var values: [UUID: Double]
 }
 
@@ -18,16 +18,16 @@ extension Document {
         let values = Set(nodes.flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
         return NodeClip(
             nodes: nodes, sources: sources.filter { sourceIDs.contains($0.id) }, filters: filters.filter { filterIDs.contains($0.id) },
-            values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.value.map { (id, $0) } }))
+            values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.number.map { (id, $0) } }))
     }
 
     /// 今のシーンに貼る。貼ったものどうしの線だけをつなぎ、線の途中に挟めるように、外の映像とはつながない。
-    /// 設定につないだ「値」は、同じシーンにあればつないだままにする。
+    /// 設定につないだ数のノードは、同じシーンにあればつないだままにする。
     /// - Parameter linked: 設定を元と共有する。元が残っていないものは、新しく作る
     /// - Returns: 貼ったノード
     @discardableResult
     public mutating func paste(_ clip: NodeClip, linked: Bool = false, offset: (x: Double, y: Double)) -> Set<UUID> {
-        let existing = Set(currentScene.graph.nodes.filter { $0.value != nil }.map(\.id))
+        let existing = Set(currentScene.graph.nodes.filter { $0.number != nil }.map(\.id))
         let copies = Dictionary(clip.nodes.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
         var pasted: Set<UUID> = []
         for original in clip.nodes {
@@ -60,7 +60,7 @@ extension Document {
                     node.kind = .filter(filter.id)
                 }
             case .merge: node.inputs.removeAll { $0 == nil }
-            case .value: break
+            case .value, .cycle: break
             case .output: continue
             }
             updateGraph { $0.add(node) }

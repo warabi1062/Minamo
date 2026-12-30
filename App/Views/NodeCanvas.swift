@@ -35,6 +35,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case reorder(UUID, index: Int)
         case parameter(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
         case value(UUID, start: CGPoint, value: Double)
+        case cycle(UUID, CycleSettings.Field, start: CGPoint, value: Double)
     }
 
     init(studio: Studio, state: NodeEditorState) {
@@ -70,6 +71,9 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
         /// 「値」ノードの数
         case value(UUID, Double, CGRect)
+        /// 「周期」ノードの数
+        case cycle(UUID, CycleSettings.Field, CGRect)
+        case fire(UUID)
         case setting(UUID, NodeLayout.SourceSetting, CGRect)
         case message(UUID, String, CGRect)
         case node(UUID)
@@ -78,7 +82,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         var node: UUID? {
             switch self {
             case .output(let id), .mute(let id), .shared(let id), .lock(let id), .name(let id, _), .setting(let id, _, _),
-                 .message(let id, _, _), .value(let id, _, _), .entry(let id, _), .node(let id): id
+                 .message(let id, _, _), .value(let id, _, _), .cycle(let id, _, _), .fire(let id), .entry(let id, _),
+                 .node(let id): id
             case .input(let socket): socket.node
             case .parameter(let layout, _, _): layout.node.id
             case .link: nil
@@ -106,6 +111,12 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 case .parameter(let parameter) where layout.node.valueInputs[parameter.name] == nil:
                     return .parameter(layout, parameter, frame)
                 case .value: return layout.node.value.map { .value(layout.node.id, $0, frame) }
+                case .range(_, let minimum, let maximum):
+                    let frames = NodeLayout.rangeFrames(in: frame)
+                    if frames.minimum.contains(point) { return .cycle(layout.node.id, minimum, frames.minimum) }
+                    if frames.maximum.contains(point) { return .cycle(layout.node.id, maximum, frames.maximum) }
+                case .field(_, let field): return .cycle(layout.node.id, field, frame)
+                case .fire: return .fire(layout.node.id)
                 case .setting(let setting): return .setting(layout.node.id, setting, frame)
                 case .message(let text): return .message(layout.node.id, text, frame)
                 case .input(let index, _) where layout.node.kind == .merge && layout.node.inputs.indices.contains(index):
@@ -132,7 +143,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
     /// `from` から引いた線を離せる入口。ノードの上ならどこで離しても、同じ種類のいちばん近い入口につなぐ。
     private func dropSocket(_ point: CGPoint, from: UUID) -> InputSocket? {
-        let isValue = graph[from]?.value != nil
+        let isValue = graph[from]?.number != nil
         let reach = Self.socketReach * 1.5 / max(state.zoom, 0.5)
         for layout in studio.nodeLayouts.reversed() where layout.frame.insetBy(dx: -reach, dy: 0).contains(point) {
             let sockets = layout.inputSockets.filter { $0.socket.isValue == isValue }
@@ -197,6 +208,19 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 return
             }
             drag = .value(id, start: view, value: value)
+        case .cycle(let id, let field, let frame):
+            studio.selectedNodeIDs = [id]
+            guard let settings = graph[id]?.cycle else { return }
+            if event.clickCount == 2 {
+                editNumber(settings[field], label: "周期の設定", frame: state.toView(frame)) { [studio] in
+                    studio.document.updateCycle(id, field, to: $0)
+                }
+                return
+            }
+            drag = .cycle(id, field, start: view, value: settings[field])
+        case .fire(let id):
+            studio.selectedNodeIDs = [id]
+            studio.fireCycle(id)
         case .name(let id, _) where event.clickCount == 2: editName(of: id)
         case .node(let id), .name(let id, _):
             if extends {
@@ -278,6 +302,11 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             // 画面に出る桁で止める
             let scale: Double = (studio.isCoarseValue(id) ? 1 : 100) * (event.modifierFlags.contains(.shift) ? 10 : 1)
             studio.document.updateValue(id, to: (new * scale).rounded() / scale)
+        case .cycle(let id, let field, let start, let value):
+            let scale = studio.dragScale(of: field, node: id, from: value)
+            let steps = 1 / scale.step * (event.modifierFlags.contains(.shift) ? 10 : 1)
+            let new = value + change(from: start, to: view, span: scale.span, event)
+            studio.document.updateCycle(id, field, to: (new * steps).rounded() / steps)
         case .detach, nil: break
         }
     }
@@ -542,15 +571,19 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
     }
 
-    // MARK: 画像を落とす
+    // MARK: ファイルを落とす
 
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { sender.imageURLs.isEmpty ? [] : .copy }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.imageURLs.isEmpty && sender.filterURLs.isEmpty ? [] : .copy
+    }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let urls = sender.imageURLs
+        let images = sender.imageURLs, filters = sender.filterURLs
         let point = state.toModel(convert(sender.draggingLocation, from: nil))
-        studio.addImages(urls, at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y - NodeLayout.header / 2))
-        return !urls.isEmpty
+        let place = CGPoint(x: point.x - NodeLayout.width / 2, y: point.y - NodeLayout.header / 2)
+        if !images.isEmpty { studio.addImages(images, at: place) }
+        if !filters.isEmpty { studio.addFilterFiles(filters, at: place) }
+        return !images.isEmpty || !filters.isEmpty
     }
 
     // MARK: メニュー
@@ -590,9 +623,10 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         var entries: [AddEntry] = []
         if from == nil, previous == nil, link == nil, socket?.isValue != false {
             entries.append(AddEntry(title: "値", section: .value, keyword: "value number") { [studio] in studio.addValue(at: place, to: socket) })
+            entries.append(AddEntry(title: "周期", section: .value, keyword: "cycle timer random") { [studio] in studio.addCycle(at: place, to: socket) })
         }
         if socket?.isValue == true { return entries }
-        if let from, graph[from]?.value != nil {
+        if let from, graph[from]?.number != nil {
             // どの設定につなぐかまで選べるようにする
             for entry in studio.filterEntries {
                 for parameter in entry.definition?.parameters ?? [] {
@@ -678,7 +712,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             return menu
         case .output(let node), .mute(let node), .shared(let node), .node(let node),
              .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _),
-             .value(let node, _, _), .entry(let node, _): id = node
+             .value(let node, _, _), .cycle(let node, _, _), .fire(let node), .entry(let node, _): id = node
         case .input(let socket): id = socket.node
         case .parameter(let layout, let parameter, _):
             id = layout.node.id
@@ -699,7 +733,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             menu.insertItem(kind, at: 0)
             menu.insertItem(.separator(), at: 1)
         }
-        if node.value == nil {
+        if node.number == nil {
             menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
             guard node.kind != .output else { return menu }
             menu.addItem(.separator())
@@ -707,7 +741,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             add(isOff ? "オンにする（M）" : "オフにする（M）") { [studio] in studio.toggleMute([id]) }
         }
         add("複製（⇧D）") { [studio] in studio.duplicateSelectedNodes(linked: false) }
-        if node.value == nil {
+        if node.number == nil {
             add("設定を共有して複製（⌥D）") { [studio] in studio.duplicateSelectedNodes(linked: true) }
         }
         add("名前を変更") { [weak self] in self?.editName(of: id) }

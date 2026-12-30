@@ -26,6 +26,8 @@ final class Studio {
     }
 
     private(set) var frameInfo = RenderEngine.FrameInfo()
+    /// 「周期」ノードの今の様子。画面に出す細かさに丸めてある
+    private(set) var cycles: [UUID: CycleReading] = [:]
     private(set) var cameraState = CameraSink.State.disconnected
     /// カメラの許可がなく、つなげないと思われる状態
     private(set) var isCameraDenied = false
@@ -159,6 +161,8 @@ final class Studio {
         if let info = engine.latestFrame?.info {
             if info.sourceSizes != frameInfo.sourceSizes || info.statuses != frameInfo.statuses
                 || info.framesPerSecond != frameInfo.framesPerSecond { frameInfo = info }
+            let readings = info.cycles.mapValues(\.rounded)
+            if readings != cycles { cycles = readings }
         }
         if sink.state != cameraState { cameraState = sink.state }
         requestCameraAccessIfNeeded()
@@ -316,7 +320,7 @@ final class Studio {
     func insertNode(_ new: NewNode) {
         let graph = document.currentScene.graph
         let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { graph[$0] } : nil
-        addNode(new, after: selected?.value == nil ? selected?.id ?? graph.output?.id : graph.output?.id)
+        addNode(new, after: selected?.number == nil ? selected?.id ?? graph.output?.id : graph.output?.id)
     }
 
     /// 「値」ノードを足す。つなぐ設定があれば、今の値を引き継いで見た目を変えない。
@@ -325,6 +329,15 @@ final class Studio {
         let value = socket.flatMap { parameter(at: $0) }?.value(in: filter?.values ?? [:])
         selectedNodeIDs = [document.addValue(value ?? 0.5, at: point, to: socket).id]
     }
+
+    /// 「周期」ノードを足す。つなぐ設定があれば、その範囲に合わせる。
+    func addCycle(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
+        let settings = socket.flatMap { parameter(at: $0) }.map { CycleSettings(for: $0) } ?? CycleSettings()
+        selectedNodeIDs = [document.addCycle(settings, at: point, to: socket).id]
+    }
+
+    /// 次を待たずに、今すぐ 1 回起こす。
+    func fireCycle(_ id: UUID) { engine.fireCycle(id) }
 
     @discardableResult
     func addNode(_ new: NewNode, after previous: UUID? = nil, at point: CGPoint = .zero) -> UUID {
@@ -425,6 +438,37 @@ final class Studio {
         perform { NSWorkspace.shared.open(try engine.filters.copyForEditing(entry)) }
     }
 
+    /// フィルターのファイルを選んで取り込み、最後の 1 つを `insertNode` と同じところに挟む。
+    func chooseFilterFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: FilterLibrary.fileExtension)].compactMap { $0 }
+        panel.allowsMultipleSelection = true
+        panel.message = "取り込むフィルターのファイル（.\(FilterLibrary.fileExtension)）を選んでください"
+        guard panel.runModal() == .OK, let file = importFilters(panel.urls).last else { return }
+        insertNode(.filter(file: file))
+    }
+
+    /// Finder から落としたフィルターを取り込み、ノードを置く。線にはつながない。
+    func addFilterFiles(_ urls: [URL], at point: CGPoint) {
+        beginDrag()
+        defer { endDrag() }
+        for (index, file) in importFilters(urls).enumerated() {
+            addNode(.filter(file: file), at: CGPoint(x: point.x + CGFloat(index) * 40, y: point.y + CGFloat(index) * 40))
+        }
+    }
+
+    /// 使えないファイルがあれば、理由をまとめて知らせる。
+    private func importFilters(_ urls: [URL]) -> [String] {
+        var files: [String] = [], failures: [String] = []
+        for url in urls {
+            do { files.append(try engine.filters.importFile(url)) } catch { failures.append(error.localizedDescription) }
+        }
+        // 足したノードに、一瞬「見つかりません」と出ないようにする
+        filterEntries = engine.filters.entries
+        if !failures.isEmpty { notice = failures.joined(separator: "\n\n") }
+        return files
+    }
+
     func openFilter(_ entry: FilterLibrary.Entry) { NSWorkspace.shared.open(entry.url) }
 
     func openFilterFolder() { NSWorkspace.shared.open(engine.filters.userFolder) }
@@ -446,6 +490,12 @@ extension NSPasteboard.PasteboardType {
 }
 
 extension NSDraggingInfo {
+    /// Finder から落とされたフィルターのファイル
+    @MainActor var filterURLs: [URL] {
+        let urls = draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { $0.pathExtension.lowercased() == FilterLibrary.fileExtension }
+    }
+
     /// Finder から落とされた画像ファイル
     @MainActor var imageURLs: [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [

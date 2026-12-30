@@ -94,17 +94,28 @@ extension Document {
         add(.merge, after: previous, x: x, y: y)
     }
 
-    /// 「値」ノードを足す。
+    @discardableResult
+    public mutating func addValue(_ value: Double, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> Node {
+        addNumber(.value(value), at: point, to: socket)
+    }
+
+    @discardableResult
+    public mutating func addCycle(
+        _ settings: CycleSettings = CycleSettings(), at point: CGPoint? = nil, to socket: InputSocket? = nil
+    ) -> Node {
+        addNumber(.cycle(settings), at: point, to: socket)
+    }
+
+    /// 数を出すノードを足す。
     /// - Parameters:
     ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
     ///   - socket: つなぐフィルターの設定
-    @discardableResult
-    public mutating func addValue(_ value: Double, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> Node {
+    private mutating func addNumber(_ kind: Node.Kind, at point: CGPoint?, to socket: InputSocket?) -> Node {
         let graph = currentScene.graph
         let target = socket.flatMap { graph[$0.node] } ?? graph.output
         let x = point.map { Double($0.x) } ?? (target?.x ?? 0) - Graph.columnWidth
         let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
-        let node = Node(kind: .value(value), x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - 110 }.min() ?? target?.y ?? 0)
+        let node = Node(kind: kind, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - (kind.isCycle ? 230 : 110) }.min() ?? target?.y ?? 0)
         updateGraph { graph in
             graph.add(node)
             if let socket { graph.connect(node.id, to: socket) }
@@ -124,6 +135,16 @@ extension Document {
         guard value.isFinite else { return }
         updateGraph { graph in
             graph.update(id) { if $0.value != nil { $0.kind = .value(value) } }
+        }
+    }
+
+    public mutating func updateCycle(_ id: UUID, _ field: CycleSettings.Field, to value: Double) {
+        updateGraph { graph in
+            graph.update(id) { node in
+                guard var settings = node.cycle else { return }
+                settings[field] = value
+                node.kind = .cycle(settings)
+            }
         }
     }
 

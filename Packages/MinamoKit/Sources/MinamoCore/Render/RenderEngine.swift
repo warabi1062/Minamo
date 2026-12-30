@@ -11,6 +11,8 @@ public final class RenderEngine: @unchecked Sendable {
         public var statuses: [UUID: SourceStatus] = [:]
         /// 直近 1 秒に出したフレーム数
         public var framesPerSecond = 0
+        /// 「周期」ノードの今の様子
+        public var cycles: [UUID: CycleReading] = [:]
 
         public init() {}
     }
@@ -31,10 +33,12 @@ public final class RenderEngine: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private let startTime = ProcessInfo.processInfo.systemUptime
     private var frameTimes: [TimeInterval] = []
+    private var clock = CycleClock()
 
     private let lock = NSLock()
     private var document = Document()
     private var showsTestPattern = false
+    private var firedCycles: Set<UUID> = []
     private var latest: (buffer: CVPixelBuffer, info: FrameInfo)?
     private var frameHandler: (@Sendable (CVPixelBuffer) -> Void)?
 
@@ -54,6 +58,8 @@ public final class RenderEngine: @unchecked Sendable {
 
     public func setDocument(_ document: Document) { lock.withLock { self.document = document } }
     public func setShowsTestPattern(_ shows: Bool) { lock.withLock { showsTestPattern = shows } }
+    /// 「周期」ノードを、次のフレームで 1 回起こす。
+    public func fireCycle(_ id: UUID) { lock.withLock { _ = firedCycles.insert(id) } }
 
     /// 最後に出した 1 枚。プレビューはこれをそのまま表示するので、仮想カメラの映像と必ず一致する。
     public var latestFrame: (buffer: CVPixelBuffer, info: FrameInfo)? { lock.withLock { latest } }
@@ -81,7 +87,7 @@ public final class RenderEngine: @unchecked Sendable {
 
     private func renderFrame() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard let (buffer, infos) = drawFrame(time: now - startTime) else { return }
+        guard let (buffer, infos, cycles) = drawFrame(time: now - startTime) else { return }
 
         frameTimes.append(now)
         frameTimes.removeAll { $0 <= now - 1 }
@@ -89,6 +95,7 @@ public final class RenderEngine: @unchecked Sendable {
         info.sourceSizes = infos.compactMapValues(\.size)
         info.statuses = infos.mapValues(\.status)
         info.framesPerSecond = frameTimes.count
+        info.cycles = cycles
 
         let handler = lock.withLock { () -> (@Sendable (CVPixelBuffer) -> Void)? in
             latest = (buffer, info)
@@ -97,8 +104,12 @@ public final class RenderEngine: @unchecked Sendable {
         handler?(buffer)
     }
 
-    func drawFrame(time: Double) -> (CVPixelBuffer, [UUID: Compositor.SourceInfo])? {
-        let (document, showsTestPattern) = lock.withLock { (self.document, self.showsTestPattern) }
+    func drawFrame(time: Double) -> (buffer: CVPixelBuffer, sources: [UUID: Compositor.SourceInfo], cycles: [UUID: CycleReading])? {
+        let (document, showsTestPattern, fired) = lock.withLock {
+            defer { firedCycles = [] }
+            return (self.document, self.showsTestPattern, firedCycles)
+        }
+        let cycles = clock.advance(document, to: time, firing: fired)
         var created: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pixelBuffers, &created)
         guard let buffer = created, let commands = commandQueue.makeCommandBuffer() else { return nil }
@@ -110,12 +121,13 @@ public final class RenderEngine: @unchecked Sendable {
         guard let wrapped, let output = CVMetalTextureGetTexture(wrapped) else { return nil }
 
         // テスト映像の間も、ソースの状態は更新し続ける
-        let infos = compositor.render(document, time: time, into: output, commands: commands)
+        let infos = compositor.render(
+            document, numbers: cycles.mapValues(\.value), time: time, into: output, commands: commands)
         if showsTestPattern { compositor.renderTestPattern(time: time, into: output, commands: commands) }
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed else { return nil }
-        return (buffer, infos)
+        return (buffer, infos, cycles)
     }
 
     private static func makePool() -> CVPixelBufferPool? {
