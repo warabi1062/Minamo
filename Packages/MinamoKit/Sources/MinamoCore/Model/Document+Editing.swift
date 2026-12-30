@@ -43,6 +43,12 @@ extension Document {
         removeNodes(Set(currentScene.graph.chain(from: itemID).nodes))
     }
 
+    /// 重なりの順を変える。
+    public mutating func moveItem(_ itemID: UUID, _ move: LayerMove) {
+        guard let layer = currentScene.graph.layer(of: itemID) else { return }
+        updateGraph { $0.moveInput(of: layer.socket.node, from: layer.socket.index, to: move.target(from: layer.socket.index, count: layer.count)) }
+    }
+
     public mutating func updateItem(_ itemID: UUID, _ change: (inout SceneItem) -> Void) {
         updateGraph { graph in
             graph.update(itemID) { node in

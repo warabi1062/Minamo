@@ -230,6 +230,18 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
+    /// ソースの重なりの順を決めている「重ねる」の入力と、その「重ねる」の入力の数。
+    ///
+    /// 「重ねる」が入れ子なら、いちばん内側のまとまりの中で動かす。順を変えようがなければ nil
+    public func layer(of item: UUID) -> (socket: InputSocket, count: Int)? {
+        var id = item
+        while let socket = chain(from: id).merge, let count = self[socket.node]?.inputs.count {
+            if count > 1 { return (socket, count) }
+            id = socket.node
+        }
+        return nil
+    }
+
     // MARK: 整列
 
     public static let columnWidth: Double = 280
@@ -366,5 +378,20 @@ public struct NodeLink: Hashable, Sendable {
     public init(from: UUID, to: InputSocket) {
         self.from = from
         self.to = to
+    }
+}
+
+/// 重なりの順の動かし方。
+public enum LayerMove: CaseIterable, Sendable {
+    case front, forward, backward, back
+
+    /// 先頭（0）が最前面
+    public func target(from index: Int, count: Int) -> Int {
+        switch self {
+        case .front: 0
+        case .forward: max(index - 1, 0)
+        case .backward: min(index + 1, count - 1)
+        case .back: count - 1
+        }
     }
 }

@@ -252,7 +252,7 @@ final class PreviewCanvas: NSView {
 }
 
 extension NSMenu {
-    /// ソースの位置とロックの操作。プレビューとノードの右クリックで共通に使う。
+    /// ソースの位置と重なりの順、ロックの操作。プレビューとノードの右クリックで共通に使う。
     @MainActor
     func addPlacementItems(for item: SceneItem, studio: Studio) {
         let moves = [
@@ -264,7 +264,29 @@ extension NSMenu {
             move.isEnabled = !item.isLocked
             addItem(move)
         }
+        let layer = studio.document.currentScene.graph.layer(of: item.id)
+        let order = NSMenu()
+        order.autoenablesItems = false
+        for move in LayerMove.allCases {
+            let entry = ClosureMenuItem(title: move.label) { studio.document.moveItem(item.id, move) }
+            entry.isEnabled = layer.map { move.target(from: $0.socket.index, count: $0.count) != $0.socket.index } ?? false
+            order.addItem(entry)
+        }
+        let holder = NSMenuItem(title: "重なりの順", action: nil, keyEquivalent: "")
+        holder.submenu = order
+        addItem(holder)
         addItem(ClosureMenuItem(title: item.isLocked ? "ロックを解除" : "ロック") { studio.toggleLock(item.id) })
+    }
+}
+
+private extension LayerMove {
+    var label: String {
+        switch self {
+        case .front: "最前面へ"
+        case .forward: "前へ"
+        case .backward: "後ろへ"
+        case .back: "最背面へ"
+        }
     }
 }
 

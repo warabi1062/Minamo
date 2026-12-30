@@ -88,6 +88,29 @@ struct DocumentTests {
         #expect(document.currentSceneID == second)
     }
 
+    @Test func 重なりの順を動かせる() {
+        var document = Document()
+        let ids = ["A", "B", "C"].map { document.addSource(name: $0, kind: red).id }
+        document.addFilter("a.metal", after: ids[0])
+        func names() -> String { document.currentScene.items.map { document.source($0.sourceID)!.name }.joined() }
+        #expect(names() == "CBA")
+        document.moveItem(ids[0], .forward)
+        #expect(names() == "CAB")
+        document.moveItem(ids[0], .front)
+        document.moveItem(ids[0], .forward)
+        #expect(names() == "ACB")
+        document.moveItem(ids[2], .back)
+        #expect(names() == "ABC")
+        document.moveItem(ids[0], .backward)
+        #expect(names() == "BAC")
+    }
+
+    @Test func 一つしかないソースの順は変えられない() {
+        var document = Document()
+        let item = document.addSource(name: "A", kind: red)
+        #expect(document.currentScene.graph.layer(of: item.id) == nil)
+    }
+
     @Test func 保存して読み直すと同じ状態になる() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
