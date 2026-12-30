@@ -21,12 +21,8 @@ struct MainView: View {
                     PreviewView(studio: studio)
                 }
                 .frame(minHeight: 280, idealHeight: 420)
-                HStack(spacing: 0) {
-                    NodeEditor(studio: studio)
-                    Divider()
-                    Inspector(studio: studio).frame(width: 290)
-                }
-                .frame(minHeight: 220, idealHeight: 380)
+                NodeEditor(studio: studio)
+                    .frame(minHeight: 220, idealHeight: 380)
             }
         }
         .alert("お知らせ", isPresented: .init(get: { studio.notice != nil }, set: { if !$0 { studio.notice = nil } })) {

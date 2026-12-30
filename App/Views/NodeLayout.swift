@@ -8,10 +8,23 @@ import SwiftUI
 struct NodeLayout {
     enum Row: Equatable {
         case output(String)
-        case error(String)
+        /// 知らせ。押すと全文が出る
+        case message(String)
+        case setting(SourceSetting)
         case parameter(FilterDefinition.Parameter)
         case input(Int, String)
     }
+
+    /// ソースの設定項目
+    enum SourceSetting: Equatable {
+        /// 押すと候補から選べる
+        case choice(Choice, label: String, value: String)
+        case flip(Bool)
+        case image(path: String)
+        case color(ColorSettings)
+    }
+
+    enum Choice: Equatable { case server, alpha }
 
     static let width: CGFloat = 200
     static let header: CGFloat = 28
@@ -19,6 +32,8 @@ struct NodeLayout {
     static let bottom: CGFloat = 6
     /// 見出しの右端の、オン・オフのボタン
     static let muteWidth: CGFloat = 28
+    /// その左の、設定を共有している数
+    static let sharedWidth: CGFloat = 34
 
     let node: Node
     let rows: [Row]
@@ -32,14 +47,21 @@ struct NodeLayout {
         }
         switch node.kind {
         case .source(let item):
-            rows = [.output(studio.document.source(item.sourceID)?.kind.label ?? "")]
+            let source = studio.document.source(item.sourceID)
+            var rows: [Row] = [.output(source?.kind.label ?? "")]
+            rows += (source.map { Self.settings($0.kind) } ?? []).map { .setting($0) }
+            if let message = studio.frameInfo.statuses[item.sourceID]?.message { rows.append(.message(message)) }
+            self.rows = rows
         case .filter(let id):
             let entry = studio.document.filter(id).flatMap { studio.filterEntry($0.file) }
             var rows: [Row] = [.output("映像")]
-            if entry == nil {
-                rows.append(.error("ファイルがありません"))
-            } else if entry?.error != nil {
-                rows.append(.error("エラーがあります"))
+            if let entry {
+                if let error = entry.error {
+                    let state = entry.definition == nil ? "エラーがあるため、かかっていません" : "エラーがあるため、直前の版で動いています"
+                    rows.append(.message("\(state)\n\n\(error)"))
+                }
+            } else if let file = studio.document.filter(id)?.file, !studio.filterEntries.isEmpty {
+                rows.append(.message("\(file) が見つかりません。ファイルを戻すと、また使えます。"))
             }
             rows += (entry?.definition?.parameters ?? []).map { .parameter($0) }
             rows += inputs(["映像"] + (entry?.definition?.inputs.map(\.label) ?? []))
@@ -54,6 +76,20 @@ struct NodeLayout {
         }
     }
 
+    private static func settings(_ kind: SourceKind) -> [SourceSetting] {
+        switch kind {
+        case .syphon(let settings):
+            let server = SyphonServer(appName: settings.appName, serverName: settings.serverName)
+            return [
+                .choice(.server, label: "出力元", value: settings.isUnselected ? "選んでください" : server.label),
+                .choice(.alpha, label: "透過", value: settings.alpha.label),
+                .flip(settings.flipsVertically),
+            ]
+        case .image(let settings): return [.image(path: settings.path)]
+        case .color(let settings): return [.color(settings)]
+        }
+    }
+
     var height: CGFloat { Self.header + CGFloat(rows.count) * Self.row + Self.bottom }
     var frame: CGRect { CGRect(x: node.x, y: node.y, width: Self.width, height: height) }
 
@@ -64,6 +100,12 @@ struct NodeLayout {
     var muteFrame: CGRect? {
         if node.kind == .output { return nil }
         return CGRect(x: frame.maxX - Self.muteWidth, y: node.y, width: Self.muteWidth, height: Self.header)
+    }
+
+    /// 設定を共有しているときだけ押せる
+    var sharedFrame: CGRect? {
+        guard node.filterID != nil, let muteFrame else { return nil }
+        return CGRect(x: muteFrame.minX - Self.sharedWidth, y: node.y, width: Self.sharedWidth, height: Self.header)
     }
 
     var outputSocket: CGPoint? {

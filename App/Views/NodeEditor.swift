@@ -7,6 +7,7 @@ import SwiftUI
 struct NodeEditor: View {
     let studio: Studio
     @State private var state = NodeEditorState()
+    @State private var showsHelp = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -37,6 +38,8 @@ struct NodeEditor: View {
                 state.fit(studio.nodeLayouts)
             }
             IconButton("arrow.up.left.and.down.right.magnifyingglass", "全体を表示（Home）") { state.fit(studio.nodeLayouts) }
+            IconButton("questionmark.circle", "ノードの操作") { showsHelp.toggle() }
+                .popover(isPresented: $showsHelp, arrowEdge: .top) { NodeHelp() }
         }
         .padding(.horizontal, 10).frame(height: 32)
     }
@@ -171,7 +174,7 @@ private struct NodeView: View {
     private var header: some View {
         HStack(spacing: 5 * zoom) {
             Image(systemName: symbol)
-            Text(studio.title(of: node)).fontWeight(.semibold).lineLimit(1)
+            Text(studio.title(of: node)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             if let id = node.filterID {
                 let users = studio.document.users(ofFilter: id)
@@ -210,14 +213,56 @@ private struct NodeView: View {
         case .output(let label):
             Text(label).foregroundStyle(.secondary).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12 * zoom)
-        case .error(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(1)
+        case .message(let message):
+            Label(message.split(separator: "\n").last.map(String.init) ?? "", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
+        case .setting(let setting): settingBar(setting)
         case .parameter(let parameter): valueBar(parameter)
         case .input(_, let label):
             Text(label).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
         }
+    }
+
+    @ViewBuilder private func settingBar(_ setting: NodeLayout.SourceSetting) -> some View {
+        switch setting {
+        case .choice(_, let label, let value):
+            bar(label) {
+                Text(value).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8 * zoom)).foregroundStyle(.secondary)
+            }
+        case .flip(let isOn):
+            bar("上下を反転") {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13 * zoom)).foregroundStyle(isOn ? Color.accentColor : .secondary)
+            }
+        case .image(let path):
+            bar("画像") {
+                Text(path.isEmpty ? "選んでください" : (path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "folder").font(.system(size: 9 * zoom)).foregroundStyle(.secondary)
+            }
+        case .color(let color):
+            bar("色") {
+                RoundedRectangle(cornerRadius: 3 * zoom)
+                    .fill(Color(.sRGB, red: color.red, green: color.green, blue: color.blue, opacity: color.alpha))
+                    .overlay { RoundedRectangle(cornerRadius: 3 * zoom).strokeBorder(.primary.opacity(0.3), lineWidth: 1) }
+                    .frame(width: 100 * zoom, height: 14 * zoom)
+            }
+        }
+    }
+
+    private func bar(_ label: String, @ViewBuilder value: () -> some View) -> some View {
+        HStack(spacing: 5 * zoom) {
+            Text(label).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+            Spacer(minLength: 0)
+            value()
+        }
+        .padding(.horizontal, 7 * zoom)
+        .frame(maxHeight: .infinity)
+        .background(.primary.opacity(0.08))
+        .clipShape(.rect(cornerRadius: 4 * zoom))
+        .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
     }
 
     /// Blender と同じ、横にドラッグして変える値。
@@ -254,5 +299,31 @@ private struct NodeView: View {
             .overlay { Circle().strokeBorder(isFilled ? .black.opacity(0.5) : Color.yellow, lineWidth: 1.5 * zoom) }
             .frame(width: size, height: size)
             .offset(x: (point.x - node.x) * zoom - size / 2, y: (point.y - node.y) * zoom - size / 2)
+    }
+}
+
+/// ノードの操作の一覧。
+private struct NodeHelp: View {
+    private let rows = [
+        ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
+        ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("ノードを線の上へ", "間に挟む"),
+        ("⇧A・右クリック", "ノードを追加"), ("⇧D", "複製"), ("⌥D", "設定を共有して複製"),
+        ("M", "オン・オフ"), ("X・Delete", "消す"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
+    ]
+
+    var body: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+            ForEach(rows, id: \.0) { keys, action in
+                GridRow { Text(keys); Text(action).foregroundStyle(.secondary) }
+            }
+        }
+        .font(.callout).padding(14)
+    }
+}
+
+extension FilterDefinition.Parameter {
+    /// 範囲が広い項目は、小数を出さない
+    var format: FloatingPointFormatStyle<Double> {
+        .number.precision(.fractionLength(maximum - minimum > 20 ? 0 : 2))
     }
 }

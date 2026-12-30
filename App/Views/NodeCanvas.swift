@@ -19,6 +19,7 @@ final class NodeCanvasView: NSView {
     private let state: NodeEditorState
     private var drag: Drag?
     private var isSpaceDown = false
+    private var valueField: ValueField?
 
     private enum Drag {
         case pan(last: CGPoint)
@@ -51,7 +52,10 @@ final class NodeCanvasView: NSView {
         case output(UUID)
         case input(InputSocket)
         case mute(UUID)
-        case parameter(NodeLayout, FilterDefinition.Parameter)
+        case shared(UUID)
+        case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
+        case setting(UUID, NodeLayout.SourceSetting, CGRect)
+        case message(UUID, String, CGRect)
         case node(UUID)
     }
 
@@ -64,9 +68,16 @@ final class NodeCanvasView: NSView {
                nearest.point.distance(to: point) <= reach { return .input(nearest.socket) }
             guard layout.frame.contains(point) else { continue }
             if layout.muteFrame?.contains(point) == true { return .mute(layout.node.id) }
+            if let id = layout.node.filterID, layout.sharedFrame?.contains(point) == true,
+               studio.document.users(ofFilter: id) > 1 { return .shared(layout.node.id) }
             for (index, row) in layout.rows.enumerated() {
-                if case .parameter(let parameter) = row, layout.frame(ofRow: index).insetBy(dx: 10, dy: 0).contains(point) {
-                    return .parameter(layout, parameter)
+                let frame = layout.frame(ofRow: index).insetBy(dx: 10, dy: 0)
+                guard frame.contains(point) else { continue }
+                switch row {
+                case .parameter(let parameter): return .parameter(layout, parameter, frame)
+                case .setting(let setting): return .setting(layout.node.id, setting, frame)
+                case .message(let text): return .message(layout.node.id, text, frame)
+                case .output, .input: break
                 }
             }
             return .node(layout.node.id)
@@ -109,9 +120,20 @@ final class NodeCanvasView: NSView {
             state.pending = .init(from: from, socket: socket, end: point)
             drag = .link
         case .mute(let id): studio.toggleMute([id])
-        case .parameter(let layout, let parameter):
+        case .shared(let id): showSharedMenu(id, at: view)
+        case .setting(let id, let setting, let frame):
+            studio.selectedNodeIDs = [id]
+            change(setting, of: id, frame: state.toView(frame))
+        case .message(let id, let text, let frame):
+            studio.selectedNodeIDs = [id]
+            showMessage(text, at: state.toView(frame))
+        case .parameter(let layout, let parameter, let frame):
             studio.selectedNodeIDs = [layout.node.id]
             guard let id = layout.node.filterID, let filter = studio.document.filter(id) else { return }
+            if event.clickCount == 2 {
+                editValue(parameter, filter: filter, frame: state.toView(frame))
+                return
+            }
             drag = .value(parameter, filter: id, start: view, value: parameter.value(in: filter.values))
         case .node(let id):
             if extends {
@@ -223,6 +245,7 @@ final class NodeCanvasView: NSView {
     override func otherMouseUp(with event: NSEvent) { drag = nil }
 
     override func scrollWheel(with event: NSEvent) {
+        valueField?.finish()
         // トラックパッドは移動、マウスのホイールは Blender と同じく拡大縮小
         if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
             let amount = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.01 : event.scrollingDeltaY * 0.1
@@ -233,7 +256,106 @@ final class NodeCanvasView: NSView {
         }
     }
 
-    override func magnify(with event: NSEvent) { state.zoom(by: 1 + event.magnification, at: location(event)) }
+    override func magnify(with event: NSEvent) {
+        valueField?.finish()
+        state.zoom(by: 1 + event.magnification, at: location(event))
+    }
+
+    // MARK: ノードの上の設定
+
+    private func change(_ setting: NodeLayout.SourceSetting, of node: UUID, frame: CGRect) {
+        guard let source = graph[node]?.item.flatMap({ studio.document.source($0.sourceID) }) else { return }
+        switch (setting, source.kind) {
+        case (.choice(let choice, _, _), .syphon(let settings)):
+            let menu = choice == .server ? serverMenu(settings, source: source.id) : alphaMenu(settings, source: source.id)
+            menu.minimumWidth = frame.width
+            menu.popUp(positioning: menu.items.first { $0.state == .on }, at: CGPoint(x: frame.minX, y: frame.minY), in: self)
+        case (.flip(let isOn), .syphon(var settings)):
+            settings.flipsVertically = !isOn
+            studio.document.updateSource(source.id) { $0.kind = .syphon(settings) }
+        case (.image, .image):
+            guard let url = studio.chooseImage() else { return }
+            studio.document.updateSource(source.id) { $0.kind = .image(ImageSettings(path: url.path)) }
+        case (.color, .color(let color)):
+            let anchor = window?.convertToScreen(convert(frame, to: nil))
+            SourceColorPanel.shared.show(color, source: source.id, studio: studio, near: anchor, on: window?.screen)
+        default: break
+        }
+    }
+
+    private func serverMenu(_ settings: SyphonSettings, source: UUID) -> NSMenu {
+        let current = SyphonServer(appName: settings.appName, serverName: settings.serverName)
+        let menu = NSMenu()
+        if !settings.isUnselected, !studio.syphonServers.contains(current) {
+            let item = NSMenuItem(title: "\(current.label)（起動していません）", action: nil, keyEquivalent: "")
+            item.state = .on
+            menu.addItem(item)
+        }
+        for server in studio.syphonServers {
+            let item = ClosureMenuItem(title: server.label) { [studio] in
+                var new = settings
+                new.appName = server.appName
+                new.serverName = server.serverName
+                studio.document.updateSource(source) { $0.kind = .syphon(new) }
+            }
+            item.state = server == current ? .on : .off
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
+            menu.addItem(NSMenuItem(title: "Syphonで出力しているアプリがありません", action: nil, keyEquivalent: ""))
+        }
+        return menu
+    }
+
+    private func alphaMenu(_ settings: SyphonSettings, source: UUID) -> NSMenu {
+        let menu = NSMenu()
+        for alpha in AlphaMode.allCases {
+            let item = ClosureMenuItem(title: alpha.label) { [studio] in
+                var new = settings
+                new.alpha = alpha
+                studio.document.updateSource(source) { $0.kind = .syphon(new) }
+            }
+            item.state = alpha == settings.alpha ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func showSharedMenu(_ node: UUID, at point: CGPoint) {
+        guard let filter = graph[node]?.filterID else { return }
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(
+            title: "\(studio.document.users(ofFilter: filter))か所で同じ設定を使っています", action: nil, keyEquivalent: ""))
+        menu.addItem(ClosureMenuItem(title: "共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(node) })
+        menu.popUp(positioning: nil, at: point, in: self)
+    }
+
+    private func showMessage(_ text: String, at frame: CGRect) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let content = NSHostingController(rootView: Text(text).textSelection(.enabled).padding(12))
+        popover.contentViewController = content
+        popover.contentSize = content.sizeThatFits(in: CGSize(width: 440, height: 600))
+        popover.show(relativeTo: frame, of: self, preferredEdge: .maxY)
+    }
+
+    private func editValue(_ parameter: FilterDefinition.Parameter, filter: FilterInstance, frame: CGRect) {
+        valueField?.finish()
+        let field = ValueField(frame: frame.insetBy(dx: 0, dy: 1), value: parameter.value(in: filter.values)) { [weak self] value in
+            guard let self else { return }
+            valueField = nil
+            if let value {
+                studio.document.updateFilter(filter.id) {
+                    $0.values[parameter.name] = min(max(value, parameter.minimum), parameter.maximum)
+                }
+            }
+            window?.makeFirstResponder(self)
+        }
+        field.setAccessibilityLabel("\(parameter.label) の値")
+        valueField = field
+        addSubview(field)
+        window?.makeFirstResponder(field)
+    }
 
     // MARK: キー
 
@@ -312,9 +434,10 @@ final class NodeCanvasView: NSView {
         func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureMenuItem(title: title, action: action)) }
         switch hit(point) {
         case nil: return addMenu(at: point)
-        case .output(let node), .mute(let node), .node(let node): id = node
+        case .output(let node), .mute(let node), .shared(let node), .node(let node),
+             .setting(let node, _, _), .message(let node, _, _): id = node
         case .input(let socket): id = socket.node
-        case .parameter(let layout, let parameter):
+        case .parameter(let layout, let parameter, _):
             id = layout.node.id
             if let filter = layout.node.filterID {
                 add("「\(parameter.label)」を初期値に戻す") { [studio] in
@@ -351,6 +474,87 @@ final class NodeCanvasView: NSView {
         menu.addItem(.separator())
         add("消す（X）") { [studio] in studio.removeSelectedNodes() }
         return menu
+    }
+}
+
+/// ダブルクリックした値の上に出す入力欄。Return か、ほかを触ると決まり、Escape でやめる。
+@MainActor
+private final class ValueField: NSTextField, NSTextFieldDelegate {
+    private var onEnd: ((Double?) -> Void)?
+    private let original: String
+
+    init(frame: CGRect, value: Double, onEnd: @escaping (Double?) -> Void) {
+        self.onEnd = onEnd
+        original = value.formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
+        super.init(frame: frame)
+        stringValue = original
+        alignment = .right
+        font = .monospacedDigitSystemFont(ofSize: min(max(frame.height * 0.52, 9), 20), weight: .regular)
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError("使わない") }
+
+    func finish() { end(commits: true) }
+
+    private func end(commits: Bool) {
+        guard let onEnd else { return }
+        self.onEnd = nil
+        let text = currentEditor()?.string ?? stringValue
+        // 全角で打っても読めるようにする
+        let number = Double((text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text).trimmingCharacters(in: .whitespaces))
+        removeFromSuperview()
+        onEnd(commits && text != original ? number.flatMap { $0.isFinite ? $0 : nil } : nil)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): end(commits: true)
+        case #selector(NSResponder.cancelOperation(_:)): end(commits: false)
+        default: return false
+        }
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) { end(commits: true) }
+}
+
+/// 単色のソースの色を選ぶ、macOS 標準のパネル。
+@MainActor
+private final class SourceColorPanel: NSObject {
+    static let shared = SourceColorPanel()
+    private var source: UUID?
+    private weak var studio: Studio?
+
+    func show(_ color: ColorSettings, source: UUID, studio: Studio, near anchor: CGRect?, on screen: NSScreen?) {
+        let panel = NSColorPanel.shared
+        // 前に選んでいたソースの色を変えてしまわないように、先に外しておく
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        self.source = source
+        self.studio = studio
+        panel.showsAlpha = true
+        panel.color = NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+        panel.setTarget(self)
+        panel.setAction(#selector(changed))
+        if !panel.isVisible, let anchor, let area = screen?.visibleFrame {
+            // ノードの右に出し、画面からはみ出すときは収める
+            let size = panel.frame.size
+            panel.setFrameOrigin(CGPoint(
+                x: max(area.minX, min(anchor.maxX + 24, area.maxX - size.width)),
+                y: max(area.minY, min(anchor.maxY - size.height, area.maxY - size.height))))
+        }
+        panel.orderFront(nil)
+    }
+
+    @objc private func changed(_ panel: NSColorPanel) {
+        guard let source, let studio, let value = panel.color.usingColorSpace(.sRGB),
+              case .color(var color) = studio.document.source(source)?.kind else { return }
+        color.red = value.redComponent
+        color.green = value.greenComponent
+        color.blue = value.blueComponent
+        color.alpha = value.alphaComponent
+        studio.document.updateSource(source) { $0.kind = .color(color) }
     }
 }
 

@@ -22,7 +22,7 @@ extension Document {
             let x = (graph[merge]?.x ?? 0) - Graph.columnWidth
             // 手前のものほど上に並び、線が交差しないように、同じ列のいちばん上に置く
             let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
-            graph.add(Node(item: item, x: x, y: column.map { $0.y - 80 }.min() ?? graph[merge]?.y ?? 0))
+            graph.add(Node(item: item, x: x, y: column.map { $0.y - 160 }.min() ?? graph[merge]?.y ?? 0))
             graph.connect(item.id, to: InputSocket(node: merge, index: 0))
         }
         return item
