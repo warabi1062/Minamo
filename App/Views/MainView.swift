@@ -7,8 +7,7 @@ struct MainView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CameraBar(studio: studio)
-            Divider()
+            CameraNotice(studio: studio)
             VSplitView {
                 VStack(spacing: 0) {
                     SceneTabs(studio: studio)
@@ -28,38 +27,25 @@ struct MainView: View {
     }
 }
 
-/// 仮想カメラの状態と、インストールの操作。
-struct CameraBar: View {
-    @Bindable var studio: Studio
-    @State private var asksRemoval = false
+/// 仮想カメラを使うために、してもらうことがあるときだけ出す知らせ。
+struct CameraNotice: View {
+    let studio: Studio
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol.name).foregroundStyle(symbol.color)
-            Text(message).fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            buttons
-            Menu {
-                Toggle("テスト映像を流す", isOn: $studio.showsTestPattern)
-                Divider()
-                Button("仮想カメラを入れ直す") { studio.cameraExtension.install() }
-                Button("仮想カメラを削除…") { asksRemoval = true }
-                    .disabled(studio.cameraExtension.state == .notInstalled)
-            } label: {
-                Image(systemName: "ellipsis.circle")
+        if let message {
+            HStack(spacing: 10) {
+                Image(systemName: isWarning ? "exclamationmark.triangle.fill" : "video.slash")
+                    .foregroundStyle(isWarning ? .orange : .secondary)
+                Text(message).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                button
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("仮想カメラのメニュー")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .confirmationDialog("仮想カメラを削除しますか？", isPresented: $asksRemoval) {
-            Button("削除", role: .destructive) { studio.cameraExtension.remove() }
-        } message: {
-            Text("Web会議アプリのカメラ一覧から\(AppInfo.name)が消えます。シーンやソースの設定は残ります。")
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            Divider()
         }
     }
 
-    @ViewBuilder private var buttons: some View {
+    @ViewBuilder private var button: some View {
         switch studio.cameraExtension.state {
         case .notInstalled, .failed: Button("仮想カメラを入れる") { studio.cameraExtension.install() }
         case .needsApproval: Button("システム設定を開く") { studio.cameraExtension.openSystemSettings() }
@@ -68,20 +54,16 @@ struct CameraBar: View {
         }
     }
 
-    private var isSending: Bool { studio.cameraState == .connected }
-
-    private var symbol: (name: String, color: Color) {
+    private var isWarning: Bool {
         switch studio.cameraExtension.state {
-        case .failed: ("exclamationmark.triangle.fill", .orange)
-        case .needsApproval, .needsRestart: ("hand.raised.fill", .orange)
-        case .installed where isSending: ("video.fill", .green)
-        default: ("video.slash", .secondary)
+        case .notInstalled, .installing, .removing: false
+        default: true
         }
     }
 
-    private var message: String {
+    private var message: String? {
         switch studio.cameraExtension.state {
-        case .checking: return "仮想カメラを確認しています"
+        case .checking: return nil
         case .notInstalled: return "仮想カメラがまだ入っていません"
         case .installing: return "仮想カメラを入れています"
         case .needsApproval:
@@ -91,17 +73,33 @@ struct CameraBar: View {
         case .failed(let reason): return "仮想カメラを入れられませんでした: \(reason)"
         case .installed:
             switch studio.cameraState {
-            case .connected:
-                let pattern = studio.showsTestPattern ? "（テスト映像）" : ""
-                return "仮想カメラに出力中\(pattern) \(studio.frameInfo.framesPerSecond)fps"
+            case .connected: return nil
             case _ where studio.isCameraDenied:
                 return "システム設定の「プライバシーとセキュリティ」→「カメラ」で、\(AppInfo.name)をオンにしてください"
-            case .disconnected where studio.needsRelaunch:
-                return "仮想カメラが新しくなりました。\(AppInfo.name)を開き直すとつながります"
-            case .disconnected: return "仮想カメラにつないでいます"
+            case .disconnected:
+                return studio.needsRelaunch ? "仮想カメラが新しくなりました。\(AppInfo.name)を開き直すとつながります" : nil
             case .failed(let reason): return reason
             }
         }
+    }
+}
+
+/// タイトルバーの右端に出すフレームレート。仮想カメラに出ていない間は消える。
+struct FrameRateLabel: View {
+    static let size = CGSize(width: 180, height: 28)
+    let studio: Studio
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if studio.cameraExtension.state == .installed, studio.cameraState == .connected {
+                // 流したままになっているのに気づけるようにする
+                if studio.showsTestPattern { Text("テスト映像").foregroundStyle(.orange) }
+                Text("\(studio.frameInfo.framesPerSecond) fps").monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .padding(.trailing, 14)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .trailing)
     }
 }
 
