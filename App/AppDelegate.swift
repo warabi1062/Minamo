@@ -6,7 +6,8 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var studio: Studio?
     private var statusMenu: StatusMenu?
-    private let viewMenu = ViewMenu()
+    private let layout = WindowLayout()
+    private lazy var viewMenu = ViewMenu(layout: layout)
     private var sceneMenu: SceneMenu?
     private var cameraMenu: CameraMenu?
     private var window: NSWindow?
@@ -77,15 +78,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = AppInfo.name
             window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 900, height: 640)
-            let content = NSHostingView(rootView: MainView(studio: studio))
+            let content = NSHostingView(rootView: MainView(studio: studio, layout: layout))
             // 中身に合わせてウィンドウが勝手に伸び、画面からはみ出すのを防ぐ
             content.sizingOptions = []
             window.contentView = content
-            let frameRate = NSTitlebarAccessoryViewController()
-            frameRate.view = NSHostingView(rootView: FrameRateLabel(studio: studio))
-            frameRate.view.frame.size = FrameRateLabel.size
-            frameRate.layoutAttribute = .trailing
-            window.addTitlebarAccessoryViewController(frameRate)
+            let status = NSTitlebarAccessoryViewController()
+            status.view = NSHostingView(rootView: TitlebarStatus(studio: studio, layout: layout))
+            status.view.frame.size = TitlebarStatus.size
+            status.layoutAttribute = .trailing
+            window.addTitlebarAccessoryViewController(status)
             window.delegate = self
             window.center()
             window.setFrameAutosaveName("Main")

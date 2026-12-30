@@ -1,4 +1,5 @@
 import AppKit
+import MinamoCore
 
 /// 画面の外観。会議アプリに出る映像には影響しない。
 enum AppAppearance: String, CaseIterable {
@@ -39,22 +40,42 @@ enum AppAppearance: String, CaseIterable {
 @MainActor
 final class ViewMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "表示")
+    private let arrangements = NSMenu(title: "レイアウト")
     private let appearances = NSMenu(title: "外観")
+    private let layout: WindowLayout
 
-    override init() {
+    init(layout: WindowLayout) {
+        self.layout = layout
         super.init()
-        let holder = NSMenuItem(title: appearances.title, action: nil, keyEquivalent: "")
-        holder.submenu = appearances
-        menu.addItem(holder)
-        appearances.delegate = self
+        for submenu in [arrangements, appearances] {
+            let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+            holder.submenu = submenu
+            menu.addItem(holder)
+            submenu.delegate = self
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if menu === arrangements { return addArrangements() }
         for appearance in AppAppearance.allCases {
             let item = ClosureMenuItem(title: appearance.label) { AppAppearance.current = appearance }
             item.state = appearance == .current ? .on : .off
             menu.addItem(item)
         }
+    }
+
+    private func addArrangements() {
+        arrangements.autoenablesItems = false
+        for arrangement in PaneArrangement.allCases {
+            let item = ClosureMenuItem(title: arrangement.label) { [layout] in layout.arrangement = arrangement }
+            item.image = NSImage(systemSymbolName: arrangement.symbolName, accessibilityDescription: nil)
+            item.state = arrangement == layout.arrangement ? .on : .off
+            arrangements.addItem(item)
+        }
+        arrangements.addItem(.separator())
+        let reset = ClosureMenuItem(title: "境界を元の位置に戻す") { [layout] in layout.resetFraction() }
+        reset.isEnabled = layout.arrangement.axis != nil
+        arrangements.addItem(reset)
     }
 }

@@ -1,25 +1,50 @@
 import MinamoCore
 import SwiftUI
 
-/// 上に OBS と同じプレビュー、下に Blender と同じノード編集を並べる。
+/// OBS と同じプレビューと、Blender と同じノード編集を、選んだ並べ方で出す。
 struct MainView: View {
     @Bindable var studio: Studio
+    let layout: WindowLayout
+    /// 境界をつかんだときの、プレビューの割合
+    @State private var draggedFraction = 0.0
 
     var body: some View {
         VStack(spacing: 0) {
             CameraNotice(studio: studio)
-            VSplitView {
-                PreviewView(studio: studio)
-                    .frame(minHeight: 240, idealHeight: 420)
-                NodeEditor(studio: studio)
-                    .frame(minHeight: 220, idealHeight: 380)
-            }
+            GeometryReader { panes(in: $0.size) }
         }
         .alert("お知らせ", isPresented: .init(get: { studio.notice != nil }, set: { if !$0 { studio.notice = nil } })) {
             Button("OK") {}
         } message: {
             Text(studio.notice ?? "")
         }
+    }
+
+    /// 並べ方を変えてもノードの表示位置などを失わないように、同じ部品のまま場所だけを変える。
+    private func panes(in size: CGSize) -> some View {
+        let arrangement = layout.arrangement
+        let panes = arrangement.panes(in: size, fraction: layout.fraction)
+        return ZStack(alignment: .topLeading) {
+            if let frame = panes.preview { PreviewView(studio: studio).placed(in: frame) }
+            if let frame = panes.nodes { NodeEditor(studio: studio, arrangement: arrangement).placed(in: frame) }
+            if let frame = panes.divider, let axis = arrangement.axis {
+                PaneDivider(axis: axis) {
+                    draggedFraction = layout.fraction
+                } onDrag: {
+                    layout.fraction = arrangement.fraction(dragging: draggedFraction, by: $0, in: size)
+                } onReset: {
+                    layout.resetFraction()
+                }
+                .placed(in: frame.insetBy(
+                    dx: axis == .horizontal ? -PaneDivider.reach : 0, dy: axis == .vertical ? -PaneDivider.reach : 0))
+            }
+        }
+    }
+}
+
+private extension View {
+    func placed(in frame: CGRect) -> some View {
+        self.frame(width: frame.width, height: frame.height).offset(x: frame.minX, y: frame.minY)
     }
 }
 
@@ -80,10 +105,11 @@ struct CameraNotice: View {
     }
 }
 
-/// タイトルバーの右端に出すフレームレート。仮想カメラに出ていない間は消える。
-struct FrameRateLabel: View {
-    static let size = CGSize(width: 180, height: 28)
+/// タイトルバーの右端に出すフレームレートと、並べ方を選ぶボタン。フレームレートは、仮想カメラに出ていない間は消える。
+struct TitlebarStatus: View {
+    static let size = CGSize(width: 220, height: 28)
     let studio: Studio
+    @Bindable var layout: WindowLayout
 
     var body: some View {
         HStack(spacing: 6) {
@@ -92,6 +118,16 @@ struct FrameRateLabel: View {
                 if studio.showsTestPattern { Text("テスト映像").foregroundStyle(.orange) }
                 Text("\(studio.frameInfo.framesPerSecond) fps").monospacedDigit().foregroundStyle(.secondary)
             }
+            Menu {
+                Picker("レイアウト", selection: $layout.arrangement) {
+                    ForEach(PaneArrangement.allCases, id: \.self) { Label($0.label, systemImage: $0.symbolName) }
+                }
+                .pickerStyle(.inline).labelStyle(.titleAndIcon)
+            } label: {
+                Label("レイアウト", systemImage: layout.arrangement.symbolName).labelStyle(.iconOnly)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("レイアウト")
         }
         .font(.callout)
         .padding(.trailing, 14)
