@@ -117,7 +117,7 @@ struct FilterLibraryTests {
         library.reloadAndWait()
         #expect(Set(library.entries.map(\.name)) == [
             "色調補正", "縁取り", "ビネット", "影", "マスク", "グリッチ", "走査線", "モザイク", "色相", "波打ち", "ネオン",
-            "残像", "フィードバック",
+            "残像", "フィードバック", "色収差",
         ])
         for entry in library.entries {
             #expect(entry.error == nil, "\(entry.name)")
@@ -170,7 +170,7 @@ struct FilterLibraryTests {
         #expect(first != second)
         _ = try library.createNew()
         library.reloadAndWait()
-        #expect(library.entries.count == 16)
+        #expect(library.entries.count == 17)
         #expect(library.entries.allSatisfy { $0.error == nil })
         #expect(library.entries.map(\.id).filter { $0.contains { !$0.isASCII } } == [])
         let names = library.entries.map(\.name)

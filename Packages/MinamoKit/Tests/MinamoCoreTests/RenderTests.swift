@@ -158,7 +158,7 @@ struct RenderTests {
         return Image(try #require(engine.drawFrame(time: 1)).buffer)
     }
 
-    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon", "trail", "feedback"])
+    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon", "trail", "feedback", "chromatic-aberration"])
     func 強さが0なら元の絵のままで効かせても透明なところは黒くならない(_ name: String) throws {
         let engine = try engine(filters: ["pattern.metal": pattern])
         let original = try patternImage(engine, filter: nil)
