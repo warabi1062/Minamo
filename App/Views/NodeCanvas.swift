@@ -23,6 +23,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     private var drag: Drag?
     private var isSpaceDown = false
     private var inlineField: InlineField?
+    private var addPopover: NSPopover?
 
     private enum Drag {
         case pan(last: CGPoint)
@@ -532,8 +533,19 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return state.toModel(bounds.contains(point) ? point : CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
+    /// 名前で絞り込める追加メニューを出す。
     private func popUpAddMenu(at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil) {
-        addMenu(at: point, connecting: from, feeding: socket).popUp(positioning: nil, at: state.toView(point), in: self)
+        let entries = addEntries(at: point, connecting: from, feeding: socket)
+        addPopover?.close()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.contentViewController = NSHostingController(rootView: AddMenu(entries: entries) { [weak popover] entry in
+            popover?.close()
+            entry?.action()
+        })
+        addPopover = popover
+        popover.show(relativeTo: CGRect(origin: state.toView(point), size: CGSize(width: 1, height: 1)), of: self, preferredEdge: .maxX)
     }
 
     /// - Parameters:
@@ -541,20 +553,15 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     ///   - socket: 足したノードの映像を、ここにつなぐ
     ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
     ///   - link: この線の途中に挟む
-    private func addMenu(
+    private func addEntries(
         at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil,
         into link: NodeLink? = nil
-    ) -> NSMenu {
-        let menu = NSMenu()
+    ) -> [AddEntry] {
         // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
         let place = CGPoint(x: point.x - (socket == nil ? 0 : NodeLayout.width), y: point.y - NodeLayout.header / 2)
-        func addSubmenu(_ title: String, _ submenu: NSMenu) {
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.submenu = submenu
-            menu.addItem(item)
-        }
-        func addNode(_ title: String, to menu: NSMenu, _ new: Studio.NewNode) {
-            menu.addItem(ClosureMenuItem(title: title) { [studio] in
+        var entries: [AddEntry] = []
+        func addNode(_ title: String, _ section: AddEntry.Section, _ keyword: String, _ new: Studio.NewNode) {
+            entries.append(AddEntry(title: title, section: section, keyword: keyword) { [studio] in
                 let id = studio.addNode(new, after: previous, at: place)
                 studio.document.updateGraph { graph in
                     if let from { graph.connect(from, to: InputSocket(node: id, index: 0)) }
@@ -563,35 +570,47 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 }
             })
         }
+        func addSource(_ title: String, _ section: AddEntry.Section, _ keyword: String, _ new: Studio.NewSource) {
+            entries.append(AddEntry(title: title, section: section, keyword: keyword) { [studio] in
+                studio.addSource(new, at: place, to: socket)
+            })
+        }
 
         // ソースには入口がないので、線の先や途中には置けない
         if from == nil, previous == nil, link == nil {
-            func addSource(_ title: String, to menu: NSMenu, _ new: Studio.NewSource) {
-                menu.addItem(ClosureMenuItem(title: title) { [studio] in studio.addSource(new, at: place, to: socket) })
-            }
-            menu.addItem(.sectionHeader(title: "ソース"))
-            addSource("Syphon", to: menu, .syphon)
-            addSource("画像…", to: menu, .image)
-            addSource("単色", to: menu, .color)
-            let others = studio.sourcesInOtherScenes
-            if !others.isEmpty {
+            addSource("Syphon", .source, "syphon", .syphon)
+            addSource("画像…", .source, "image", .image)
+            addSource("単色", .source, "color", .color)
+            for source in studio.sourcesInOtherScenes { addSource(source.name, .otherScenes, "", .existing(source.id)) }
+        }
+        for entry in studio.filterEntries { addNode(entry.name, .filter, entry.id, .filter(file: entry.id)) }
+        for filter in studio.document.filters {
+            addNode(studio.filterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
+        }
+        addNode("重ねる", .merge, "merge", .merge)
+        return entries
+    }
+
+    /// 右クリックの「挟む」の中に出す一覧。
+    private func insertItem(_ title: String, _ entries: [AddEntry]) -> NSMenuItem {
+        let menu = NSMenu()
+        for section in AddEntry.Section.allCases {
+            let items = entries.filter { $0.section == section }.map { ClosureMenuItem(title: $0.title, action: $0.action) }
+            guard !items.isEmpty else { continue }
+            if section.isNested {
                 let submenu = NSMenu()
-                for source in others { addSource(source.name, to: submenu, .existing(source.id)) }
-                addSubmenu("ほかのシーンのソース", submenu)
+                items.forEach(submenu.addItem)
+                let holder = NSMenuItem(title: section.title, action: nil, keyEquivalent: "")
+                holder.submenu = submenu
+                menu.addItem(holder)
+            } else {
+                menu.addItem(.sectionHeader(title: section.title))
+                items.forEach(menu.addItem)
             }
         }
-        menu.addItem(.sectionHeader(title: "フィルター"))
-        for entry in studio.filterEntries { addNode(entry.name, to: menu, .filter(file: entry.id)) }
-        if !studio.document.filters.isEmpty {
-            let shared = NSMenu()
-            for filter in studio.document.filters {
-                addNode(studio.filterTitle(filter.id), to: shared, .sharedFilter(filter.id))
-            }
-            addSubmenu("使っている設定を共有", shared)
-        }
-        menu.addItem(.sectionHeader(title: "合成"))
-        addNode("重ねる", to: menu, .merge)
-        return menu
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -602,14 +621,14 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         menu.autoenablesItems = false
         func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureMenuItem(title: title, action: action)) }
         switch hit(point) {
-        case nil: return addMenu(at: point)
+        case nil:
+            popUpAddMenu(at: point)
+            return nil
         case .link(let link):
             studio.selectedLink = link
             add("線を削除（X）") { [studio] in studio.removeSelection() }
-            let insert = NSMenuItem(title: "ここに挟む", action: nil, keyEquivalent: "")
             // ノードの中央が線の上に来るようにする
-            insert.submenu = addMenu(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)
-            menu.addItem(insert)
+            menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
             return menu
         case .output(let node), .mute(let node), .shared(let node), .node(let node),
              .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _): id = node
@@ -626,9 +645,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if !studio.selectedNodeIDs.contains(id) { studio.selectedNodeIDs = [id] }
         guard let node = graph[id] else { return nil }
 
-        let insert = NSMenuItem(title: node.kind == .output ? "この前に挟む" : "この後に挟む", action: nil, keyEquivalent: "")
-        insert.submenu = addMenu(at: point, after: id)
-        menu.addItem(insert)
+        menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
         guard node.kind != .output else { return menu }
         menu.addItem(.separator())
         let isOff = node.item.map { !$0.isVisible } ?? node.isMuted

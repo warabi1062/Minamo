@@ -142,6 +142,14 @@ struct DocumentTests {
         #expect(document.currentScene.graph.layer(of: item.id) == nil)
     }
 
+    @Test func 名前で絞り込める() {
+        #expect(SearchText.matches("", in: ["影"]))
+        #expect(SearchText.matches("びね", in: ["ビネット", "vignette"]))
+        #expect(SearchText.matches("ＳＨＡ", in: ["影", "shadow"]))
+        #expect(SearchText.matches("glemir 影", in: ["Glemir › 影"]))
+        #expect(!SearchText.matches("影 縁", in: ["影"]))
+    }
+
     @Test func 保存して読み直すと同じ状態になる() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
