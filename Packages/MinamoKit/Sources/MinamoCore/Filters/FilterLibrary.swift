@@ -1,0 +1,195 @@
+import CoreServices
+import Foundation
+import Metal
+
+/// 同梱フィルターと自作フィルターを読み込み、フォルダの変更に合わせて差し替える。
+///
+/// コンパイルは専用のキューで行い、成功したものだけを差し替えるので、描画は止まらない。
+public final class FilterLibrary: @unchecked Sendable {
+    public struct Entry: Identifiable, Equatable, Sendable {
+        /// ファイル名
+        public var id: String
+        public var url: URL
+        public var isBuiltIn: Bool
+        /// 最後に成功した版の設定項目。まだ一度も成功していなければ nil
+        public var definition: FilterDefinition?
+        /// 今のファイルのエラー。直前の版がある間は、その版で動き続ける
+        public var error: String?
+
+        public var name: String { (id as NSString).deletingPathExtension }
+    }
+
+    public static let fileExtension = "metal"
+
+    public let userFolder: URL
+    private let builtInFolder: URL?
+    private let compiler: FilterCompiler
+    private let queue = DispatchQueue(label: "minamo.filters", qos: .userInitiated)
+    private let lock = NSLock()
+
+    private struct Loaded {
+        var entry: Entry
+        var text: String
+        var compiled: CompiledFilter?
+    }
+
+    private var loaded: [String: Loaded] = [:]
+    private var stream: FSEventStreamRef?
+    private var changeHandler: (@Sendable ([Entry]) -> Void)?
+
+    public init(device: MTLDevice, userFolder: URL, builtInFolder: URL? = FilterLibrary.bundledFolder) {
+        compiler = FilterCompiler(device: device)
+        self.userFolder = userFolder
+        self.builtInFolder = builtInFolder
+    }
+
+    deinit { stopWatching() }
+
+    public static var bundledFolder: URL? { Bundle.module.url(forResource: "Filters", withExtension: nil) }
+
+    public static var standardUserFolder: URL {
+        DocumentStore.applicationSupport.appending(path: "Filters", directoryHint: .isDirectory)
+    }
+
+    public var entries: [Entry] {
+        lock.withLock { sortedEntries() }
+    }
+
+    func compiled(_ file: String) -> CompiledFilter? {
+        lock.withLock { loaded[file]?.compiled }
+    }
+
+    /// 変更のたびに、専用のキューから呼ばれる。
+    public func start(onChange: @escaping @Sendable ([Entry]) -> Void) {
+        try? FileManager.default.createDirectory(at: userFolder, withIntermediateDirectories: true)
+        lock.withLock { changeHandler = onChange }
+        startWatching()
+        queue.async { self.reload() }
+    }
+
+    /// 読み込みが終わるまで待つ（テスト用）
+    func reloadAndWait() {
+        queue.sync { self.reload() }
+    }
+
+    // MARK: 読み込み
+
+    private func reload() {
+        // 同じファイル名なら自作を優先する
+        var files: [String: (url: URL, isBuiltIn: Bool)] = [:]
+        for url in Self.filterFiles(in: builtInFolder) { files[Self.key(url)] = (url, true) }
+        for url in Self.filterFiles(in: userFolder) { files[Self.key(url)] = (url, false) }
+
+        var changed = false
+        let previous = lock.withLock { loaded }
+        for file in previous.keys where files[file] == nil {
+            lock.withLock { loaded[file] = nil }
+            changed = true
+        }
+        for (file, location) in files {
+            // 保存の途中で読めなかったときは、次の通知で読み直す
+            guard let text = try? String(contentsOf: location.url, encoding: .utf8) else { continue }
+            let old = previous[file]
+            if let old, old.text == text, old.entry.url == location.url { continue }
+
+            var entry = Entry(id: file, url: location.url, isBuiltIn: location.isBuiltIn)
+            var compiled: CompiledFilter?
+            do {
+                compiled = try compiler.compile(text)
+            } catch {
+                entry.error = error.localizedDescription
+                compiled = old?.compiled
+            }
+            entry.definition = compiled?.definition
+            let result = Loaded(entry: entry, text: text, compiled: compiled)
+            lock.withLock { loaded[file] = result }
+            changed = true
+        }
+        guard changed else { return }
+        let (handler, entries) = lock.withLock { (changeHandler, sortedEntries()) }
+        handler?(entries)
+    }
+
+    private func sortedEntries() -> [Entry] {
+        loaded.values.map(\.entry).sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+    }
+
+    /// ファイルシステムは濁点を分解した名前を返すことがあるので、比べる前にそろえる。
+    private static func key(_ url: URL) -> String {
+        url.lastPathComponent.precomposedStringWithCanonicalMapping
+    }
+
+    private static func filterFiles(in folder: URL?) -> [URL] {
+        guard let folder else { return [] }
+        let urls = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        return (urls ?? []).filter { $0.pathExtension.lowercased() == fileExtension }
+    }
+
+    // MARK: 監視
+
+    /// 置き換え保存でも追えるように、ファイルではなくフォルダを FSEvents で見る。
+    private func startWatching() {
+        guard stream == nil else { return }
+        var context = FSEventStreamContext()
+        context.info = Unmanaged.passUnretained(self).toOpaque()
+        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+            guard let info else { return }
+            Unmanaged<FilterLibrary>.fromOpaque(info).takeUnretainedValue().reload()
+        }
+        guard let stream = FSEventStreamCreate(
+            nil, callback, &context, [userFolder.path] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.05,
+            FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+        ) else { return }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        FSEventStreamStart(stream)
+        self.stream = stream
+    }
+
+    private func stopWatching() {
+        guard let stream else { return }
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+        self.stream = nil
+    }
+
+    // MARK: 自作の手助け
+
+    /// 見本などを自作フォルダにコピーして、編集できるようにする。
+    public func copyForEditing(_ entry: Entry) throws -> URL {
+        try writeNewFile(baseName: entry.name + " のコピー", text: String(contentsOf: entry.url, encoding: .utf8))
+    }
+
+    public func createNew() throws -> URL {
+        try writeNewFile(baseName: "新しいフィルター", text: Self.template)
+    }
+
+    private func writeNewFile(baseName: String, text: String) throws -> URL {
+        try FileManager.default.createDirectory(at: userFolder, withIntermediateDirectories: true)
+        var number = 1
+        var url: URL
+        repeat {
+            let name = number == 1 ? baseName : "\(baseName) \(number)"
+            url = userFolder.appending(path: "\(name).\(Self.fileExtension)")
+            number += 1
+        } while FileManager.default.fileExists(atPath: url.path)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    static let template = """
+    // 保存すると、すぐ映像に反映されます。
+
+    // @param strength "強さ" 0.0 1.0 0.5
+
+    float4 filter(float2 uv, Input in) {
+        float4 c = in.source(uv);
+        // 例: 色を反転する
+        c.rgb = mix(c.rgb, 1.0 - c.rgb, strength);
+        return c;
+    }
+
+    """
+}

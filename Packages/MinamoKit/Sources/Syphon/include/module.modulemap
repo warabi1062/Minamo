@@ -1,0 +1,6 @@
+module Syphon {
+    header "Syphon/SyphonClientBase.h"
+    header "Syphon/SyphonMetalClient.h"
+    header "Syphon/SyphonServerDirectory.h"
+    export *
+}

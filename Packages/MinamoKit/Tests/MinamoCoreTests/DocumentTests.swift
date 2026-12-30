@@ -1,0 +1,102 @@
+import Foundation
+import Testing
+@testable import MinamoCore
+
+struct DocumentTests {
+    private let red = SourceKind.color(ColorSettings(red: 1, green: 0, blue: 0))
+
+    @Test func 新しいソースは最前面に入る() {
+        var document = Document()
+        document.addSource(name: "A", kind: red)
+        document.addSource(name: "B", kind: red)
+        #expect(document.currentScene.items.map { document.source($0.sourceID)!.name } == ["B", "A"])
+    }
+
+    @Test func 同じ名前には番号が付く() {
+        var document = Document()
+        for _ in 0..<3 { document.addSource(name: "単色", kind: red) }
+        #expect(document.sources.map(\.name) == ["単色", "単色 2", "単色 3"])
+        #expect(document.uniqueSourceName("単色 2") == "単色 4")
+    }
+
+    @Test func 複製したソースは別々に設定できる() throws {
+        var document = Document()
+        let item = document.addSource(name: "A", kind: red)
+        document.updateSource(item.sourceID) { $0.filters = [FilterInstance(file: "a.metal")] }
+        let copy = try unwrap(document.duplicateItem(item.id))
+        document.updateSource(copy.sourceID) { $0.filters[0].isEnabled = false }
+        #expect(document.source(item.sourceID)?.filters[0].isEnabled == true)
+        #expect(document.source(copy.sourceID)?.filters[0].isEnabled == false)
+        #expect(document.source(item.sourceID)?.filters[0].id != document.source(copy.sourceID)?.filters[0].id)
+    }
+
+    @Test func ソースは全シーンで共有され配置はシーンごと() throws {
+        var document = Document()
+        let item = document.addSource(name: "A", kind: red)
+        let first = document.currentSceneID
+        let second = try unwrap(document.duplicateScene(first))
+        document.updateItem(second.items[0].id) { $0.placement.x = 100 }
+        document.updateSource(item.sourceID) { $0.name = "変更" }
+
+        #expect(document.scenes[0].items[0].placement.x == 0)
+        #expect(document.scenes[1].items[0].placement.x == 100)
+        #expect(document.sources.count == 1)
+    }
+
+    @Test func どのシーンからも使われなくなったソースは消える() throws {
+        var document = Document()
+        document.addSource(name: "A", kind: red)
+        let first = document.currentSceneID
+        let second = try unwrap(document.duplicateScene(first))
+        document.removeItem(second.items[0].id)
+        #expect(document.sources.count == 1)
+        document.removeScene(first)
+        #expect(document.sources.isEmpty)
+        #expect(document.currentSceneID == second.id)
+    }
+
+    @Test func 最後のシーンは消せない() {
+        var document = Document()
+        document.removeScene(document.currentSceneID)
+        #expect(document.scenes.count == 1)
+    }
+
+    @Test func ホットキーの重複を見つける() {
+        var document = Document()
+        let key = HotKey(keyCode: 18, modifiers: 256, label: "⌘1")
+        document.scenes[0].hotKey = key
+        let second = document.addScene()
+        #expect(document.sceneUsing(key, except: second.id)?.id == document.scenes[0].id)
+        #expect(document.sceneUsing(key, except: document.scenes[0].id) == nil)
+        let copy = document.duplicateScene(document.scenes[0].id)
+        #expect(copy != nil && copy?.hotKey == nil)
+    }
+
+    @Test func 保存して読み直すと同じ状態になる() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = DocumentStore(url: folder.appending(path: "document.json"))
+        #expect(store.load() == .missing)
+
+        var document = Document()
+        let item = document.addSource(name: "Glemir", kind: .syphon(SyphonSettings(appName: "Glemir", serverName: "S")))
+        document.addSource(name: "背景", kind: .image(ImageSettings(path: "/a.png")))
+        document.updateItem(item.id) { $0.isLocked = true; $0.placement = Placement(x: 1, y: 2, scaleX: 3, scaleY: 4) }
+        document.scenes[0].hotKey = HotKey(keyCode: 1, modifiers: 2, label: "x")
+        try store.save(document)
+        #expect(store.load() == .loaded(document))
+    }
+
+    @Test func 壊れた設定は退避して元のファイルを失わない() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = DocumentStore(url: folder.appending(path: "document.json"))
+        try "{ 壊れている".write(to: store.url, atomically: true, encoding: .utf8)
+        guard case .broken(let backup) = store.load() else { Issue.record("退避されていない"); return }
+        #expect(try String(contentsOf: backup, encoding: .utf8) == "{ 壊れている")
+    }
+}
+
+/// `#require` の中では mutating メソッドを呼べないため
+private func unwrap<T>(_ value: T?) throws -> T { try #require(value) }

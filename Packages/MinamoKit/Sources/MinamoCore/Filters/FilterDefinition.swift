@@ -1,0 +1,130 @@
+import Foundation
+
+/// フィルターファイルの先頭コメントから読み取った内容。書式は docs/filters.md を参照。
+public struct FilterDefinition: Equatable, Sendable {
+    public struct Parameter: Equatable, Identifiable, Sendable {
+        public var name: String
+        public var label: String
+        public var minimum: Double
+        public var maximum: Double
+        public var defaultValue: Double
+
+        public var id: String { name }
+
+        public init(name: String, label: String, minimum: Double, maximum: Double, defaultValue: Double) {
+            self.name = name
+            self.label = label
+            self.minimum = minimum
+            self.maximum = maximum
+            self.defaultValue = defaultValue
+        }
+
+        /// 保存されている値を範囲内に収める。なければ初期値。
+        public func value(in values: [String: Double]) -> Double {
+            guard let value = values[name], value.isFinite else { return defaultValue }
+            return min(max(value, minimum), maximum)
+        }
+    }
+
+    public enum Padding: Equatable, Sendable {
+        case pixels(Double)
+        /// 指定した `@param` の値と同じだけ広げる
+        case parameter(String)
+    }
+
+    /// 広げすぎて描画が重くなるのを防ぐ上限
+    public static let maximumPadding = 256
+
+    public var parameters: [Parameter] = []
+    public var padding: Padding = .pixels(0)
+
+    public init() {}
+
+    public func paddingPixels(values: [String: Double]) -> Int {
+        let raw: Double
+        switch padding {
+        case .pixels(let pixels): raw = pixels
+        case .parameter(let name):
+            raw = parameters.first { $0.name == name }?.value(in: values) ?? 0
+        }
+        return min(max(Int(raw.rounded(.up)), 0), Self.maximumPadding)
+    }
+
+    public struct ParseError: Error, Equatable, LocalizedError {
+        public var line: Int
+        public var message: String
+        public var errorDescription: String? { "\(line)行目: \(message)" }
+    }
+
+    public static func parse(_ text: String) throws -> FilterDefinition {
+        var definition = FilterDefinition()
+        var paddingLine = 0
+        for (index, rawLine) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let line = index + 1
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("//") else { continue }
+            let body = trimmed.drop { $0 == "/" }.trimmingCharacters(in: .whitespaces)
+
+            if let rest = directive("@param", in: body) {
+                let parameter = try parseParameter(rest, line: line)
+                if definition.parameters.contains(where: { $0.name == parameter.name }) {
+                    throw ParseError(line: line, message: "@param \(parameter.name) が2回書かれています")
+                }
+                definition.parameters.append(parameter)
+            } else if let rest = directive("@padding", in: body) {
+                let word = rest.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+                if let pixels = Double(word), pixels.isFinite, pixels >= 0 {
+                    definition.padding = .pixels(pixels)
+                } else if isIdentifier(word) {
+                    definition.padding = .parameter(word)
+                } else {
+                    throw ParseError(line: line, message: "@padding には、0以上の数か @param の名前を書いてください")
+                }
+                paddingLine = line
+            }
+        }
+        if case .parameter(let name) = definition.padding,
+           !definition.parameters.contains(where: { $0.name == name }) {
+            throw ParseError(line: paddingLine, message: "@padding の \(name) に当たる @param がありません")
+        }
+        return definition
+    }
+
+    private static func directive(_ name: String, in body: String) -> String? {
+        guard body.hasPrefix(name) else { return nil }
+        let rest = body.dropFirst(name.count)
+        guard rest.isEmpty || rest.first!.isWhitespace else { return nil }
+        return rest.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func parseParameter(_ text: String, line: Int) throws -> Parameter {
+        let usage = #"@param は「@param 名前 "ラベル" 最小 最大 初期値」の形で書いてください"#
+        guard let match = text.wholeMatch(of: /(\S+)\s+"([^"]*)"\s+(\S+)\s+(\S+)\s+(\S+)/) else {
+            throw ParseError(line: line, message: usage)
+        }
+        let name = String(match.1)
+        guard isIdentifier(name) else {
+            throw ParseError(line: line, message: "\(name) は名前に使えません。英字で始まる英数字と _ だけにしてください")
+        }
+        guard !reservedNames.contains(name) else {
+            throw ParseError(line: line, message: "\(name) は予約されているので、別の名前にしてください")
+        }
+        guard let minimum = Double(match.3), let maximum = Double(match.4), let value = Double(match.5),
+              minimum.isFinite, maximum.isFinite, value.isFinite else {
+            throw ParseError(line: line, message: usage)
+        }
+        guard minimum < maximum else {
+            throw ParseError(line: line, message: "最小は最大より小さくしてください")
+        }
+        guard (minimum...maximum).contains(value) else {
+            throw ParseError(line: line, message: "初期値は最小と最大の間にしてください")
+        }
+        return Parameter(name: name, label: String(match.2), minimum: minimum, maximum: maximum, defaultValue: value)
+    }
+
+    private static let reservedNames: Set<String> = ["filter", "uv", "in", "float", "int", "half", "bool", "return"]
+
+    private static func isIdentifier(_ text: String) -> Bool {
+        text.wholeMatch(of: /[A-Za-z][A-Za-z0-9_]*/) != nil
+    }
+}
