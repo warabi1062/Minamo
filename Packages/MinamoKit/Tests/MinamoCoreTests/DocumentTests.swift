@@ -37,9 +37,9 @@ struct DocumentTests {
         let a = document.addSource(name: "A", kind: red)
         document.addSource(name: "B", kind: red)
         document.addFilter("a.metal", after: a.id)
-        document.addFilter("全体.metal", after: document.currentScene.graph.output!.id)
+        document.addFilter("whole.metal", after: document.currentScene.graph.output!.id)
         document.removeItem(a.id)
-        #expect(document.filters.map(\.file) == ["全体.metal"])
+        #expect(document.filters.map(\.file) == ["whole.metal"])
         #expect(document.currentScene.items.count == 1)
         #expect(document.currentScene.graph.nodes.count == 4)
     }

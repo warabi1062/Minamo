@@ -63,7 +63,7 @@ struct NodeEditor: View {
             if !studio.document.filters.isEmpty {
                 Menu("使っている設定を共有") {
                     ForEach(studio.document.filters) { filter in
-                        Button(studio.document.title(ofFilter: filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
+                        Button(studio.filterTitle(filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
                     }
                 }
             }

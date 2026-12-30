@@ -91,11 +91,11 @@ struct RenderTests {
     private let add = "// @param amount \"量\" 0 1 0.2\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb += amount; return c; }"
 
     @Test func フィルターはつないだ順にかかる() throws {
-        let engine = try engine(filters: ["半分.metal": half, "足す.metal": add])
+        let engine = try engine(filters: ["half.metal": half, "add.metal": add])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(0.4, 0.4, 0.4))
-        let first = document.addFilter("半分.metal", after: item.id)
-        let second = document.addFilter("足す.metal", after: first.id)
+        let first = document.addFilter("half.metal", after: item.id)
+        let second = document.addFilter("add.metal", after: first.id)
         // 0.4 / 2 + 0.2 = 0.4
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 102, g: 102, b: 102)))
         document.updateFilter(second.filterID!) { $0.values["amount"] = 0.6 }
@@ -105,11 +105,11 @@ struct RenderTests {
     }
 
     @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
-        let engine = try engine(filters: ["足す.metal": add])
+        let engine = try engine(filters: ["add.metal": add])
         var document = Document()
         let a = document.addSource(name: "a", kind: color(0.2, 0.2, 0.2))
         let b = document.addSource(name: "b", kind: color(0.4, 0.4, 0.4), placement: Placement(x: 200))
-        let filter = document.addFilter("足す.metal", after: a.id)
+        let filter = document.addFilter("add.metal", after: a.id)
         let copy = document.duplicateNodes([filter.id], linked: true).first!
         document.updateGraph { graph in
             graph.moveLink(from: copy, at: nil, to: graph.links.first { $0.from == b.id }!.to)
@@ -142,7 +142,7 @@ struct RenderTests {
             let main = graph.output!.mainInput!
             graph.connect(group.id, to: InputSocket(node: main, index: 0))
         }
-        let shadow = document.addFilter("影.metal", after: group.id)
+        let shadow = document.addFilter("shadow.metal", after: group.id)
         document.updateFilter(shadow.filterID!) { $0.values = ["offsetX": 30, "offsetY": 30, "blur": 0, "opacity": 1] }
         let image = try draw(try engine(), document)
         #expect(image[395, 350] == Pixel(r: 255, g: 0, b: 0))
@@ -155,7 +155,7 @@ struct RenderTests {
         var document = Document()
         let a = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 100, y: 100, scaleX: 4, scaleY: 4))
         let shape = document.addSource(name: "形", kind: color(1, 1, 1), placement: Placement(x: 200, y: 200))
-        let mask = document.addFilter("マスク.metal", after: a.id)
+        let mask = document.addFilter("mask.metal", after: a.id)
         document.updateGraph { graph in graph.links.filter { $0.from == shape.id }.forEach { graph.disconnect($0.to) } }
         let engine = try engine()
         #expect(try draw(engine, document)[150, 150] == Pixel(r: 255, g: 0, b: 0), "つなぐまでは素通し")
@@ -182,7 +182,7 @@ struct RenderTests {
     @Test func 縁取りはソースの端で切れず元の絵はずれない() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
-        let outline = document.addFilter("縁取り.metal", after: item.id)
+        let outline = document.addFilter("outline.metal", after: item.id)
         document.updateFilter(outline.filterID!) { $0.values = ["width": 20, "red": 0, "green": 1, "blue": 0] }
         let image = try draw(try engine(), document)
         #expect(image[350, 350] == Pixel(r: 255, g: 0, b: 0))
@@ -195,13 +195,13 @@ struct RenderTests {
 
     @Test func 重ねた後のフィルターは全体にかかり大きさは変わらない() throws {
         let engine = try engine(filters: [
-            "反転.metal": "// @padding 50\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb = 1.0 - c.rgb; return c; }",
+            "invert.metal": "// @padding 50\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb = 1.0 - c.rgb; return c; }",
         ])
         var document = Document()
         document.addSource(name: "a", kind: color(1, 0, 0))
         document.addSource(name: "背景", kind: color(0, 0, 0, width: 1920, height: 1080))
         document.updateGraph { $0.moveInput(of: $0.output!.mainInput!, from: 0, to: 1) }
-        document.addFilter("反転.metal", after: document.currentScene.graph.output!.id)
+        document.addFilter("invert.metal", after: document.currentScene.graph.output!.id)
         let image = try draw(engine, document)
         #expect(image[50, 50] == Pixel(r: 0, g: 255, b: 255))
         #expect(image[99, 99] == Pixel(r: 0, g: 255, b: 255))
@@ -212,7 +212,7 @@ struct RenderTests {
     @Test func ないフィルターは飛ばす() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0))
-        document.addFilter("ない.metal", after: item.id)
+        document.addFilter("missing.metal", after: item.id)
         #expect(try draw(try engine(), document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 

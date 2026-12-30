@@ -150,7 +150,7 @@ extension Studio {
     func title(of node: Node) -> String {
         switch node.kind {
         case .source(let item): document.source(item.sourceID)?.name ?? ""
-        case .filter(let id): document.title(ofFilter: id)
+        case .filter(let id): filterTitle(id)
         case .merge: "重ねる"
         case .output: "最終出力"
         }

@@ -50,6 +50,8 @@ public struct FilterDefinition: Equatable, Sendable {
     /// 広げすぎて描画が重くなるのを防ぐ上限
     public static let maximumPadding = 256
 
+    /// 画面に出す名前。書かれていなければ nil
+    public var name: String?
     public var parameters: [Parameter] = []
     public var inputs: [Input] = []
     public var padding: Padding = .pixels(0)
@@ -81,7 +83,15 @@ public struct FilterDefinition: Equatable, Sendable {
             guard trimmed.hasPrefix("//") else { continue }
             let body = trimmed.drop { $0 == "/" }.trimmingCharacters(in: .whitespaces)
 
-            if let rest = directive("@param", in: body) {
+            if let rest = directive("@name", in: body) {
+                guard let match = rest.wholeMatch(of: /"([^"]*\S[^"]*)"/) else {
+                    throw ParseError(line: line, message: #"@name は「@name "名前"」の形で書いてください"#)
+                }
+                guard definition.name == nil else {
+                    throw ParseError(line: line, message: "@name が2回書かれています")
+                }
+                definition.name = String(match.1)
+            } else if let rest = directive("@param", in: body) {
                 let parameter = try parseParameter(rest, line: line)
                 if definition.parameters.contains(where: { $0.name == parameter.name }) {
                     throw ParseError(line: line, message: "@param \(parameter.name) が2回書かれています")
@@ -113,6 +123,19 @@ public struct FilterDefinition: Equatable, Sendable {
             throw ParseError(line: paddingLine, message: "@padding の \(name) に当たる @param がありません")
         }
         return definition
+    }
+
+    /// `@name` を書き換える。なければ先頭に足す。
+    static func settingName(_ name: String, in text: String) -> String {
+        let declaration = "// @name \"\(name.replacing("\"", with: ""))\""
+        var lines = text.components(separatedBy: "\n")
+        let index = lines.firstIndex { line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("//") else { return false }
+            return directive("@name", in: trimmed.drop { $0 == "/" }.trimmingCharacters(in: .whitespaces)) != nil
+        }
+        if let index { lines[index] = declaration } else { lines.insert(declaration, at: 0) }
+        return lines.joined(separator: "\n")
     }
 
     private static func directive(_ name: String, in body: String) -> String? {

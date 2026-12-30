@@ -492,7 +492,7 @@ final class NodeCanvasView: NSView {
         if !studio.document.filters.isEmpty {
             let shared = NSMenu()
             for filter in studio.document.filters {
-                addNode(studio.document.title(ofFilter: filter.id), to: shared, .sharedFilter(filter.id))
+                addNode(studio.filterTitle(filter.id), to: shared, .sharedFilter(filter.id))
             }
             addSubmenu("使っている設定を共有", shared)
         }

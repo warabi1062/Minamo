@@ -108,7 +108,8 @@ struct FilterLibraryTests {
             #expect(entry.error == nil, "\(entry.name)")
             #expect(entry.definition?.parameters.isEmpty == false)
         }
-        #expect(library.entries.first { $0.name == "縁取り" }?.definition?.padding == .parameter("width"))
+        #expect(library.entries.map(\.id).filter { $0.contains { !$0.isASCII } } == [])
+        #expect(library.entries.first { $0.id == "outline.metal" }?.definition?.padding == .parameter("width"))
     }
 
     @Test func エラーの間は直前の版で動き続ける() throws {
@@ -156,6 +157,21 @@ struct FilterLibraryTests {
         library.reloadAndWait()
         #expect(library.entries.count == 8)
         #expect(library.entries.allSatisfy { $0.error == nil })
+        #expect(library.entries.map(\.id).filter { $0.contains { !$0.isASCII } } == [])
+        let names = library.entries.map(\.name)
+        #expect(names.contains(entry.name + " のコピー") && names.contains(entry.name + " のコピー 2"))
+        #expect(names.contains("新しいフィルター"))
+    }
+
+    @Test func 名前を書かなければファイル名が出る() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = FilterLibrary(device: device, userFolder: folder, builtInFolder: nil)
+        try write(source("in.source(uv)"), "plain.metal")
+        try write("// @name \"赤くする\"\n" + source("in.source(uv)"), "red.metal")
+        library.reloadAndWait()
+        #expect(Set(library.entries.map(\.name)) == ["plain", "赤くする"])
+        #expect(throws: FilterDefinition.ParseError.self) { try FilterDefinition.parse("// @name 赤くする") }
+        #expect(throws: FilterDefinition.ParseError.self) { try FilterDefinition.parse("// @name \"a\"\n// @name \"b\"") }
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

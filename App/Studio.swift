@@ -364,6 +364,14 @@ final class Studio {
 
     func filterEntry(_ file: String) -> FilterLibrary.Entry? { filterEntries.first { $0.id == file } }
 
+    /// 画面に出す名前。同じフィルターの設定がいくつもあるときは、番号で見分ける。
+    func filterTitle(_ id: UUID) -> String {
+        guard let file = document.filter(id)?.file else { return "" }
+        let name = filterEntry(file)?.name ?? (file as NSString).deletingPathExtension
+        let number = document.number(ofFilter: id)
+        return number == 1 ? name : "\(name) \(number)"
+    }
+
     func perform(_ work: () throws -> Void) {
         do { try work() } catch { notice = error.localizedDescription }
     }

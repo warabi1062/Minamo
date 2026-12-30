@@ -182,12 +182,10 @@ extension Document {
         change(&filters[index])
     }
 
-    /// 画面に出す名前。同じフィルターの設定がいくつもあるときは、番号で見分ける。
-    public func title(ofFilter id: UUID) -> String {
-        guard let filter = filter(id) else { return "" }
-        let name = (filter.file as NSString).deletingPathExtension
-        let number = filters.filter { $0.file == filter.file }.firstIndex { $0.id == id } ?? 0
-        return number == 0 ? name : "\(name) \(number + 1)"
+    /// 同じフィルターの設定の中で何番目か（1 から）。画面で見分けるのに使う。
+    public func number(ofFilter id: UUID) -> Int {
+        guard let filter = filter(id) else { return 1 }
+        return (filters.filter { $0.file == filter.file }.firstIndex { $0.id == id } ?? 0) + 1
     }
 
     /// 同じ設定を使っているノードの数（全シーン）。

@@ -16,7 +16,8 @@ public final class FilterLibrary: @unchecked Sendable {
         /// 今のファイルのエラー。直前の版がある間は、その版で動き続ける
         public var error: String?
 
-        public var name: String { (id as NSString).deletingPathExtension }
+        /// 画面に出す名前。`@name` がなければファイル名
+        public var name: String { definition?.name ?? (id as NSString).deletingPathExtension }
     }
 
     public static let fileExtension = "metal"
@@ -111,7 +112,10 @@ public final class FilterLibrary: @unchecked Sendable {
     }
 
     private func sortedEntries() -> [Entry] {
-        loaded.values.map(\.entry).sorted { $0.id.localizedStandardCompare($1.id) == .orderedAscending }
+        loaded.values.map(\.entry).sorted {
+            let order = $0.name.localizedStandardCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
     }
 
     /// ファイルシステムは濁点を分解した名前を返すことがあるので、比べる前にそろえる。
@@ -159,23 +163,26 @@ public final class FilterLibrary: @unchecked Sendable {
 
     /// 見本などを自作フォルダにコピーして、編集できるようにする。
     public func copyForEditing(_ entry: Entry) throws -> URL {
-        try writeNewFile(baseName: entry.name + " のコピー", text: String(contentsOf: entry.url, encoding: .utf8))
+        try writeNewFile(
+            baseName: (entry.id as NSString).deletingPathExtension + "-copy", title: entry.name + " のコピー",
+            text: String(contentsOf: entry.url, encoding: .utf8))
     }
 
     public func createNew() throws -> URL {
-        try writeNewFile(baseName: "新しいフィルター", text: Self.template)
+        try writeNewFile(baseName: "new-filter", title: "新しいフィルター", text: Self.template)
     }
 
-    private func writeNewFile(baseName: String, text: String) throws -> URL {
+    private func writeNewFile(baseName: String, title: String, text: String) throws -> URL {
         try FileManager.default.createDirectory(at: userFolder, withIntermediateDirectories: true)
         var number = 1
         var url: URL
         repeat {
-            let name = number == 1 ? baseName : "\(baseName) \(number)"
+            let name = number == 1 ? baseName : "\(baseName)-\(number)"
             url = userFolder.appending(path: "\(name).\(Self.fileExtension)")
             number += 1
         } while FileManager.default.fileExists(atPath: url.path)
-        try text.write(to: url, atomically: true, encoding: .utf8)
+        let numberedTitle = number == 2 ? title : "\(title) \(number - 1)"
+        try FilterDefinition.settingName(numberedTitle, in: text).write(to: url, atomically: true, encoding: .utf8)
         return url
     }
 

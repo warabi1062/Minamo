@@ -112,7 +112,7 @@ struct GraphTests {
     @Test func 整列すると重ならず左から右へ流れる() {
         var (document, a, _, _) = document()
         document.addFilter("1.metal", after: a)
-        document.addFilter("離れたもの.metal")
+        document.addFilter("detached.metal")
         document.updateGraph { $0.arrange { _ in 100 } }
         let graph = document.currentScene.graph
         for link in graph.links { #expect(graph[link.from]!.x < graph[link.to.node]!.x) }
