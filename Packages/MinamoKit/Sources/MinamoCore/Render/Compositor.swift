@@ -28,6 +28,18 @@ final class Compositor {
     private var pool: [MTLTexture] = []
     private var usedThisFrame: [MTLTexture] = []
 
+    /// `@previous` を書いたフィルターが、前のフレームで出した絵
+    private struct History {
+        var texture: MTLTexture
+        var padding: Int
+        var inputSize: (width: Int, height: Int)
+        var filter: CompiledFilter
+    }
+
+    /// 直前のフレームのぶんだけを持つ。シーンを切り替えたり、しばらく描かなかったりしたら、透明から始まる
+    private var histories: [UUID: History] = [:]
+    private var nextHistories: [UUID: History] = [:]
+
     init(device: MTLDevice, filters: FilterLibrary, outputFormat: MTLPixelFormat = .bgra8Unorm) throws {
         self.device = device
         self.library = filters
@@ -64,8 +76,12 @@ final class Compositor {
         _ document: Document, numbers: [UUID: Double] = [:], time: Double, into output: MTLTexture, commands: MTLCommandBuffer
     ) -> [UUID: SourceInfo] {
         defer {
-            pool = usedThisFrame
+            // 次のフレームで読む絵に、上書きしないようにする
+            pool = usedThisFrame.filter { texture in !nextHistories.values.contains { $0.texture === texture } }
+                + histories.values.map(\.texture)
             usedThisFrame = []
+            histories = nextHistories
+            nextHistories = [:]
         }
         syncProviders(document.sources)
 
@@ -217,6 +233,10 @@ final class Compositor {
         var height: Float
         var padding: Float
         var time: Float
+        /// 前の絵の余白。前の絵がなければ負の数
+        var previousPadding: Float
+        /// Metal 側の構造体の大きさに合わせる
+        var reserved: Float = 0
     }
 
     /// 読めないフィルターと、つないでいない入力があるフィルターは、絵をそのまま通す。
@@ -240,7 +260,15 @@ final class Compositor {
         else { return layer }
 
         var uniforms = FilterUniforms(
-            width: Float(input.width), height: Float(input.height), padding: Float(padding), time: Float(frame.time))
+            width: Float(input.width), height: Float(input.height), padding: Float(padding), time: Float(frame.time),
+            previousPadding: -1)
+        if definition.usesPrevious {
+            let history = histories[node.id].flatMap { $0.filter === filter && $0.inputSize == (input.width, input.height) ? $0 : nil }
+            uniforms.previousPadding = history.map { Float($0.padding) } ?? -1
+            textures.append(history?.texture ?? input)
+            nextHistories[node.id] = History(
+                texture: target, padding: padding, inputSize: (input.width, input.height), filter: filter)
+        }
         var values = definition.parameters.map { Float($0.value(in: settings)) }
         if values.isEmpty { values = [0] }
         encode(filter.pipeline, into: target, textures: textures, commands: frame.commands) {

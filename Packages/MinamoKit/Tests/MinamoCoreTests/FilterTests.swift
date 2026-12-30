@@ -69,6 +69,18 @@ struct FilterCompilerTests {
         #expect(filter.definition.inputs.map(\.label) == ["マスク", "もう1枚"])
     }
 
+    @Test func 前の絵は宣言したときだけ読める() throws {
+        let text = "float4 filter(float2 uv, Input in) { return in.previous(uv); }"
+        #expect(try compiler.compile("// @previous\n" + text).definition.usesPrevious)
+        #expect(try compiler.compile("// @input mask \"マスク\"\n// @previous\n" + text).definition.usesPrevious)
+        #expect { try compiler.compile(text) } throws: { ($0 as? FilterError)?.message.contains("// @previous") == true }
+        // 同じ名前の入力を使っている今までのフィルターは、そのまま動く
+        #expect(try compiler.compile("// @input previous \"前\"\n" + text).definition.inputs.count == 1)
+        #expect { try compiler.compile("// @input previous \"前\"\n// @previous\n" + text) } throws: {
+            ($0 as? FilterError)?.message.hasPrefix("1行目") == true
+        }
+    }
+
     @Test func コンパイルエラーは元のファイルの行番号で知らせる() {
         #expect {
             try compiler.compile("// @param a \"A\" 0 1 0\n// メモ\nfloat4 filter(float2 uv, Input in) {\n    return nothing;\n}")
@@ -105,6 +117,7 @@ struct FilterLibraryTests {
         library.reloadAndWait()
         #expect(Set(library.entries.map(\.name)) == [
             "色調補正", "縁取り", "ビネット", "影", "マスク", "グリッチ", "走査線", "モザイク", "色相", "波打ち", "ネオン",
+            "残像", "フィードバック",
         ])
         for entry in library.entries {
             #expect(entry.error == nil, "\(entry.name)")
@@ -157,7 +170,7 @@ struct FilterLibraryTests {
         #expect(first != second)
         _ = try library.createNew()
         library.reloadAndWait()
-        #expect(library.entries.count == 14)
+        #expect(library.entries.count == 16)
         #expect(library.entries.allSatisfy { $0.error == nil })
         #expect(library.entries.map(\.id).filter { $0.contains { !$0.isASCII } } == [])
         let names = library.entries.map(\.name)

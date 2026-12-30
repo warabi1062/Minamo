@@ -56,8 +56,23 @@ public struct FilterCompiler: Sendable {
                 texture2d<float> minamo_input\($0);
                 float4 \($1.name)(float2 uv) const { return minamo_sample(minamo_input\($0), uv); }
             """ }.joined(separator: "\n")
-        let inputArguments = inputs.map { ",\n    texture2d<float> input\($0.offset) [[texture(\($0.offset + 1))]]" }.joined()
-        let inputValues = inputs.map { ", input\($0.offset)" }.joined()
+        var inputArguments = inputs.map { ",\n    texture2d<float> input\($0.offset) [[texture(\($0.offset + 1))]]" }.joined()
+        var inputValues = inputs.map { ", input\($0.offset)" }.joined()
+        var previousMembers = ""
+        if definition.usesPrevious {
+            inputArguments += ",\n    texture2d<float> previous [[texture(\(definition.inputs.count + 1))]]"
+            inputValues += ", previous, uniforms.previousPadding"
+            previousMembers = """
+                texture2d<float> minamo_previous;
+                float minamo_previous_padding;
+                /// 1 つ前に自分が出した色。まだなければ透明
+                float4 previous(float2 uv) const {
+                    if (minamo_previous_padding < 0.0) { return float4(0.0); }
+                    float2 position = uv * size + minamo_previous_padding;
+                    return minamo_sample(minamo_previous, position / float2(minamo_previous.get_width(), minamo_previous.get_height()));
+                }
+            """
+        }
         return """
         \(ShaderSource.common)
 
@@ -79,6 +94,7 @@ public struct FilterCompiler: Sendable {
             /// 範囲の外は透明になる。
             float4 source(float2 uv) const { return minamo_sample(minamo_texture, uv); }
         \(inputMembers)
+        \(previousMembers)
         };
 
         struct MinamoFilter {
@@ -88,7 +104,7 @@ public struct FilterCompiler: Sendable {
         };
         #line 1 "minamo"
 
-        struct MinamoUniforms { float2 size; float padding; float time; };
+        struct MinamoUniforms { float2 size; float padding; float time; float previousPadding; };
 
         fragment float4 minamo_fragment(MinamoVertex vertexOut [[stage_in]],
                                         constant MinamoUniforms &uniforms [[buffer(0)]],
@@ -112,7 +128,8 @@ public struct FilterCompiler: Sendable {
         var lines: [String] = []
         for match in description.matches(of: /filter\.metal:(\d+):\d+: (error|warning): ([^\n]+)/)
         where match.2 == "error" {
-            lines.append("\(match.1)行目: \(match.3)")
+            let hint = match.3.contains("no member named 'previous'") ? "（in.previous を使うには、// @previous と書いてください）" : ""
+            lines.append("\(match.1)行目: \(match.3)\(hint)")
         }
         if !lines.isEmpty { return lines.joined(separator: "\n") }
         if description.contains("no member named 'filter'") || description.contains("no matching member function") {

@@ -158,7 +158,7 @@ struct RenderTests {
         return Image(try #require(engine.drawFrame(time: 1)).buffer)
     }
 
-    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon"])
+    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon", "trail", "feedback"])
     func 強さが0なら元の絵のままで効かせても透明なところは黒くならない(_ name: String) throws {
         let engine = try engine(filters: ["pattern.metal": pattern])
         let original = try patternImage(engine, filter: nil)
@@ -172,8 +172,75 @@ struct RenderTests {
             }
         }
         #expect(differences == 0)
-        #expect(changed > 300, "\(changed)")
+        // 残像は、動かない絵を変えない
+        #expect(name == "trail" ? changed == 0 : changed > 300, "\(changed)")
         #expect(on[5, 5].isClose(to: Pixel(r: 255, g: 255, b: 255)), "\(on[5, 5])")
+    }
+
+    /// 描くたびに 0.2 ずつ明るくなる。余白が変わっても、前の絵の位置はずれない
+    private let count = """
+        // @previous
+        // @param pad "余白" 0 20 0
+        // @padding pad
+        float4 filter(float2 uv, Input in) {
+            if (any(uv < 0.0) || any(uv > 1.0)) { return float4(0.0); }
+            return float4(in.previous(uv).r + (uv.x < 0.5 ? 0.2 : 0.0), 0, 0, 1);
+        }
+        """
+
+    @Test func 前の絵を読めて描かれなかった後は透明から始まる() throws {
+        let engine = try engine(filters: ["count.metal": count])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0, 0, 0))
+        let filter = document.addFilter("count.metal", after: item.id)
+        let first = document.currentSceneID
+        func expect(_ red: Int, line: Int = #line) throws {
+            let image = try draw(engine, document)
+            let values = [image[2, 50].r, image[47, 50].r, image[52, 50].r]
+            #expect(zip(values, [red, red, 0]).allSatisfy { abs($0 - $1) <= 1 }, "\(line)行目: \(values)")
+        }
+        try expect(51)
+        try expect(102)
+        document.updateFilter(filter.filterID!) { $0.values["pad"] = 20 }
+        try expect(153)
+
+        // ほかのシーンを見て戻ると、前の絵は残っていない
+        document.duplicateScene(first)
+        let second = document.currentSceneID
+        try expect(51)
+        document.currentSceneID = first
+        try expect(51)
+        document.currentSceneID = second
+        try expect(51)
+        try expect(102)
+
+        // オフにして戻したときと、ソースの大きさが変わったとき
+        let copy = document.currentScene.graph.nodes.first { $0.filterID != nil }!.id
+        document.updateGraph { $0.update(copy) { $0.isMuted = true } }
+        try expect(0)
+        document.updateGraph { $0.update(copy) { $0.isMuted = false } }
+        try expect(51)
+        document.updateSource(item.sourceID) { $0.kind = color(0, 0, 0, width: 104) }
+        try expect(51)
+    }
+
+    @Test func 残像は動いた跡に残って消えていく() throws {
+        let engine = try engine(filters: ["pattern.metal": """
+            // @param x "位置" 0 1 0
+            float4 filter(float2 uv, Input in) { return abs(uv.x - x) < 0.2 ? float4(0, 0, 1, 1) : float4(0.0); }
+            """])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0, 0, 0))
+        let shape = document.addFilter("pattern.metal", after: item.id)
+        document.addFilter("trail.metal", after: shape.id)
+        for _ in 0..<30 { _ = try draw(engine, document) }
+        #expect(try draw(engine, document)[10, 50].b > 250)
+        document.updateFilter(shape.filterID!) { $0.values["x"] = 1 }
+        let moved = try draw(engine, document)
+        #expect(moved[10, 50].b > 150 && moved[90, 50].b > 100)
+        for _ in 0..<150 { _ = try draw(engine, document) }
+        let last = try draw(engine, document)
+        #expect(last[10, 50].b == 0 && last[90, 50].b > 250)
     }
 
     @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
