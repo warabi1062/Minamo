@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// プレビュー上での移動・拡大縮小・吸着の計算。座標はすべて出力（1920×1080、左上原点）。
 public enum ResizeHandle: CaseIterable, Sendable {
@@ -99,6 +100,13 @@ public enum PlacementEditing {
         guard size.width > 0, size.height > 0 else { return Placement() }
         let scale = min(canvas.width / size.width, canvas.height / size.height)
         return centered(size, scaleX: scale, scaleY: scale)
+    }
+
+    /// 足したばかりの画像の配置。画面からはみ出す大きさなら、最初から画面に合わせる。
+    public static func initial(forImageAt url: URL) -> Placement {
+        guard let size = ImageProvider.loadedSize(of: url),
+              size.width > canvas.width || size.height > canvas.height else { return Placement() }
+        return fit(size)
     }
 
     /// 大きさは変えずに中央へ。

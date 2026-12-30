@@ -163,6 +163,25 @@ struct FilterLibraryTests {
         #expect(names.contains("新しいフィルター"))
     }
 
+    @Test func Windowsの改行でも読める() throws {
+        let text = "// @name \"赤\"\r\n// @param level \"強さ\" 0 1 0.5\r\n" + source("float4(level)") + "\r\n"
+        let definition = try FilterCompiler(device: device).compile(text).definition
+        #expect(definition.name == "赤")
+        #expect(definition.parameters.map(\.name) == ["level"])
+        #expect(FilterDefinition.settingName("青", in: text).hasPrefix("// @name \"青\"\n// @param"))
+    }
+
+    @Test(arguments: ["if", "void", "constant"]) func 予約語は名前に使えないと知らせる(_ word: String) {
+        let error = #expect(throws: FilterDefinition.ParseError.self) {
+            try FilterDefinition.parse("// @param \(word) \"a\" 0 1 0")
+        }
+        #expect(error?.message.contains("予約") == true)
+    }
+
+    @Test func 定数はdefineで書ける() throws {
+        _ = try FilterCompiler(device: device).compile("#define PI 3.14159\n" + source("float4(PI / 4.0)"))
+    }
+
     @Test func 名前を書かなければファイル名が出る() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = FilterLibrary(device: device, userFolder: folder, builtInFolder: nil)

@@ -113,6 +113,8 @@ final class NodeCanvasView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        studio.beginDrag()
+        defer { if drag == nil { studio.endDrag() } }
         let view = location(event), point = state.toModel(view)
         if isSpaceDown {
             drag = .pan(last: view)
@@ -221,6 +223,7 @@ final class NodeCanvasView: NSView {
         case .link: finishLink(at: point, event: event)
         default: break
         }
+        studio.endDrag()
         drag = nil
         state.pending = nil
         state.selectionBox = nil
@@ -636,7 +639,7 @@ private final class SourceColorPanel: NSObject {
         color.green = value.greenComponent
         color.blue = value.blueComponent
         color.alpha = value.alphaComponent
-        studio.document.updateSource(source) { $0.kind = .color(color) }
+        studio.setColor(color, ofSource: source)
     }
 }
 

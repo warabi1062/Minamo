@@ -246,6 +246,31 @@ struct RenderTests {
         #expect(image[20, 35].isClose(to: Pixel(r: 255, g: 255, b: 255)))
     }
 
+    /// 縮めて読むほど大きい画像と、横倒しに記録された画像
+    @Test(arguments: [(width: 6000, height: 4000, orientation: 1), (width: 3000, height: 2000, orientation: 6)])
+    func 大きな画像は最初から画面に収まる(_ image: (width: Int, height: Int, orientation: Int)) async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "large-\(image.orientation).jpg")
+        let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(
+            destination, context.makeImage()!, [kCGImagePropertyOrientation: image.orientation] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+
+        var document = Document()
+        let item = document.addSource(name: "画像", kind: .image(ImageSettings(path: url.path)))
+        let engine = try engine()
+        engine.setDocument(document)
+        for _ in 0..<250 where engine.drawFrame(time: 0)?.1[item.sourceID]?.status != .ready {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let size = try #require(engine.drawFrame(time: 0)?.1[item.sourceID]?.size)
+        #expect(ImageProvider.loadedSize(of: url) == size)
+        #expect(PlacementEditing.initial(forImageAt: url) == PlacementEditing.fit(size))
+    }
+
     @Test func 映像が30fpsで出続ける() async throws {
         let engine = try engine()
         engine.start { _ in }

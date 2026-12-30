@@ -17,6 +17,8 @@ final class PreviewCanvas: NSView {
     private static let handleSize: CGFloat = 9
     private static let hitSize: CGFloat = 14
     private static let snapDistance: CGFloat = 8
+    /// クリックのときの手ぶれを、ドラッグとみなさない距離
+    private static let dragThreshold: CGFloat = 3
 
     private let studio: Studio
     private let video = CALayer()
@@ -32,6 +34,9 @@ final class PreviewCanvas: NSView {
         var start: CGPoint
         /// nil なら移動
         var handle: ResizeHandle?
+        /// 動かさずに離したときに選ぶソース
+        var clicked: UUID?
+        var isMoved = false
     }
 
     init(studio: Studio) {
@@ -151,26 +156,29 @@ final class PreviewCanvas: NSView {
             begin(item, at: point, handle: handle)
             return
         }
-        // 選択中のソースが別のソースに隠れていても、つかんだらそのまま動かせるようにする
+        // OBS と同じく、選択中のソースは隠れていてもドラッグで動かせる。動かさずに離したら、手前のものを選ぶ
+        let hit = item(at: point)
         if let selected = studio.selectedItem, selected.isVisible, !selected.isLocked,
-           studio.frame(of: selected).contains(toCanvas(point)), item(at: point)?.id == selected.id || event.modifierFlags.contains(.option) {
-            begin(selected, at: point, handle: nil)
+           studio.frame(of: selected).contains(toCanvas(point)) {
+            begin(selected, at: point, handle: nil, clicked: hit?.id)
             return
         }
-        let hit = item(at: point)
         studio.selectedItemID = hit?.id
         if let hit { begin(hit, at: point, handle: nil) }
     }
 
-    private func begin(_ item: SceneItem, at point: CGPoint, handle: ResizeHandle?) {
+    private func begin(_ item: SceneItem, at point: CGPoint, handle: ResizeHandle?, clicked: UUID? = nil) {
+        studio.beginDrag()
         drag = Drag(item: item, frame: studio.frame(of: item), size: studio.size(of: item.sourceID),
-                    start: toCanvas(point), handle: handle)
+                    start: toCanvas(point), handle: handle, clicked: clicked)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let drag else { return }
         let location = toCanvas(convert(event.locationInWindow, from: nil))
         let delta = CGSize(width: location.x - drag.start.x, height: location.y - drag.start.y)
+        guard drag.isMoved || hypot(delta.width, delta.height) * scale >= Self.dragThreshold else { return }
+        self.drag?.isMoved = true
         // Command を押している間は吸着しない
         let snap = event.modifierFlags.contains(.command) ? nil : SnapLines(
             canvas: PlacementEditing.canvas,
@@ -188,7 +196,11 @@ final class PreviewCanvas: NSView {
         studio.document.updateItem(drag.item.id) { $0.placement = Placement(frame: frame, size: drag.size) }
     }
 
-    override func mouseUp(with event: NSEvent) { drag = nil }
+    override func mouseUp(with event: NSEvent) {
+        if let drag, !drag.isMoved, let clicked = drag.clicked { studio.selectedItemID = clicked }
+        drag = nil
+        studio.endDrag()
+    }
 
     /// 矢印キーで 1 ピクセル（Shift で 10 ピクセル）ずつ動かし、Delete で消す。
     override func keyDown(with event: NSEvent) {

@@ -84,12 +84,11 @@ final class ColorProvider: SourceProvider {
         descriptor.usage = .shaderRead
         guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
         let pixel = [settings.blue, settings.green, settings.red, settings.alpha]
-            .map { UInt8((min(max($0, 0), 1) * 255).rounded()) }
-        var row = [UInt8]()
-        row.reserveCapacity(width * 4 * height)
-        for _ in 0..<(width * height) { row.append(contentsOf: pixel) }
+            .map { UInt32((min(max($0, 0), 1) * 255).rounded()) }
+        let packed = pixel[0] | pixel[1] << 8 | pixel[2] << 16 | pixel[3] << 24
+        let pixels = [UInt32](repeating: packed, count: width * height)
         texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
-                        withBytes: row, bytesPerRow: width * 4)
+                        withBytes: pixels, bytesPerRow: width * 4)
         return texture
     }
 }

@@ -19,6 +19,8 @@ public struct DocumentStore: Sendable {
         case missing
         /// 読めなかった。元のファイルは `backup` に退避してある。
         case broken(backup: URL)
+        /// 読めず、退避もできなかった。上書きすると元の設定が失われるので、保存してはいけない。
+        case locked
     }
 
     public func load() -> LoadResult {
@@ -31,8 +33,12 @@ public struct DocumentStore: Sendable {
             // 上書き保存で元の設定を失わないように退避する
             let backup = url.deletingPathExtension()
                 .appendingPathExtension("broken-\(Int(Date().timeIntervalSince1970)).json")
-            try? FileManager.default.moveItem(at: url, to: backup)
-            return .broken(backup: backup)
+            do {
+                try FileManager.default.moveItem(at: url, to: backup)
+                return .broken(backup: backup)
+            } catch {
+                return .locked
+            }
         }
     }
 

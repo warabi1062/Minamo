@@ -37,6 +37,7 @@ final class Studio {
     @ObservationIgnored let engine: RenderEngine
     @ObservationIgnored private let sink = CameraSink()
     @ObservationIgnored private let store = DocumentStore.standard
+    @ObservationIgnored private var canSave = true
     @ObservationIgnored private let hotKeys = HotKeyCenter()
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var statusTimer: Timer?
@@ -49,6 +50,10 @@ final class Studio {
         switch store.load() {
         case .loaded(let document): self.document = document
         case .missing: document = Document()
+        case .locked:
+            document = Document()
+            canSave = false
+            notice = "設定を読み込めず、退避もできませんでした。元の設定を守るため、今回の変更は保存しません。"
         case .broken(let backup):
             document = Document()
             notice = "設定を読み込めなかったので、新しく始めました。元の設定は \(backup.lastPathComponent) に残してあります。"
@@ -68,10 +73,6 @@ final class Studio {
         engine.start { sink.send($0) }
         cameraExtension.refresh()
         undoManager.levelsOfUndo = 100
-        pressMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            MainActor.assumeIsolated { self?.pressCount += 1 }
-            return event
-        }
 
         hotKeys.onPress = { [weak self] id in self?.selectScene(id) }
         updateHotKeys()
@@ -113,9 +114,18 @@ final class Studio {
     // MARK: 取り消し
 
     @ObservationIgnored let undoManager = UndoManager()
-    @ObservationIgnored private var pressCount = 0
-    @ObservationIgnored private var recordedPress = -1
-    @ObservationIgnored private var pressMonitor: Any?
+    @ObservationIgnored private var editGrouping = EditGrouping()
+
+    /// ドラッグの始まり。`endDrag` までの変更は、まとめて 1 回で取り消せる。
+    func beginDrag() { editGrouping.begin() }
+    func endDrag() { editGrouping.end() }
+
+    /// カラーパネルで続けて色を変えている間は、まとめて 1 回で取り消せるようにする。
+    func setColor(_ color: ColorSettings, ofSource id: UUID) {
+        editGrouping.begin(continuing: id, at: ProcessInfo.processInfo.systemUptime)
+        document.updateSource(id) { $0.kind = .color(color) }
+        editGrouping.end()
+    }
 
     private func registerUndo(_ old: Document) {
         // シーンの切り替えは編集ではないので、取り消しの対象にしない
@@ -123,14 +133,10 @@ final class Studio {
         sameScene.currentSceneID = document.currentSceneID
         guard sameScene != document else { return }
 
-        if !undoManager.isUndoing, !undoManager.isRedoing {
-            // 1 回のドラッグの間の変更は、まとめて 1 回で取り消せるようにする
-            switch NSApp.currentEvent?.type {
-            case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
-                if recordedPress == pressCount { return }
-                recordedPress = pressCount
-            default: break
-            }
+        if undoManager.isUndoing || undoManager.isRedoing {
+            editGrouping = EditGrouping()
+        } else if !editGrouping.shouldRecord() {
+            return
         }
         undoManager.registerUndo(withTarget: self) { studio in
             MainActor.assumeIsolated {
@@ -143,6 +149,7 @@ final class Studio {
     }
 
     private func save() {
+        guard canSave else { return }
         do {
             try store.save(document)
         } catch {
@@ -246,13 +253,9 @@ final class Studio {
             item = document.addSource(name: "単色", kind: .color(color), at: point, to: socket)
         case .image:
             guard let url = chooseImage() else { return }
-            let size = NSImageRep(contentsOf: url).map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
-            // 画面からはみ出す大きさなら、最初から画面に合わせて置く
-            let canvas = PlacementEditing.canvas
-            let fits = size.map { $0.width <= canvas.width && $0.height <= canvas.height } ?? true
             item = document.addSource(
                 name: url.deletingPathExtension().lastPathComponent, kind: .image(ImageSettings(path: url.path)),
-                placement: fits ? Placement() : PlacementEditing.fit(size!), at: point, to: socket)
+                placement: PlacementEditing.initial(forImageAt: url), at: point, to: socket)
         case .existing(let id): item = document.place(id, at: point, to: socket)
         }
         selectedItemID = item.id
@@ -345,7 +348,6 @@ final class Studio {
             if let other = document.sceneUsing(hotKey, except: sceneID) {
                 return "\(hotKey.label) は「\(other.name)」で使っています"
             }
-            document.scenes[index].hotKey = nil
             guard hotKeys.canRegister(hotKey) else { return "\(hotKey.label) はほかのアプリが使っているため、設定できません" }
         }
         document.scenes[index].hotKey = hotKey

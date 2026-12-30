@@ -77,7 +77,7 @@ public struct FilterDefinition: Equatable, Sendable {
     public static func parse(_ text: String) throws -> FilterDefinition {
         var definition = FilterDefinition()
         var paddingLine = 0
-        for (index, rawLine) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        for (index, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = index + 1
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("//") else { continue }
@@ -128,7 +128,7 @@ public struct FilterDefinition: Equatable, Sendable {
     /// `@name` を書き換える。なければ先頭に足す。
     static func settingName(_ name: String, in text: String) -> String {
         let declaration = "// @name \"\(name.replacing("\"", with: ""))\""
-        var lines = text.components(separatedBy: "\n")
+        var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         let index = lines.firstIndex { line in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("//") else { return false }
@@ -187,7 +187,15 @@ public struct FilterDefinition: Equatable, Sendable {
     }
 
     private static let reservedNames: Set<String> = [
-        "filter", "uv", "in", "float", "int", "half", "bool", "return",
+        "filter", "uv", "in",
+        // Metal（C++）の予約語
+        "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constant",
+        "constexpr", "continue", "decltype", "default", "delete", "device", "do", "double", "else", "enum", "explicit",
+        "extern", "false", "float", "for", "fragment", "friend", "goto", "half", "if", "inline", "int", "kernel", "long",
+        "mutable", "namespace", "new", "noexcept", "nullptr", "operator", "private", "protected", "public", "register",
+        "return", "short", "signed", "sizeof", "static", "struct", "switch", "template", "this", "thread", "threadgroup",
+        "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "vertex", "virtual", "void",
+        "volatile", "while",
     ]
 
     private static func isIdentifier(_ text: String) -> Bool {

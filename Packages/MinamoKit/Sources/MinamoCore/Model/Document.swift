@@ -4,6 +4,8 @@ import Foundation
 ///
 /// ソースの中身とフィルターの設定は全シーンで共有できる。配置とつなぎ方（`Graph`）はシーンごとに持つ。
 public struct Document: Codable, Equatable, Sendable {
+    /// 読み込み時には、まだ見ていない。Optional でない項目を足すと今までの設定が読めなくなるので、
+    /// 形を変えるときは、この番号を上げて古い版からの移行を用意する。
     public static let currentVersion = 2
 
     public var version = Document.currentVersion

@@ -113,6 +113,20 @@ struct DocumentTests {
         guard case .broken(let backup) = store.load() else { Issue.record("退避されていない"); return }
         #expect(try String(contentsOf: backup, encoding: .utf8) == "{ 壊れている")
     }
+
+    @Test func 壊れた設定を退避できないときは保存を止めさせる() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = DocumentStore(url: folder.appending(path: "document.json"))
+        try "{ 壊れている".write(to: store.url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        #expect(store.load() == .locked)
+        #expect(try String(contentsOf: store.url, encoding: .utf8) == "{ 壊れている")
+    }
 }
 
 /// `#require` の中では mutating メソッドを呼べないため
