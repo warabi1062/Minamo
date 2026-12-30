@@ -104,6 +104,21 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
     }
 
+    @Test func つないだ値がフィルターに効き範囲も守られる() throws {
+        let engine = try engine(filters: ["red.metal": """
+            // @param level "強さ" 0 1 0
+            float4 filter(float2 uv, Input in) { return float4(level, 0, 0, 1); }
+            """])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0, 0, 1))
+        let filter = document.addFilter("red.metal", after: item.id)
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 0, b: 0))
+        let value = document.addValue(0.5, to: InputSocket(node: filter.id, parameter: "level"))
+        #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 128, g: 0, b: 0)))
+        document.updateValue(value.id, to: 9)
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+    }
+
     @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
         let engine = try engine(filters: ["add.metal": add])
         var document = Document()

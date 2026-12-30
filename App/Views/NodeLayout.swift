@@ -3,7 +3,7 @@ import SwiftUI
 
 /// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
 ///
-/// 上から、見出し → 出口 → 設定項目 → 入口。
+/// 上から、見出し → 出口 → 設定項目 → 入口。フィルターの設定項目は、「値」をつなぐ入口も兼ねる。
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
@@ -12,6 +12,8 @@ struct NodeLayout {
         case message(String)
         case setting(SourceSetting)
         case parameter(FilterDefinition.Parameter)
+        /// 「値」ノードの数。出口も兼ねる
+        case value(String)
         case input(Int, String)
     }
 
@@ -76,6 +78,8 @@ struct NodeLayout {
             } + [.input(node.inputs.count, node.inputs.isEmpty ? "ここにつなぐ" : "いちばん後ろに追加")]
         case .output:
             rows = inputs(["映像"])
+        case .value(let value):
+            rows = [.value(value.formatted(.number.precision(studio.isCoarseValue(node.id) ? .fractionLength(0...2) : .fractionLength(2...3))))]
         }
     }
 
@@ -101,7 +105,7 @@ struct NodeLayout {
     }
 
     var muteFrame: CGRect? {
-        if node.kind == .output { return nil }
+        if !node.hasImageOutput { return nil }
         return CGRect(x: frame.maxX - Self.muteWidth, y: node.y, width: Self.muteWidth, height: Self.header)
     }
 
@@ -130,19 +134,21 @@ struct NodeLayout {
     }
 
     var outputSocket: CGPoint? {
-        rows.firstIndex { if case .output = $0 { true } else { false } }
+        rows.firstIndex { switch $0 { case .output, .value: true; default: false } }
             .map { CGPoint(x: frame.maxX, y: frame(ofRow: $0).midY) }
     }
 
-    func inputSocket(_ index: Int) -> CGPoint? {
-        rows.firstIndex { if case .input(index, _) = $0 { true } else { false } }
-            .map { CGPoint(x: node.x, y: frame(ofRow: $0).midY) }
-    }
+    func point(of socket: InputSocket) -> CGPoint? { inputSockets.first { $0.socket == socket }?.point }
 
     var inputSockets: [(socket: InputSocket, point: CGPoint)] {
         rows.enumerated().compactMap { row, value in
-            guard case .input(let index, _) = value else { return nil }
-            return (InputSocket(node: node.id, index: index), CGPoint(x: node.x, y: frame(ofRow: row).midY))
+            let socket: InputSocket
+            switch value {
+            case .input(let index, _): socket = InputSocket(node: node.id, index: index)
+            case .parameter(let parameter): socket = InputSocket(node: node.id, parameter: parameter.name)
+            case .output, .message, .setting, .value: return nil
+            }
+            return (socket, CGPoint(x: node.x, y: frame(ofRow: row).midY))
         }
     }
 }
@@ -154,7 +160,24 @@ extension Studio {
         case .filter(let id): filterTitle(id)
         case .merge: "レイヤー合成"
         case .output: "最終出力"
+        case .value: "値"
         }
+    }
+
+    /// 「値」を端から端までドラッグしたときに変わる量。つないだ設定のうち、いちばん細かいものに合わせる。
+    func valueSpan(_ id: UUID) -> Double {
+        let graph = document.currentScene.graph
+        return graph.links.filter { $0.from == id }.compactMap { parameter(at: $0.to) }.map { $0.maximum - $0.minimum }.min() ?? 1
+    }
+
+    /// 小数がいらないくらい、範囲の広い設定につないでいるか
+    func isCoarseValue(_ id: UUID) -> Bool { valueSpan(id) > FilterDefinition.Parameter.coarseSpan }
+
+    /// `socket` が受け取る設定
+    func parameter(at socket: InputSocket) -> FilterDefinition.Parameter? {
+        guard case .value(let name) = socket.port, let filter = document.currentScene.graph[socket.node]?.filterID,
+              let file = document.filter(filter)?.file else { return nil }
+        return filterEntry(file)?.definition?.parameters.first { $0.name == name }
     }
 
     /// 「赤い札 › 影」のように、元のソースから書いた名前。

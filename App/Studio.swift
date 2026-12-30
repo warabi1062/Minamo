@@ -314,8 +314,16 @@ final class Studio {
 
     /// 選択中のノードのすぐ後に挟む。選んでいなければ、最終出力の直前に挟む。
     func insertNode(_ new: NewNode) {
-        let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first : nil
-        addNode(new, after: selected ?? document.currentScene.graph.output?.id)
+        let graph = document.currentScene.graph
+        let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { graph[$0] } : nil
+        addNode(new, after: selected?.value == nil ? selected?.id ?? graph.output?.id : graph.output?.id)
+    }
+
+    /// 「値」ノードを足す。つなぐ設定があれば、今の値を引き継いで見た目を変えない。
+    func addValue(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
+        let filter = socket.flatMap { document.currentScene.graph[$0.node]?.filterID }.flatMap { document.filter($0) }
+        let value = socket.flatMap { parameter(at: $0) }?.value(in: filter?.values ?? [:])
+        selectedNodeIDs = [document.addValue(value ?? 0.5, at: point, to: socket).id]
     }
 
     @discardableResult
@@ -367,7 +375,7 @@ final class Studio {
     /// フィルターと「レイヤー合成」は素通しに、ソースは非表示にする。
     func toggleMute(_ ids: Set<UUID>) {
         document.updateGraph { graph in
-            for id in ids where graph[id]?.isSource == false { graph.update(id) { $0.isMuted.toggle() } }
+            for id in ids where graph[id]?.hasImageInput == true { graph.update(id) { $0.isMuted.toggle() } }
         }
         for id in ids { document.updateItem(id) { $0.isVisible.toggle() } }
     }

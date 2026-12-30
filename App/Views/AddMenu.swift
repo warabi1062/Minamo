@@ -4,7 +4,7 @@ import SwiftUI
 /// 追加メニューの 1 項目。
 struct AddEntry: Identifiable {
     enum Section: CaseIterable {
-        case source, otherScenes, filter, sharedFilter, merge
+        case source, otherScenes, filter, sharedFilter, merge, value
 
         var title: String {
             switch self {
@@ -13,6 +13,7 @@ struct AddEntry: Identifiable {
             case .filter: "フィルター"
             case .sharedFilter: "既存のフィルターと設定を共有"
             case .merge: "合成"
+            case .value: "数値"
             }
         }
 

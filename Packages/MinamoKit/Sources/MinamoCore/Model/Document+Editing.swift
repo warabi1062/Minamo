@@ -46,7 +46,7 @@ extension Document {
     /// 重なりの順を変える。
     public mutating func moveItem(_ itemID: UUID, _ move: LayerMove) {
         guard let layer = currentScene.graph.layer(of: itemID) else { return }
-        updateGraph { $0.moveInput(of: layer.socket.node, from: layer.socket.index, to: move.target(from: layer.socket.index, count: layer.count)) }
+        updateGraph { $0.moveInput(of: layer.merge, from: layer.index, to: move.target(from: layer.index, count: layer.count)) }
     }
 
     public mutating func updateItem(_ itemID: UUID, _ change: (inout SceneItem) -> Void) {
@@ -92,6 +92,31 @@ extension Document {
     @discardableResult
     public mutating func addMerge(after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
         add(.merge, after: previous, x: x, y: y)
+    }
+
+    /// 「値」ノードを足す。
+    /// - Parameters:
+    ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
+    ///   - socket: つなぐフィルターの設定
+    @discardableResult
+    public mutating func addValue(_ value: Double, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> Node {
+        let graph = currentScene.graph
+        let target = socket.flatMap { graph[$0.node] } ?? graph.output
+        let x = point.map { Double($0.x) } ?? (target?.x ?? 0) - Graph.columnWidth
+        let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
+        let node = Node(kind: .value(value), x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - 110 }.min() ?? target?.y ?? 0)
+        updateGraph { graph in
+            graph.add(node)
+            if let socket { graph.connect(node.id, to: socket) }
+        }
+        return node
+    }
+
+    public mutating func updateValue(_ id: UUID, to value: Double) {
+        guard value.isFinite else { return }
+        updateGraph { graph in
+            graph.update(id) { if $0.value != nil { $0.kind = .value(value) } }
+        }
     }
 
     private mutating func add(_ kind: Node.Kind, after previous: UUID?, x: Double, y: Double) -> Node {

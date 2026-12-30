@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+@testable import MinamoCore
+
+struct ValueNodeTests {
+    private let red = SourceKind.color(ColorSettings(red: 1, green: 0, blue: 0))
+
+    /// ソース → フィルター → レイヤー合成 に、`strength` へ「値」をつないだシーン
+    private func document() -> (Document, item: UUID, filter: Node, value: UUID) {
+        var document = Document()
+        let item = document.addSource(name: "A", kind: red).id
+        let filter = document.addFilter("a.metal", after: item)
+        document.updateFilter(filter.filterID!) { $0.values["strength"] = 0.1 }
+        let value = document.addValue(0.8, to: InputSocket(node: filter.id, parameter: "strength")).id
+        return (document, item, filter, value)
+    }
+
+    private func strength(_ document: Document, _ node: UUID) -> Double? {
+        let graph = document.currentScene.graph
+        return graph[node].flatMap { node in document.filter(node.filterID!).map { graph.values(of: $0, at: node) } }?["strength"]
+    }
+
+    private func expectRefused(_ connected: Bool) { #expect(!connected) }
+
+    @Test func つなぐと値が優先され外すと元に戻る() {
+        var (document, _, filter, value) = document()
+        #expect(strength(document, filter.id) == 0.8)
+        document.updateValue(value, to: 0.3)
+        #expect(strength(document, filter.id) == 0.3)
+        #expect(document.currentScene.graph.usedNodes.contains(value))
+        document.updateGraph { $0.disconnect(InputSocket(node: filter.id, parameter: "strength")) }
+        #expect(strength(document, filter.id) == 0.1)
+    }
+
+    @Test func 映像と値は互いにつなげない() {
+        var (document, item, filter, value) = document()
+        let before = document
+        document.updateGraph { graph in
+            expectRefused(graph.connect(value, to: InputSocket(node: filter.id, index: 0)))
+            expectRefused(graph.connect(value, to: InputSocket(node: graph.output!.id, index: 0)))
+            expectRefused(graph.connect(item, to: InputSocket(node: filter.id, parameter: "strength")))
+            expectRefused(graph.connect(item, to: InputSocket(node: value, index: 0)))
+            for link in graph.links { expectRefused(graph.insert(existing: value, into: link)) }
+        }
+        #expect(document == before)
+    }
+
+    @Test func 線をつなぎ替えられる() {
+        var (document, _, filter, value) = document()
+        document.updateGraph {
+            $0.moveLink(from: value, at: InputSocket(node: filter.id, parameter: "strength"), to: InputSocket(node: filter.id, parameter: "blur"))
+        }
+        #expect(document.currentScene.graph[filter.id]?.valueInputs == ["blur": value])
+    }
+
+    @Test func 値を消すか外すと線だけがなくなる() {
+        let (document, item, filter, value) = document()
+        var removed = document, detached = document, disconnected = document
+        removed.removeNodes([value])
+        detached.updateGraph { $0.detach([value]) }
+        disconnected.updateGraph { $0.disconnectAll(from: value) }
+        for result in [removed, detached, disconnected] {
+            #expect(result.currentScene.graph[filter.id]?.valueInputs == [:])
+            #expect(result.currentScene.graph[filter.id]?.inputs == [item])
+        }
+        #expect(removed.currentScene.graph[value] == nil && detached.currentScene.graph[value] != nil)
+    }
+
+    @Test func フィルターを消しても値は残る() {
+        var (document, _, filter, value) = document()
+        document.removeNodes([filter.id])
+        #expect(document.currentScene.graph[value]?.value == 0.8)
+        #expect(!document.currentScene.graph.links.contains { $0.from == value })
+    }
+
+    @Test func 保存して読み直せて前の版の設定も読める() throws {
+        let (document, _, filter, value) = document()
+        var read = try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document))
+        read.repair()
+        #expect(read == document)
+
+        // 値を使っていない設定には、新しい項目を書かない
+        var plain = document
+        plain.removeNodes([value])
+        let data = try JSONEncoder().encode(plain)
+        #expect(!String(decoding: data, as: UTF8.self).contains("parameterLinks"))
+        #expect(try JSONDecoder().decode(Document.self, from: data).currentScene.graph[filter.id]?.valueInputs == [:])
+    }
+
+    @Test func 読み込むと参照切れの値の線は外れる() {
+        var (document, item, filter, _) = document()
+        document.updateGraph { $0.update(filter.id) { $0.valueInputs = ["strength": UUID(), "blur": item] } }
+        document.repair()
+        #expect(document.currentScene.graph[filter.id]?.valueInputs == [:])
+    }
+
+    @Test func 複製しても貼っても見た目は変わらない() throws {
+        var (document, item, filter, value) = document()
+        // 同じシーンでは、同じ値につないだままにする
+        document.duplicateNodes([filter.id], linked: false)
+        #expect(document.currentScene.graph.links.count { $0.from == value } == 2)
+        // 値も一緒に選んだときは、複製した値につなぐ
+        let copies = document.duplicateNodes([filter.id, value], linked: false)
+        let copied = try #require(document.currentScene.graph.nodes.first { copies.contains($0.id) && $0.value != nil })
+        #expect(document.currentScene.graph.nodes.contains { $0.valueInputs == ["strength": copied.id] })
+
+        // 別のシーンでは、値を連れてこなくても数を引き継ぐ
+        let clip = try #require(document.clip([item, filter.id]))
+        document.addScene()
+        document.paste(clip, offset: (0, 0))
+        let pasted = try #require(document.currentScene.graph.nodes.first { $0.filterID != nil })
+        #expect(pasted.valueInputs == [:] && strength(document, pasted.id) == 0.8)
+    }
+
+    @Test func シーンの複製と整列でも線は残る() throws {
+        var (document, _, _, _) = document()
+        document.duplicateScene(document.currentSceneID)
+        document.updateGraph { $0.arrange { _ in 100 } }
+        let graph = document.currentScene.graph
+        let value = try #require(graph.nodes.first { $0.value != nil }), filter = try #require(graph.nodes.first { $0.filterID != nil })
+        #expect(filter.valueInputs == ["strength": value.id])
+        #expect(value.x < filter.x)
+        #expect(Set(graph.nodes.map { "\($0.x),\($0.y)" }).count == graph.nodes.count)
+    }
+}
