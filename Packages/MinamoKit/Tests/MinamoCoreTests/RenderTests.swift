@@ -1,0 +1,282 @@
+import CoreVideo
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import MinamoCore
+
+struct RenderTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "minamo-" + UUID().uuidString)
+
+    private struct Pixel: Equatable, CustomStringConvertible {
+        var r: Int, g: Int, b: Int
+        var description: String { "(\(r), \(g), \(b))" }
+        func isClose(to other: Pixel, tolerance: Int = 2) -> Bool {
+            abs(r - other.r) <= tolerance && abs(g - other.g) <= tolerance && abs(b - other.b) <= tolerance
+        }
+    }
+
+    private final class Image {
+        let buffer: CVPixelBuffer
+        init(_ buffer: CVPixelBuffer) {
+            self.buffer = buffer
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        }
+        deinit { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        subscript(x: Int, y: Int) -> Pixel {
+            let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
+            let offset = y * CVPixelBufferGetBytesPerRow(buffer) + x * 4
+            return Pixel(r: Int(base[offset + 2]), g: Int(base[offset + 1]), b: Int(base[offset]))
+        }
+    }
+
+    private func engine(filters: [String: String] = [:]) throws -> RenderEngine {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, text) in filters {
+            try text.write(to: folder.appending(path: name), atomically: true, encoding: .utf8)
+        }
+        let engine = try RenderEngine(userFilterFolder: folder)
+        engine.filters.reloadAndWait()
+        return engine
+    }
+
+    private func draw(_ engine: RenderEngine, _ document: Document) throws -> Image {
+        engine.setDocument(document)
+        return Image(try #require(engine.drawFrame(time: 0)).0)
+    }
+
+    private func color(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1, width: Int = 100, height: Int = 100) -> SourceKind {
+        .color(ColorSettings(red: r, green: g, blue: b, alpha: a, width: width, height: height))
+    }
+
+    @Test func 何もなければ黒() throws {
+        let image = try draw(try engine(), Document())
+        #expect(image[0, 0] == Pixel(r: 0, g: 0, b: 0))
+        #expect(image[1919, 1079] == Pixel(r: 0, g: 0, b: 0))
+    }
+
+    @Test func 指定した色と位置と大きさで描く() throws {
+        var document = Document()
+        document.addSource(name: "a", kind: color(0.5, 0.25, 1), placement: Placement(x: 200, y: 100, scaleX: 2, scaleY: 1))
+        let image = try draw(try engine(), document)
+        let expected = Pixel(r: 128, g: 64, b: 255)
+        #expect(image[201, 101].isClose(to: expected), "\(image[201, 101])")
+        #expect(image[398, 198].isClose(to: expected), "\(image[398, 198])")
+        for (x, y) in [(198, 150), (401, 150), (300, 98), (300, 201)] {
+            #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)")
+        }
+    }
+
+    @Test func 一覧の上が手前で非表示は出ない() throws {
+        var document = Document()
+        document.addSource(name: "後ろ", kind: color(1, 0, 0))
+        let front = document.addSource(name: "手前", kind: color(0, 1, 0))
+        let engine = try engine()
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 255, b: 0))
+        document.updateItem(front.id) { $0.isVisible = false }
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+        document.updateItem(front.id) { $0.isVisible = true }
+        document.updateGraph { $0.moveInput(of: $0.output!.mainInput!, from: 1, to: 0) }
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+    }
+
+    @Test func 半透明の白を白に重ねても暗くならない() throws {
+        var document = Document()
+        document.addSource(name: "背景", kind: color(1, 1, 1))
+        document.addSource(name: "半透明", kind: color(1, 1, 1, 0.5))
+        #expect(try draw(try engine(), document)[50, 50] == Pixel(r: 255, g: 255, b: 255))
+    }
+
+    private let half = "float4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb *= 0.5; return c; }"
+    private let add = "// @param amount \"量\" 0 1 0.2\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb += amount; return c; }"
+
+    @Test func フィルターはつないだ順にかかる() throws {
+        let engine = try engine(filters: ["half.metal": half, "add.metal": add])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0.4, 0.4, 0.4))
+        let first = document.addFilter("half.metal", after: item.id)
+        let second = document.addFilter("add.metal", after: first.id)
+        // 0.4 / 2 + 0.2 = 0.4
+        #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 102, g: 102, b: 102)))
+        document.updateFilter(second.filterID!) { $0.values["amount"] = 0.6 }
+        #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
+        document.updateGraph { $0.update(second.id) { $0.isMuted = true } }
+        #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
+    }
+
+    @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
+        let engine = try engine(filters: ["add.metal": add])
+        var document = Document()
+        let a = document.addSource(name: "a", kind: color(0.2, 0.2, 0.2))
+        let b = document.addSource(name: "b", kind: color(0.4, 0.4, 0.4), placement: Placement(x: 200))
+        let filter = document.addFilter("add.metal", after: a.id)
+        let copy = document.duplicateNodes([filter.id], linked: true).first!
+        document.updateGraph { graph in
+            graph.moveLink(from: copy, at: nil, to: graph.links.first { $0.from == b.id }!.to)
+            graph.links.filter { $0.from == b.id }.forEach { graph.disconnect($0.to) }
+            graph.moveLink(from: b.id, at: nil, to: InputSocket(node: copy, index: 0))
+        }
+        #expect(document.users(ofFilter: filter.filterID!) == 2)
+        document.updateFilter(filter.filterID!) { $0.values["amount"] = 0.4 }
+        var image = try draw(engine, document)
+        #expect(image[50, 50].isClose(to: Pixel(r: 153, g: 153, b: 153)))
+        #expect(image[250, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
+
+        document.makeFilterIndependent(copy)
+        document.updateFilter(filter.filterID!) { $0.values["amount"] = 0 }
+        image = try draw(engine, document)
+        #expect(image[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
+        #expect(image[250, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
+    }
+
+    @Test func まとめてからかけた影は全体の輪郭に1つだけ付く() throws {
+        var document = Document()
+        document.addSource(name: "背景", kind: color(1, 1, 1, width: 1920, height: 1080))
+        let a = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
+        let b = document.addSource(name: "b", kind: color(0, 0, 1), placement: Placement(x: 400, y: 300))
+        let group = document.addMerge()
+        document.updateGraph { graph in
+            for id in [a.id, b.id] {
+                graph.moveLink(from: id, at: graph.links.first { $0.from == id }!.to, to: InputSocket(node: group.id, index: 0))
+            }
+            let main = graph.output!.mainInput!
+            graph.connect(group.id, to: InputSocket(node: main, index: 0))
+        }
+        let shadow = document.addFilter("shadow.metal", after: group.id)
+        document.updateFilter(shadow.filterID!) { $0.values = ["offsetX": 30, "offsetY": 30, "blur": 0, "opacity": 1] }
+        let image = try draw(try engine(), document)
+        #expect(image[395, 350] == Pixel(r: 255, g: 0, b: 0))
+        #expect(image[405, 350] == Pixel(r: 0, g: 0, b: 255))
+        #expect(image[415, 415].isClose(to: Pixel(r: 0, g: 0, b: 0)))
+        #expect(image[315, 415].isClose(to: Pixel(r: 255, g: 255, b: 255)))
+    }
+
+    @Test func マスクは画面で重なって見える位置で切り抜く() throws {
+        var document = Document()
+        let a = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 100, y: 100, scaleX: 4, scaleY: 4))
+        let shape = document.addSource(name: "形", kind: color(1, 1, 1), placement: Placement(x: 200, y: 200))
+        let mask = document.addFilter("mask.metal", after: a.id)
+        document.updateGraph { graph in graph.links.filter { $0.from == shape.id }.forEach { graph.disconnect($0.to) } }
+        let engine = try engine()
+        #expect(try draw(engine, document)[150, 150] == Pixel(r: 255, g: 0, b: 0), "つなぐまでは素通し")
+
+        document.updateGraph { $0.connect(shape.id, to: InputSocket(node: mask.id, index: 1)) }
+        let image = try draw(engine, document)
+        #expect(image[250, 250] == Pixel(r: 255, g: 0, b: 0))
+        for (x, y) in [(150, 150), (190, 250), (310, 250)] { #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)") }
+    }
+
+    @Test func 重ねるを通さず出力につないでも置いた場所に出る() throws {
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 0))
+        let output = document.currentScene.graph.output!
+        document.updateGraph { $0.connect(item.id, to: InputSocket(node: output.id, index: 0)) }
+        let engine = try engine()
+        let image = try draw(engine, document)
+        #expect(image[350, 50] == Pixel(r: 255, g: 0, b: 0))
+        #expect(image[50, 50] == Pixel(r: 0, g: 0, b: 0))
+        document.updateGraph { $0.disconnect(InputSocket(node: output.id, index: 0)) }
+        #expect(try draw(engine, document)[350, 50] == Pixel(r: 0, g: 0, b: 0))
+    }
+
+    @Test func 縁取りはソースの端で切れず元の絵はずれない() throws {
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
+        let outline = document.addFilter("outline.metal", after: item.id)
+        document.updateFilter(outline.filterID!) { $0.values = ["width": 20, "red": 0, "green": 1, "blue": 0] }
+        let image = try draw(try engine(), document)
+        #expect(image[350, 350] == Pixel(r: 255, g: 0, b: 0))
+        #expect(image[301, 350].isClose(to: Pixel(r: 255, g: 0, b: 0)))
+        for (x, y) in [(285, 350), (415, 350), (350, 285), (350, 415)] {
+            #expect(image[x, y].isClose(to: Pixel(r: 0, g: 255, b: 0)), "\(x), \(y): \(image[x, y])")
+        }
+        #expect(image[275, 350] == Pixel(r: 0, g: 0, b: 0))
+    }
+
+    @Test func 重ねた後のフィルターは全体にかかり大きさは変わらない() throws {
+        let engine = try engine(filters: [
+            "invert.metal": "// @padding 50\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb = 1.0 - c.rgb; return c; }",
+        ])
+        var document = Document()
+        document.addSource(name: "a", kind: color(1, 0, 0))
+        document.addSource(name: "背景", kind: color(0, 0, 0, width: 1920, height: 1080))
+        document.updateGraph { $0.moveInput(of: $0.output!.mainInput!, from: 0, to: 1) }
+        document.addFilter("invert.metal", after: document.currentScene.graph.output!.id)
+        let image = try draw(engine, document)
+        #expect(image[50, 50] == Pixel(r: 0, g: 255, b: 255))
+        #expect(image[99, 99] == Pixel(r: 0, g: 255, b: 255))
+        #expect(image[101, 101] == Pixel(r: 255, g: 255, b: 255))
+        #expect(image[0, 0] == Pixel(r: 0, g: 255, b: 255))
+    }
+
+    @Test func ないフィルターは飛ばす() throws {
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0))
+        document.addFilter("missing.metal", after: item.id)
+        #expect(try draw(try engine(), document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+    }
+
+    @Test func 画像は上下が正しく半透明の縁がにごらない() async throws {
+        // 上半分は不透明の青、下半分は半透明の白
+        let url = folder.appending(path: "image.png")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let context = CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 20, width: 40, height: 20))
+        context.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.5))
+        context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        #expect(CGImageDestinationFinalize(destination))
+
+        var document = Document()
+        document.addSource(name: "白", kind: color(1, 1, 1))
+        let item = document.addSource(name: "画像", kind: .image(ImageSettings(path: url.path)))
+        let engine = try engine()
+        engine.setDocument(document)
+        for _ in 0..<100 where engine.drawFrame(time: 0)?.1[item.sourceID]?.status != .ready {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let (buffer, infos) = try #require(engine.drawFrame(time: 0))
+        #expect(infos[item.sourceID]?.size == CGSize(width: 40, height: 40))
+        let image = Image(buffer)
+        #expect(image[20, 5] == Pixel(r: 0, g: 0, b: 255))
+        #expect(image[20, 35].isClose(to: Pixel(r: 255, g: 255, b: 255)))
+    }
+
+    /// 縮めて読むほど大きい画像と、横倒しに記録された画像
+    @Test(arguments: [(width: 6000, height: 4000, orientation: 1), (width: 3000, height: 2000, orientation: 6)])
+    func 大きな画像は最初から画面に収まる(_ image: (width: Int, height: Int, orientation: Int)) async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "large-\(image.orientation).jpg")
+        let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(
+            destination, context.makeImage()!, [kCGImagePropertyOrientation: image.orientation] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+
+        var document = Document()
+        let item = document.addSource(name: "画像", kind: .image(ImageSettings(path: url.path)))
+        let engine = try engine()
+        engine.setDocument(document)
+        for _ in 0..<250 where engine.drawFrame(time: 0)?.1[item.sourceID]?.status != .ready {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let size = try #require(engine.drawFrame(time: 0)?.1[item.sourceID]?.size)
+        #expect(ImageProvider.loadedSize(of: url) == size)
+        #expect(PlacementEditing.initial(forImageAt: url) == PlacementEditing.fit(size))
+    }
+
+    @Test func 映像が30fpsで出続ける() async throws {
+        let engine = try engine()
+        engine.start { _ in }
+        try await Task.sleep(for: .seconds(2.5))
+        let info = try #require(engine.latestFrame).info
+        engine.stop()
+        #expect((28...32).contains(info.framesPerSecond), "\(info.framesPerSecond)")
+    }
+}

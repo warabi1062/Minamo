@@ -1,0 +1,256 @@
+import MinamoCore
+import SwiftUI
+
+/// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
+///
+/// 上から、見出し → 出口 → 設定項目 → 入口。
+@MainActor
+struct NodeLayout {
+    enum Row: Equatable {
+        case output(String)
+        /// 知らせ。押すと全文が出る
+        case message(String)
+        case setting(SourceSetting)
+        case parameter(FilterDefinition.Parameter)
+        case input(Int, String)
+    }
+
+    /// ソースの設定項目
+    enum SourceSetting: Equatable {
+        /// 押すと候補から選べる
+        case choice(Choice, label: String, value: String)
+        case flip(Bool)
+        case image(path: String)
+        case color(ColorSettings)
+    }
+
+    enum Choice: Equatable { case server, alpha }
+
+    static let width: CGFloat = 200
+    static let header: CGFloat = 28
+    static let row: CGFloat = 24
+    static let bottom: CGFloat = 6
+    /// 見出しの右端の、オン・オフのボタン
+    static let muteWidth: CGFloat = 28
+    /// その左の、設定を共有している数
+    static let sharedWidth: CGFloat = 34
+    /// ソースでは同じ場所に、ロックのボタンを置く
+    static let lockWidth: CGFloat = 24
+
+    let node: Node
+    let rows: [Row]
+
+    init(_ node: Node, studio: Studio) {
+        self.node = node
+        // 定義が読めない間も、つながっている線は見えるようにする
+        func inputs(_ labels: [String]) -> [Row] {
+            let count = max(labels.count, (node.inputs.lastIndex { $0 != nil } ?? -1) + 1)
+            return (0..<count).map { .input($0, labels.indices.contains($0) ? labels[$0] : "入力 \($0 + 1)") }
+        }
+        switch node.kind {
+        case .source(let item):
+            let source = studio.document.source(item.sourceID)
+            var rows: [Row] = [.output(source?.kind.label ?? "")]
+            rows += (source.map { Self.settings($0.kind) } ?? []).map { .setting($0) }
+            if let message = studio.frameInfo.statuses[item.sourceID]?.message { rows.append(.message(message)) }
+            self.rows = rows
+        case .filter(let id):
+            let entry = studio.document.filter(id).flatMap { studio.filterEntry($0.file) }
+            var rows: [Row] = [.output("映像")]
+            if let entry {
+                if let error = entry.error {
+                    let state = entry.definition == nil ? "エラーがあるため、かかっていません" : "エラーがあるため、直前の版で動いています"
+                    rows.append(.message("\(state)\n\n\(error)"))
+                }
+            } else if let file = studio.document.filter(id)?.file, !studio.filterEntries.isEmpty {
+                rows.append(.message("\(file) が見つかりません。ファイルを戻すと、また使えます。"))
+            }
+            rows += (entry?.definition?.parameters ?? []).map { .parameter($0) }
+            rows += inputs(["映像"] + (entry?.definition?.inputs.map(\.label) ?? []))
+            self.rows = rows
+        case .merge:
+            let graph = studio.document.currentScene.graph
+            rows = [.output("映像")] + node.inputs.enumerated().map { index, id in
+                .input(index, id.flatMap { graph[$0] }.map { studio.pathTitle(of: $0, in: graph) } ?? "")
+            } + [.input(node.inputs.count, node.inputs.isEmpty ? "ここにつなぐ" : "いちばん後ろに追加")]
+        case .output:
+            rows = inputs(["映像"])
+        }
+    }
+
+    private static func settings(_ kind: SourceKind) -> [SourceSetting] {
+        switch kind {
+        case .syphon(let settings):
+            let server = SyphonServer(appName: settings.appName, serverName: settings.serverName)
+            return [
+                .choice(.server, label: "出力元", value: settings.isUnselected ? "選んでください" : server.label),
+                .choice(.alpha, label: "透過", value: settings.alpha.label),
+                .flip(settings.flipsVertically),
+            ]
+        case .image(let settings): return [.image(path: settings.path)]
+        case .color(let settings): return [.color(settings)]
+        }
+    }
+
+    var height: CGFloat { Self.header + CGFloat(rows.count) * Self.row + Self.bottom }
+    var frame: CGRect { CGRect(x: node.x, y: node.y, width: Self.width, height: height) }
+
+    func frame(ofRow index: Int) -> CGRect {
+        CGRect(x: node.x, y: node.y + Self.header + CGFloat(index) * Self.row, width: Self.width, height: Self.row)
+    }
+
+    var muteFrame: CGRect? {
+        if node.kind == .output { return nil }
+        return CGRect(x: frame.maxX - Self.muteWidth, y: node.y, width: Self.muteWidth, height: Self.header)
+    }
+
+    /// 設定を共有しているときだけ押せる
+    var sharedFrame: CGRect? {
+        guard node.filterID != nil, let muteFrame else { return nil }
+        return CGRect(x: muteFrame.minX - Self.sharedWidth, y: node.y, width: Self.sharedWidth, height: Self.header)
+    }
+
+    var lockFrame: CGRect? {
+        guard node.isSource, let muteFrame else { return nil }
+        return CGRect(x: muteFrame.minX - Self.lockWidth, y: node.y, width: Self.lockWidth, height: Self.header)
+    }
+
+    /// ソースの名前。ダブルクリックで変えられる
+    var nameFrame: CGRect? {
+        guard let lockFrame else { return nil }
+        return CGRect(x: node.x + 24, y: node.y, width: lockFrame.minX - node.x - 24, height: Self.header)
+    }
+
+    /// 「重ねる」の、その高さにある入力の番号。
+    func inputIndex(atY y: CGFloat) -> Int {
+        guard let first = rows.firstIndex(where: { if case .input = $0 { true } else { false } }) else { return 0 }
+        let index = Int(((y - frame(ofRow: first).minY) / Self.row).rounded(.down))
+        return min(max(index, 0), max(node.inputs.count - 1, 0))
+    }
+
+    var outputSocket: CGPoint? {
+        rows.firstIndex { if case .output = $0 { true } else { false } }
+            .map { CGPoint(x: frame.maxX, y: frame(ofRow: $0).midY) }
+    }
+
+    func inputSocket(_ index: Int) -> CGPoint? {
+        rows.firstIndex { if case .input(index, _) = $0 { true } else { false } }
+            .map { CGPoint(x: node.x, y: frame(ofRow: $0).midY) }
+    }
+
+    var inputSockets: [(socket: InputSocket, point: CGPoint)] {
+        rows.enumerated().compactMap { row, value in
+            guard case .input(let index, _) = value else { return nil }
+            return (InputSocket(node: node.id, index: index), CGPoint(x: node.x, y: frame(ofRow: row).midY))
+        }
+    }
+}
+
+extension Studio {
+    func title(of node: Node) -> String {
+        switch node.kind {
+        case .source(let item): document.source(item.sourceID)?.name ?? ""
+        case .filter(let id): filterTitle(id)
+        case .merge: "重ねる"
+        case .output: "最終出力"
+        }
+    }
+
+    /// 「赤い札 › 影」のように、元のソースから書いた名前。
+    func pathTitle(of node: Node, in graph: Graph) -> String {
+        var origin = node
+        while origin.filterID != nil, let previous = origin.mainInput.flatMap({ graph[$0] }) { origin = previous }
+        return origin.id == node.id ? title(of: node) : "\(title(of: origin)) › \(title(of: node))"
+    }
+
+    /// 今のシーンのノード。後ろにあるものほど手前に描く
+    var nodeLayouts: [NodeLayout] {
+        let layouts = document.currentScene.graph.nodes.map { NodeLayout($0, studio: self) }
+        return layouts.filter { !selectedNodeIDs.contains($0.node.id) } + layouts.filter { selectedNodeIDs.contains($0.node.id) }
+    }
+}
+
+/// ノード編集の見ている場所と、ドラッグの途中の状態。
+@MainActor
+@Observable
+final class NodeEditorState {
+    static let zoomRange: ClosedRange<CGFloat> = 0.25...2
+
+    var zoom: CGFloat = 1
+    var offset = CGPoint.zero
+    var size = CGSize.zero
+    /// 引いている途中の線
+    var pending: PendingLink?
+    /// 範囲選択の枠（ノードの座標）
+    var selectionBox: CGRect?
+    /// 離すと挟まる線
+    var insertionTarget: NodeLink?
+    /// 上下に動かしている「重ねる」の入力
+    var movingInput: InputSocket?
+
+    struct PendingLink {
+        /// nil なら、入口から逆向きに引いている
+        var from: UUID?
+        /// もともとつながっていたところ、または逆向きに引き始めた入口
+        var socket: InputSocket?
+        var end: CGPoint
+    }
+
+    func toView(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x * zoom + offset.x, y: point.y * zoom + offset.y) }
+    func toModel(_ point: CGPoint) -> CGPoint { CGPoint(x: (point.x - offset.x) / zoom, y: (point.y - offset.y) / zoom) }
+    func toView(_ rect: CGRect) -> CGRect {
+        CGRect(origin: toView(rect.origin), size: CGSize(width: rect.width * zoom, height: rect.height * zoom))
+    }
+
+    /// `point`（画面の座標）の下にあるものを動かさずに拡大縮小する。
+    func zoom(by factor: CGFloat, at point: CGPoint) {
+        let anchor = toModel(point)
+        zoom = min(max(zoom * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        offset = CGPoint(x: point.x - anchor.x * zoom, y: point.y - anchor.y * zoom)
+    }
+
+    /// 足したノードが見えていなければ、全体を表示する。
+    func reveal(_ id: UUID?, in layouts: [NodeLayout]) {
+        guard let frame = layouts.first(where: { $0.node.id == id })?.frame else { return }
+        if !CGRect(origin: .zero, size: size).contains(toView(frame)) { fit(layouts) }
+    }
+
+    /// すべてのノードが見えるようにする。
+    func fit(_ layouts: [NodeLayout]) {
+        guard let first = layouts.first, size.width > 0, size.height > 0 else { return }
+        let bounds = layouts.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+        let scale = min((size.width - 60) / bounds.width, (size.height - 50) / bounds.height)
+        zoom = min(max(scale, Self.zoomRange.lowerBound), 1)
+        offset = CGPoint(x: size.width / 2 - bounds.midX * zoom, y: size.height / 2 - bounds.midY * zoom)
+    }
+}
+
+/// ソケットの間の線。
+struct LinkCurve {
+    var start: CGPoint
+    var end: CGPoint
+
+    private var reach: CGFloat { max(abs(end.x - start.x) / 2, min(40, hypot(end.x - start.x, end.y - start.y) / 2)) }
+    private var control1: CGPoint { CGPoint(x: start.x + reach, y: start.y) }
+    private var control2: CGPoint { CGPoint(x: end.x - reach, y: end.y) }
+
+    var path: Path {
+        Path {
+            $0.move(to: start)
+            $0.addCurve(to: end, control1: control1, control2: control2)
+        }
+    }
+
+    /// `rect` の中を通っているときの、中心からの近さ。通っていなければ nil
+    func distance(through rect: CGRect) -> CGFloat? {
+        (0...40).compactMap { step in
+            let t = CGFloat(step) / 40, u = 1 - t
+            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+            let point = CGPoint(
+                x: a * start.x + b * control1.x + c * control2.x + d * end.x,
+                y: a * start.y + b * control1.y + c * control2.y + d * end.y)
+            return rect.contains(point) ? hypot(point.x - rect.midX, point.y - rect.midY) : nil
+        }
+        .min()
+    }
+}

@@ -1,0 +1,648 @@
+import AppKit
+import MinamoCore
+import SwiftUI
+
+/// ノード編集のマウスとキーの操作。キーは Blender に合わせる。
+struct NodeCanvas: NSViewRepresentable {
+    let studio: Studio
+    let state: NodeEditorState
+
+    func makeNSView(context: Context) -> NodeCanvasView { NodeCanvasView(studio: studio, state: state) }
+    func updateNSView(_ view: NodeCanvasView, context: Context) {}
+}
+
+@MainActor
+final class NodeCanvasView: NSView {
+    private static let socketReach: CGFloat = 13
+
+    private let studio: Studio
+    private let state: NodeEditorState
+    private var drag: Drag?
+    private var isSpaceDown = false
+    private var inlineField: InlineField?
+
+    private enum Drag {
+        case pan(last: CGPoint)
+        case select(start: CGPoint, original: Set<UUID>)
+        case move(start: CGPoint, positions: [UUID: CGPoint], clicked: UUID, moved: Bool)
+        case link
+        case reorder(InputSocket)
+        case value(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
+    }
+
+    init(studio: Studio, state: NodeEditorState) {
+        self.studio = studio
+        self.state = state
+        super.init(frame: .zero)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("使わない") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var graph: Graph { studio.document.currentScene.graph }
+
+    private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+
+    // MARK: 当たり判定
+
+    private enum Hit {
+        case output(UUID)
+        case input(InputSocket)
+        case mute(UUID)
+        case shared(UUID)
+        case lock(UUID)
+        case name(UUID, CGRect)
+        /// 「重ねる」の、上下に動かせる入力の行
+        case entry(InputSocket)
+        case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
+        case setting(UUID, NodeLayout.SourceSetting, CGRect)
+        case message(UUID, String, CGRect)
+        case node(UUID)
+    }
+
+    private func hit(_ point: CGPoint) -> Hit? {
+        let reach = Self.socketReach / max(state.zoom, 0.5)
+        let layouts = Array(studio.nodeLayouts.reversed())
+        for layout in layouts {
+            if let socket = layout.outputSocket, socket.distance(to: point) <= reach { return .output(layout.node.id) }
+            if let nearest = layout.inputSockets.min(by: { $0.point.distance(to: point) < $1.point.distance(to: point) }),
+               nearest.point.distance(to: point) <= reach { return .input(nearest.socket) }
+            guard layout.frame.contains(point) else { continue }
+            if layout.muteFrame?.contains(point) == true { return .mute(layout.node.id) }
+            if layout.lockFrame?.contains(point) == true { return .lock(layout.node.id) }
+            if let frame = layout.nameFrame, frame.contains(point) { return .name(layout.node.id, frame) }
+            if let id = layout.node.filterID, layout.sharedFrame?.contains(point) == true,
+               studio.document.users(ofFilter: id) > 1 { return .shared(layout.node.id) }
+            for (index, row) in layout.rows.enumerated() {
+                let frame = layout.frame(ofRow: index).insetBy(dx: 10, dy: 0)
+                guard frame.contains(point) else { continue }
+                switch row {
+                case .parameter(let parameter): return .parameter(layout, parameter, frame)
+                case .setting(let setting): return .setting(layout.node.id, setting, frame)
+                case .message(let text): return .message(layout.node.id, text, frame)
+                case .input(let index, _) where layout.node.kind == .merge && layout.node.inputs.indices.contains(index):
+                    return .entry(InputSocket(node: layout.node.id, index: index))
+                case .output, .input: break
+                }
+            }
+            return .node(layout.node.id)
+        }
+        return nil
+    }
+
+    /// 線を離せる入口。ノードの上ならどこで離しても、いちばん近い入口につなぐ。
+    private func dropSocket(_ point: CGPoint) -> InputSocket? {
+        let reach = Self.socketReach * 1.5 / max(state.zoom, 0.5)
+        for layout in studio.nodeLayouts.reversed() where layout.frame.insetBy(dx: -reach, dy: 0).contains(point) {
+            if let nearest = layout.inputSockets.min(by: { $0.point.distance(to: point) < $1.point.distance(to: point) }) {
+                return nearest.socket
+            }
+        }
+        return nil
+    }
+
+    private func node(at point: CGPoint) -> UUID? {
+        studio.nodeLayouts.last { $0.frame.insetBy(dx: -8, dy: 0).contains(point) }?.node.id
+    }
+
+    // MARK: マウス
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        studio.beginDrag()
+        defer { if drag == nil { studio.endDrag() } }
+        let view = location(event), point = state.toModel(view)
+        if isSpaceDown {
+            drag = .pan(last: view)
+            return
+        }
+        let extends = event.modifierFlags.contains(.shift)
+        switch hit(point) {
+        case .output(let id):
+            state.pending = .init(from: id, socket: nil, end: point)
+            drag = .link
+        case .input(let socket):
+            let inputs = graph[socket.node]?.inputs ?? []
+            let from = inputs.indices.contains(socket.index) ? inputs[socket.index] : nil
+            state.pending = .init(from: from, socket: socket, end: point)
+            drag = .link
+        case .mute(let id): studio.toggleMute([id])
+        case .shared(let id): showSharedMenu(id, at: view)
+        case .lock(let id): studio.toggleLock(id)
+        case .entry(let socket):
+            studio.selectedNodeIDs = [socket.node]
+            drag = .reorder(socket)
+            state.movingInput = socket
+        case .setting(let id, let setting, let frame):
+            studio.selectedNodeIDs = [id]
+            change(setting, of: id, frame: state.toView(frame))
+        case .message(let id, let text, let frame):
+            studio.selectedNodeIDs = [id]
+            showMessage(text, at: state.toView(frame))
+        case .parameter(let layout, let parameter, let frame):
+            studio.selectedNodeIDs = [layout.node.id]
+            guard let id = layout.node.filterID, let filter = studio.document.filter(id) else { return }
+            if event.clickCount == 2 {
+                editValue(parameter, filter: filter, frame: state.toView(frame))
+                return
+            }
+            drag = .value(parameter, filter: id, start: view, value: parameter.value(in: filter.values))
+        case .name(let id, _) where event.clickCount == 2: editName(of: id)
+        case .node(let id), .name(let id, _):
+            if extends {
+                studio.selectedNodeIDs.formSymmetricDifference([id])
+            } else if !studio.selectedNodeIDs.contains(id) {
+                studio.selectedNodeIDs = [id]
+            }
+            let moving = graph.nodes.filter { studio.selectedNodeIDs.contains($0.id) }
+            drag = .move(
+                start: point, positions: Dictionary(uniqueKeysWithValues: moving.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) }),
+                clicked: id, moved: extends)
+        case nil:
+            drag = .select(start: point, original: extends ? studio.selectedNodeIDs : [])
+            if !extends { studio.selectedNodeIDs = [] }
+        }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let view = location(event), point = state.toModel(view)
+        switch drag {
+        case .pan(let last):
+            state.offset.x += view.x - last.x
+            state.offset.y += view.y - last.y
+            drag = .pan(last: view)
+        case .select(let start, let original):
+            let box = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
+                             width: abs(point.x - start.x), height: abs(point.y - start.y))
+            state.selectionBox = box
+            studio.selectedNodeIDs = original.union(studio.nodeLayouts.filter { $0.frame.intersects(box) }.map(\.node.id))
+        case .move(let start, let positions, let clicked, _):
+            let delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
+            studio.document.updateGraph { graph in
+                for (id, position) in positions {
+                    graph.update(id) {
+                        $0.x = (position.x + delta.x).rounded()
+                        $0.y = (position.y + delta.y).rounded()
+                    }
+                }
+            }
+            state.insertionTarget = positions.count == 1 ? linkUnder(clicked) : nil
+            drag = .move(start: start, positions: positions, clicked: clicked, moved: true)
+        case .link: state.pending?.end = point
+        case .reorder(let socket):
+            guard let index = studio.nodeLayouts.first(where: { $0.node.id == socket.node })?.inputIndex(atY: point.y),
+                  index != socket.index else { return }
+            studio.document.updateGraph { $0.moveInput(of: socket.node, from: socket.index, to: index) }
+            let moved = InputSocket(node: socket.node, index: index)
+            drag = .reorder(moved)
+            state.movingInput = moved
+        case .value(let parameter, let filter, let start, let value):
+            // Shift を押している間は細かく動く
+            let speed = event.modifierFlags.contains(.shift) ? 0.1 : 1
+            let range = parameter.maximum - parameter.minimum
+            let new = value + (view.x - start.x) / ((NodeLayout.width - 20) * state.zoom) * range * speed
+            studio.document.updateFilter(filter) {
+                $0.values[parameter.name] = min(max(new, parameter.minimum), parameter.maximum)
+            }
+        case nil: break
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let point = state.toModel(location(event))
+        switch drag {
+        case .move(_, _, let clicked, let moved):
+            if !moved { studio.selectedNodeIDs = [clicked] }
+            if let link = state.insertionTarget {
+                studio.document.updateGraph { $0.insert(existing: clicked, into: link) }
+            }
+        case .link: finishLink(at: point, event: event)
+        default: break
+        }
+        studio.endDrag()
+        drag = nil
+        state.pending = nil
+        state.selectionBox = nil
+        state.insertionTarget = nil
+        state.movingInput = nil
+    }
+
+    private func finishLink(at point: CGPoint, event: NSEvent) {
+        guard let pending = state.pending else { return }
+        guard let from = pending.from else {
+            // 入口から逆向きに引いた線
+            guard let socket = pending.socket else { return }
+            if let source = node(at: point) {
+                if source != socket.node { studio.document.updateGraph { $0.moveLink(from: source, at: nil, to: socket) } }
+            } else {
+                popUpAddMenu(at: point, feeding: socket)
+            }
+            return
+        }
+        if let socket = dropSocket(point), socket.node != from {
+            studio.document.updateGraph { $0.moveLink(from: from, at: pending.socket, to: socket) }
+        } else if node(at: point) == nil {
+            if let old = pending.socket {
+                studio.document.updateGraph { $0.moveLink(from: from, at: old, to: nil) }
+            } else {
+                // 何もないところで離したら、その先につなぐノードを選べるようにする
+                popUpAddMenu(at: point, connecting: from)
+            }
+        }
+    }
+
+    /// 動かしているノードの下を通っていて、間に挟める線。
+    private func linkUnder(_ id: UUID) -> NodeLink? {
+        guard let node = graph[id], let frame = studio.nodeLayouts.first(where: { $0.node.id == id })?.frame,
+              !graph.links.contains(where: { $0.from == id }) else { return nil }
+        let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
+        let candidates = graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
+            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index),
+                  let distance = LinkCurve(start: start, end: end).distance(through: frame) else { return nil }
+            var copy = graph
+            return copy.insert(existing: node.id, into: link) ? (link, distance) : nil
+        }
+        return candidates.min { $0.distance < $1.distance }?.link
+    }
+
+    override func otherMouseDown(with event: NSEvent) { drag = .pan(last: location(event)) }
+    override func otherMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
+    override func otherMouseUp(with event: NSEvent) { drag = nil }
+
+    override func scrollWheel(with event: NSEvent) {
+        inlineField?.finish()
+        // トラックパッドは移動、マウスのホイールは Blender と同じく拡大縮小
+        if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
+            let amount = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.01 : event.scrollingDeltaY * 0.1
+            state.zoom(by: exp(min(max(amount, -0.5), 0.5)), at: location(event))
+        } else {
+            state.offset.x += event.scrollingDeltaX
+            state.offset.y += event.scrollingDeltaY
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        inlineField?.finish()
+        state.zoom(by: 1 + event.magnification, at: location(event))
+    }
+
+    // MARK: ノードの上の設定
+
+    private func change(_ setting: NodeLayout.SourceSetting, of node: UUID, frame: CGRect) {
+        guard let source = graph[node]?.item.flatMap({ studio.document.source($0.sourceID) }) else { return }
+        switch (setting, source.kind) {
+        case (.choice(let choice, _, _), .syphon(let settings)):
+            let menu = choice == .server ? serverMenu(settings, source: source.id) : alphaMenu(settings, source: source.id)
+            menu.minimumWidth = frame.width
+            menu.popUp(positioning: menu.items.first { $0.state == .on }, at: CGPoint(x: frame.minX, y: frame.minY), in: self)
+        case (.flip(let isOn), .syphon(var settings)):
+            settings.flipsVertically = !isOn
+            studio.document.updateSource(source.id) { $0.kind = .syphon(settings) }
+        case (.image, .image):
+            guard let url = studio.chooseImage() else { return }
+            studio.document.updateSource(source.id) { $0.kind = .image(ImageSettings(path: url.path)) }
+        case (.color, .color(let color)):
+            let anchor = window?.convertToScreen(convert(frame, to: nil))
+            SourceColorPanel.shared.show(color, source: source.id, studio: studio, near: anchor, on: window?.screen)
+        default: break
+        }
+    }
+
+    private func serverMenu(_ settings: SyphonSettings, source: UUID) -> NSMenu {
+        let current = SyphonServer(appName: settings.appName, serverName: settings.serverName)
+        let menu = NSMenu()
+        if !settings.isUnselected, !studio.syphonServers.contains(current) {
+            let item = NSMenuItem(title: "\(current.label)（起動していません）", action: nil, keyEquivalent: "")
+            item.state = .on
+            menu.addItem(item)
+        }
+        for server in studio.syphonServers {
+            let item = ClosureMenuItem(title: server.label) { [studio] in
+                var new = settings
+                new.appName = server.appName
+                new.serverName = server.serverName
+                studio.document.updateSource(source) { $0.kind = .syphon(new) }
+            }
+            item.state = server == current ? .on : .off
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty {
+            menu.addItem(NSMenuItem(title: "Syphonで出力しているアプリがありません", action: nil, keyEquivalent: ""))
+        }
+        return menu
+    }
+
+    private func alphaMenu(_ settings: SyphonSettings, source: UUID) -> NSMenu {
+        let menu = NSMenu()
+        for alpha in AlphaMode.allCases {
+            let item = ClosureMenuItem(title: alpha.label) { [studio] in
+                var new = settings
+                new.alpha = alpha
+                studio.document.updateSource(source) { $0.kind = .syphon(new) }
+            }
+            item.state = alpha == settings.alpha ? .on : .off
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func showSharedMenu(_ node: UUID, at point: CGPoint) {
+        guard let filter = graph[node]?.filterID else { return }
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(
+            title: "\(studio.document.users(ofFilter: filter))か所で同じ設定を使っています", action: nil, keyEquivalent: ""))
+        menu.addItem(ClosureMenuItem(title: "共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(node) })
+        menu.popUp(positioning: nil, at: point, in: self)
+    }
+
+    private func showMessage(_ text: String, at frame: CGRect) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        let content = NSHostingController(rootView: Text(text).textSelection(.enabled).padding(12))
+        popover.contentViewController = content
+        popover.contentSize = content.sizeThatFits(in: CGSize(width: 440, height: 600))
+        popover.show(relativeTo: frame, of: self, preferredEdge: .maxY)
+    }
+
+    private func editValue(_ parameter: FilterDefinition.Parameter, filter: FilterInstance, frame: CGRect) {
+        let value = parameter.value(in: filter.values).formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
+        edit(value, label: "\(parameter.label) の値", frame: frame, isNumber: true) { [studio] text in
+            // 全角で打っても読めるようにする
+            let text = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+            guard let value = Double(text), value.isFinite else { return }
+            studio.document.updateFilter(filter.id) {
+                $0.values[parameter.name] = min(max(value, parameter.minimum), parameter.maximum)
+            }
+        }
+    }
+
+    private func editName(of node: UUID) {
+        guard let source = graph[node]?.item.flatMap({ studio.document.source($0.sourceID) }),
+              let frame = studio.nodeLayouts.first(where: { $0.node.id == node })?.nameFrame else { return }
+        studio.selectedNodeIDs = [node]
+        edit(source.name, label: "ソースの名前", frame: state.toView(frame.insetBy(dx: 0, dy: 3)), isNumber: false) { [studio] name in
+            studio.document.updateSource(source.id) { $0.name = name }
+        }
+    }
+
+    /// ノードの上に入力欄を出す。
+    private func edit(_ text: String, label: String, frame: CGRect, isNumber: Bool, onCommit: @escaping (String) -> Void) {
+        inlineField?.finish()
+        let field = InlineField(frame: frame.insetBy(dx: 0, dy: 1), text: text, isNumber: isNumber) { [weak self] text in
+            guard let self else { return }
+            inlineField = nil
+            if let text { onCommit(text) }
+            window?.makeFirstResponder(self)
+        }
+        field.setAccessibilityLabel(label)
+        inlineField = field
+        addSubview(field)
+        window?.makeFirstResponder(field)
+    }
+
+    // MARK: キー
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.shift, .option, .command, .control])
+        switch event.specialKey {
+        case .delete, .deleteForward: return studio.removeSelectedNodes()
+        case .home: return state.fit(studio.nodeLayouts)
+        default: break
+        }
+        // 日本語入力や Option の記号に左右されないように、キーの刻印で判定する
+        switch (event.characters(byApplyingModifiers: [])?.lowercased(), flags) {
+        case ("x", []): studio.removeSelectedNodes()
+        case ("m", []): studio.toggleMute(studio.selectedNodeIDs)
+        case ("a", []): selectAll(nil)
+        case ("a", .shift): popUpAddMenu(at: mousePoint)
+        case ("d", .shift): studio.duplicateSelectedNodes(linked: false)
+        case ("d", .option): studio.duplicateSelectedNodes(linked: true)
+        case (" ", []): isSpaceDown = true
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " " { isSpaceDown = false } else { super.keyUp(with: event) }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        isSpaceDown = false
+        return super.resignFirstResponder()
+    }
+
+    override func selectAll(_ sender: Any?) { studio.selectedNodeIDs = Set(graph.nodes.map(\.id)) }
+
+    // MARK: メニュー
+
+    private var mousePoint: CGPoint {
+        guard let window else { return .zero }
+        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return state.toModel(bounds.contains(point) ? point : CGPoint(x: bounds.midX, y: bounds.midY))
+    }
+
+    private func popUpAddMenu(at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil) {
+        addMenu(at: point, connecting: from, feeding: socket).popUp(positioning: nil, at: state.toView(point), in: self)
+    }
+
+    /// - Parameters:
+    ///   - from: このノードの映像を、足したノードにつなぐ
+    ///   - socket: 足したノードの映像を、ここにつなぐ
+    ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
+    private func addMenu(
+        at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil
+    ) -> NSMenu {
+        let menu = NSMenu()
+        // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
+        let place = CGPoint(x: point.x - (socket == nil ? 0 : NodeLayout.width), y: point.y - NodeLayout.header / 2)
+        func addSubmenu(_ title: String, _ submenu: NSMenu) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        func addNode(_ title: String, to menu: NSMenu, _ new: Studio.NewNode) {
+            menu.addItem(ClosureMenuItem(title: title) { [studio] in
+                let id = studio.addNode(new, after: previous, at: place)
+                studio.document.updateGraph { graph in
+                    if let from { graph.connect(from, to: InputSocket(node: id, index: 0)) }
+                    if let socket { graph.connect(id, to: socket) }
+                }
+            })
+        }
+
+        // ソースには入口がないので、線の先や途中には置けない
+        if from == nil, previous == nil {
+            func addSource(_ title: String, to menu: NSMenu, _ new: Studio.NewSource) {
+                menu.addItem(ClosureMenuItem(title: title) { [studio] in studio.addSource(new, at: place, to: socket) })
+            }
+            menu.addItem(.sectionHeader(title: "ソース"))
+            addSource("Syphon", to: menu, .syphon)
+            addSource("画像…", to: menu, .image)
+            addSource("単色", to: menu, .color)
+            let others = studio.sourcesInOtherScenes
+            if !others.isEmpty {
+                let submenu = NSMenu()
+                for source in others { addSource(source.name, to: submenu, .existing(source.id)) }
+                addSubmenu("ほかのシーンのソース", submenu)
+            }
+        }
+        menu.addItem(.sectionHeader(title: "フィルター"))
+        for entry in studio.filterEntries { addNode(entry.name, to: menu, .filter(file: entry.id)) }
+        if !studio.document.filters.isEmpty {
+            let shared = NSMenu()
+            for filter in studio.document.filters {
+                addNode(studio.filterTitle(filter.id), to: shared, .sharedFilter(filter.id))
+            }
+            addSubmenu("使っている設定を共有", shared)
+        }
+        menu.addItem(.sectionHeader(title: "合成"))
+        addNode("重ねる", to: menu, .merge)
+        return menu
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        window?.makeFirstResponder(self)
+        let point = state.toModel(location(event))
+        let id: UUID
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureMenuItem(title: title, action: action)) }
+        switch hit(point) {
+        case nil: return addMenu(at: point)
+        case .output(let node), .mute(let node), .shared(let node), .node(let node),
+             .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _): id = node
+        case .input(let socket), .entry(let socket): id = socket.node
+        case .parameter(let layout, let parameter, _):
+            id = layout.node.id
+            if let filter = layout.node.filterID {
+                add("「\(parameter.label)」を初期値に戻す") { [studio] in
+                    studio.document.updateFilter(filter) { $0.values[parameter.name] = nil }
+                }
+                menu.addItem(.separator())
+            }
+        }
+        if !studio.selectedNodeIDs.contains(id) { studio.selectedNodeIDs = [id] }
+        guard let node = graph[id] else { return nil }
+
+        let insert = NSMenuItem(title: node.kind == .output ? "この前に挟む" : "この後に挟む", action: nil, keyEquivalent: "")
+        insert.submenu = addMenu(at: point, after: id)
+        menu.addItem(insert)
+        guard node.kind != .output else { return menu }
+        menu.addItem(.separator())
+        let isOff = node.item.map { !$0.isVisible } ?? node.isMuted
+        add(isOff ? "オンにする（M）" : "オフにする（M）") { [studio] in studio.toggleMute([id]) }
+        add("複製（⇧D）") { [studio] in studio.duplicateSelectedNodes(linked: false) }
+        add("設定を共有して複製（⌥D）") { [studio] in studio.duplicateSelectedNodes(linked: true) }
+        if let item = node.item {
+            add("名前を変更") { [weak self] in self?.editName(of: id) }
+            menu.addItem(.separator())
+            menu.addPlacementItems(for: item, studio: studio)
+        }
+        if let filter = node.filterID {
+            if studio.document.users(ofFilter: filter) > 1 {
+                add("共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(id) }
+            }
+            if let entry = studio.document.filter(filter).flatMap({ studio.filterEntry($0.file) }) {
+                menu.addItem(.separator())
+                if entry.isBuiltIn {
+                    add("コピーを作って編集…") { [studio] in studio.copyFilterForEditing(entry) }
+                } else {
+                    add("ファイルを開く…") { [studio] in studio.openFilter(entry) }
+                }
+            }
+        }
+        menu.addItem(.separator())
+        add("消す（X）") { [studio] in studio.removeSelectedNodes() }
+        return menu
+    }
+}
+
+/// ダブルクリックしたところに出す入力欄。Return か、ほかを触ると決まり、Escape でやめる。
+@MainActor
+private final class InlineField: NSTextField, NSTextFieldDelegate {
+    private var onEnd: ((String?) -> Void)?
+    private let original: String
+
+    /// - Parameter onEnd: 変えなかったときと、空にしたときは nil が渡る
+    init(frame: CGRect, text: String, isNumber: Bool, onEnd: @escaping (String?) -> Void) {
+        self.onEnd = onEnd
+        original = text
+        super.init(frame: frame)
+        stringValue = text
+        let size = min(max(frame.height * 0.52, 9), 20)
+        alignment = isNumber ? .right : .left
+        font = isNumber ? .monospacedDigitSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+        cell?.isScrollable = true
+        delegate = self
+    }
+
+    required init?(coder: NSCoder) { fatalError("使わない") }
+
+    func finish() { end(commits: true) }
+
+    private func end(commits: Bool) {
+        guard let onEnd else { return }
+        self.onEnd = nil
+        let text = (currentEditor()?.string ?? stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
+        removeFromSuperview()
+        onEnd(commits && !text.isEmpty && text != original ? text : nil)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): end(commits: true)
+        case #selector(NSResponder.cancelOperation(_:)): end(commits: false)
+        default: return false
+        }
+        return true
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) { end(commits: true) }
+}
+
+/// 単色のソースの色を選ぶ、macOS 標準のパネル。
+@MainActor
+private final class SourceColorPanel: NSObject {
+    static let shared = SourceColorPanel()
+    private var source: UUID?
+    private weak var studio: Studio?
+
+    func show(_ color: ColorSettings, source: UUID, studio: Studio, near anchor: CGRect?, on screen: NSScreen?) {
+        let panel = NSColorPanel.shared
+        // 前に選んでいたソースの色を変えてしまわないように、先に外しておく
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        self.source = source
+        self.studio = studio
+        panel.showsAlpha = true
+        panel.color = NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+        panel.setTarget(self)
+        panel.setAction(#selector(changed))
+        if !panel.isVisible, let anchor, let area = screen?.visibleFrame {
+            // ノードの右に出し、画面からはみ出すときは収める
+            let size = panel.frame.size
+            panel.setFrameOrigin(CGPoint(
+                x: max(area.minX, min(anchor.maxX + 24, area.maxX - size.width)),
+                y: max(area.minY, min(anchor.maxY - size.height, area.maxY - size.height))))
+        }
+        panel.orderFront(nil)
+    }
+
+    @objc private func changed(_ panel: NSColorPanel) {
+        guard let source, let studio, let value = panel.color.usingColorSpace(.sRGB),
+              case .color(var color) = studio.document.source(source)?.kind else { return }
+        color.red = value.redComponent
+        color.green = value.greenComponent
+        color.blue = value.blueComponent
+        color.alpha = value.alphaComponent
+        studio.setColor(color, ofSource: source)
+    }
+}
+
+private extension CGPoint {
+    func distance(to other: CGPoint) -> CGFloat { hypot(x - other.x, y - other.y) }
+}

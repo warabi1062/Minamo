@@ -1,0 +1,255 @@
+import CoreGraphics
+import Foundation
+
+/// 画面からの操作。画面に依存しない形で持ち、テストできるようにする。
+extension Document {
+    // MARK: ソース
+
+    /// 今のシーンにソースを足す。
+    /// - Parameters:
+    ///   - point: ノードを置く場所。nil なら、つなぎ先の左に置く
+    ///   - socket: つなぐところ。nil なら、最前面に重ねる
+    @discardableResult
+    public mutating func addSource(
+        name: String, kind: SourceKind, placement: Placement = Placement(), at point: CGPoint? = nil, to socket: InputSocket? = nil
+    ) -> SceneItem {
+        let source = Source(name: uniqueSourceName(name), kind: kind)
+        sources.append(source)
+        return place(source.id, placement: placement, at: point, to: socket)
+    }
+
+    /// 既存のソースを今のシーンにも置く。中身は共有される。
+    @discardableResult
+    public mutating func place(
+        _ sourceID: UUID, placement: Placement = Placement(), at point: CGPoint? = nil, to socket: InputSocket? = nil
+    ) -> SceneItem {
+        var item = SceneItem(sourceID: sourceID)
+        item.placement = placement
+        updateGraph { graph in
+            let socket = socket ?? InputSocket(node: graph.mainMerge(), index: 0)
+            let target = graph[socket.node]
+            let x = point.map { Double($0.x) } ?? (target?.x ?? 0) - Graph.columnWidth
+            // 手前のものほど上に並び、線が交差しないように、同じ列のいちばん上に置く
+            let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
+            graph.add(Node(item: item, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - 160 }.min() ?? target?.y ?? 0))
+            graph.connect(item.id, to: socket)
+        }
+        return item
+    }
+
+    /// 今のシーンから、そのソースだけにかけたフィルターごと外す。どのシーンからも使われなくなったソースは消える。
+    public mutating func removeItem(_ itemID: UUID) {
+        guard currentScene.graph[itemID]?.item != nil else { return }
+        removeNodes(Set(currentScene.graph.chain(from: itemID).nodes))
+    }
+
+    public mutating func updateItem(_ itemID: UUID, _ change: (inout SceneItem) -> Void) {
+        updateGraph { graph in
+            graph.update(itemID) { node in
+                guard var item = node.item else { return }
+                change(&item)
+                node.kind = .source(item)
+            }
+        }
+    }
+
+    public mutating func updateSource(_ id: UUID, _ change: (inout Source) -> Void) {
+        guard let index = sources.firstIndex(where: { $0.id == id }) else { return }
+        change(&sources[index])
+    }
+
+    public func uniqueSourceName(_ base: String) -> String {
+        Self.uniqueName(base, among: sources.map(\.name))
+    }
+
+    // MARK: ノード
+
+    public mutating func updateGraph(_ change: (inout Graph) -> Void) {
+        change(&scenes[currentSceneIndex].graph)
+    }
+
+    /// フィルターのノードを足す。
+    /// - Parameter previous: このノードのすぐ後に挟む。出力なら、その直前に挟む。nil ならつながずに置く
+    @discardableResult
+    public mutating func addFilter(_ file: String, after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
+        let filter = FilterInstance(file: file)
+        filters.append(filter)
+        return add(.filter(filter.id), after: previous, x: x, y: y)
+    }
+
+    /// すでにある設定を使うノードを足す。値は連動する。
+    @discardableResult
+    public mutating func addFilter(sharing id: UUID, after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
+        add(.filter(id), after: previous, x: x, y: y)
+    }
+
+    @discardableResult
+    public mutating func addMerge(after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
+        add(.merge, after: previous, x: x, y: y)
+    }
+
+    private mutating func add(_ kind: Node.Kind, after previous: UUID?, x: Double, y: Double) -> Node {
+        var node = Node(kind: kind, x: x, y: y)
+        updateGraph { graph in
+            guard let previous, let place = graph[previous] else { return graph.add(node) }
+            if place.kind == .output {
+                node.x = place.x
+                node.y = place.y
+            } else {
+                node.x = place.x + Graph.columnWidth
+                node.y = place.y
+            }
+            // 挟む場所を空けるため、その右側をずらす
+            for other in graph.nodes where other.x >= node.x - 1 {
+                graph.update(other.id) { $0.x += Graph.columnWidth }
+            }
+            if place.kind != .output {
+                graph.insert(node, after: previous)
+            } else {
+                graph.add(node)
+                if let input = place.mainInput { graph.connect(input, to: InputSocket(node: node.id, index: 0)) }
+                graph.connect(node.id, to: InputSocket(node: place.id, index: 0))
+            }
+        }
+        return currentScene.graph[node.id]!
+    }
+
+    public mutating func removeNodes(_ ids: Set<UUID>) {
+        updateGraph { graph in ids.forEach { graph.remove($0) } }
+        removeUnused()
+    }
+
+    /// ノードをまとめて複製する。複製どうしの線だけをコピーし、線の途中に挟めるように、外とはつながない。
+    /// - Parameter linked: フィルターの設定とソースの中身を、元と共有する
+    /// - Returns: 複製したノード
+    @discardableResult
+    public mutating func duplicateNodes(
+        _ ids: Set<UUID>, linked: Bool, offset: (x: Double, y: Double) = (40, 40)
+    ) -> Set<UUID> {
+        let originals = currentScene.graph.nodes.filter { ids.contains($0.id) && $0.kind != .output }
+        let copies = Dictionary(uniqueKeysWithValues: originals.map { ($0.id, UUID()) })
+        for original in originals {
+            var node = original
+            node.id = copies[original.id]!
+            node.x += offset.x
+            node.y += offset.y
+            node.inputs = node.inputs.map { $0.flatMap { copies[$0] } }
+            if node.kind == .merge { node.inputs.removeAll { $0 == nil } }
+            switch node.kind {
+            case .source(var item):
+                item.id = node.id
+                item.isLocked = false
+                if !linked, var source = source(item.sourceID) {
+                    source.id = UUID()
+                    source.name = uniqueSourceName(source.name)
+                    sources.append(source)
+                    item.sourceID = source.id
+                }
+                node.kind = .source(item)
+            case .filter(let id):
+                if !linked, let copy = copyFilter(id) { node.kind = .filter(copy) }
+            case .merge, .output: break
+            }
+            updateGraph { $0.add(node) }
+        }
+        return Set(copies.values)
+    }
+
+    /// 中身を別々に変えられるコピーを、元のすぐ手前に重ねる。フィルターも同じようにかける。
+    @discardableResult
+    public mutating func duplicateItem(_ itemID: UUID) -> SceneItem? {
+        guard currentScene.graph[itemID]?.item != nil else { return nil }
+        let (chain, target) = currentScene.graph.chain(from: itemID)
+        let before = Set(currentScene.graph.nodes.map(\.id))
+        let bottom = currentScene.graph.nodes.map(\.y).max() ?? 0
+        let top = chain.compactMap { currentScene.graph[$0]?.y }.min() ?? 0
+        duplicateNodes(Set(chain), linked: false, offset: (0, bottom - top + 240))
+        let copied = currentScene.graph.nodes.filter { !before.contains($0.id) }
+        guard let item = copied.compactMap(\.item).first else { return nil }
+        updateGraph { graph in
+            // ほかのノードに使われていないものが、複製した道の終わり
+            guard let end = copied.first(where: { node in !copied.contains { $0.inputs.contains(node.id) } }) else { return }
+            let socket = target ?? InputSocket(node: graph.mainMerge(), index: 0)
+            graph.connect(end.id, to: socket)
+        }
+        return item
+    }
+
+    // MARK: フィルターの設定
+
+    public mutating func updateFilter(_ id: UUID, _ change: (inout FilterInstance) -> Void) {
+        guard let index = filters.firstIndex(where: { $0.id == id }) else { return }
+        change(&filters[index])
+    }
+
+    /// 同じフィルターの設定の中で何番目か（1 から）。画面で見分けるのに使う。
+    public func number(ofFilter id: UUID) -> Int {
+        guard let filter = filter(id) else { return 1 }
+        return (filters.filter { $0.file == filter.file }.firstIndex { $0.id == id } ?? 0) + 1
+    }
+
+    /// 同じ設定を使っているノードの数（全シーン）。
+    public func users(ofFilter id: UUID) -> Int {
+        scenes.reduce(0) { $0 + $1.graph.nodes.count { $0.filterID == id } }
+    }
+
+    /// 共有をやめ、このノードだけの設定にする。
+    public mutating func makeFilterIndependent(_ nodeID: UUID) {
+        guard let id = currentScene.graph[nodeID]?.filterID, users(ofFilter: id) > 1, let copy = copyFilter(id) else { return }
+        updateGraph { $0.update(nodeID) { $0.kind = .filter(copy) } }
+    }
+
+    private mutating func copyFilter(_ id: UUID) -> UUID? {
+        guard var filter = filter(id) else { return nil }
+        filter.id = UUID()
+        filters.append(filter)
+        return filter.id
+    }
+
+    // MARK: シーン
+
+    @discardableResult
+    public mutating func addScene() -> Scene {
+        let scene = Scene(name: Self.uniqueName("シーン \(scenes.count + 1)", among: scenes.map(\.name)))
+        scenes.append(scene)
+        currentSceneID = scene.id
+        return scene
+    }
+
+    /// 配置とつなぎ方をコピーする。ソースの中身とフィルターの設定は、元のシーンと共有する。
+    @discardableResult
+    public mutating func duplicateScene(_ id: UUID) -> Scene? {
+        guard let index = scenes.firstIndex(where: { $0.id == id }) else { return nil }
+        var scene = scenes[index]
+        scene.id = UUID()
+        scene.name = Self.uniqueName(scene.name, among: scenes.map(\.name))
+        scene.hotKey = nil
+        scene.graph = scene.graph.copy()
+        scenes.insert(scene, at: index + 1)
+        currentSceneID = scene.id
+        return scene
+    }
+
+    /// 最後の 1 つは消せない。
+    public mutating func removeScene(_ id: UUID) {
+        guard scenes.count > 1, let index = scenes.firstIndex(where: { $0.id == id }) else { return }
+        scenes.remove(at: index)
+        if currentSceneID == id { currentSceneID = scenes[min(index, scenes.count - 1)].id }
+        removeUnused()
+    }
+
+    /// 同じキーをすでに使っているシーン。
+    public func sceneUsing(_ hotKey: HotKey, except id: UUID) -> Scene? {
+        scenes.first { $0.id != id && $0.hotKey?.matches(hotKey) == true }
+    }
+
+    static func uniqueName(_ base: String, among names: [String]) -> String {
+        guard names.contains(base) else { return base }
+        // 「名前 2」を複製したときは「名前 2 2」ではなく「名前 3」にする
+        var stem = base
+        if let match = base.range(of: #" \d+$"#, options: .regularExpression) { stem.removeSubrange(match) }
+        var number = 2
+        while names.contains("\(stem) \(number)") { number += 1 }
+        return "\(stem) \(number)"
+    }
+}

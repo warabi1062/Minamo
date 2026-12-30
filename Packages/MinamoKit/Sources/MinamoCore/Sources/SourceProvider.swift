@@ -1,0 +1,94 @@
+import Foundation
+import Metal
+
+/// ソースの 1 フレーム。
+struct SourceFrame {
+    enum Encoding: Equatable {
+        /// sRGB の映像。`minamo_import` で変換する
+        case video(AlphaMode, flipsVertically: Bool)
+        /// CGContext で描いた画像
+        case image
+    }
+
+    var texture: MTLTexture
+    var encoding: Encoding
+    /// 中身が変わらない間は同じ値。nil なら毎フレーム取り込み直す
+    var version: Int?
+}
+
+public enum SourceStatus: Equatable, Sendable {
+    case ready
+    case waiting(String)
+    case failed(String)
+
+    public var message: String? {
+        switch self {
+        case .ready: nil
+        case .waiting(let text), .failed(let text): text
+        }
+    }
+}
+
+/// ソースの中身を用意するもの。描画キューからだけ呼ばれる。
+protocol SourceProvider: AnyObject {
+    /// 同じ種類の設定なら取り込んで true を返す。false なら作り直される
+    func update(_ kind: SourceKind) -> Bool
+    func frame() -> SourceFrame?
+    var status: SourceStatus { get }
+}
+
+enum SourceProviders {
+    static func make(_ kind: SourceKind, device: MTLDevice) -> SourceProvider {
+        switch kind {
+        case .syphon(let settings): SyphonProvider(settings: settings, device: device)
+        case .image(let settings): ImageProvider(settings: settings, device: device)
+        case .color(let settings): ColorProvider(settings: settings, device: device)
+        }
+    }
+}
+
+/// 単色
+final class ColorProvider: SourceProvider {
+    private let device: MTLDevice
+    private var settings: ColorSettings
+    private var texture: MTLTexture?
+    private var version = 0
+
+    init(settings: ColorSettings, device: MTLDevice) {
+        self.settings = settings
+        self.device = device
+    }
+
+    var status: SourceStatus { texture == nil ? .failed("単色を用意できませんでした") : .ready }
+
+    func update(_ kind: SourceKind) -> Bool {
+        guard case .color(let new) = kind else { return false }
+        if new != settings {
+            settings = new
+            texture = nil
+        }
+        return true
+    }
+
+    func frame() -> SourceFrame? {
+        if texture == nil { texture = makeTexture() }
+        guard let texture else { return nil }
+        return SourceFrame(texture: texture, encoding: .video(.straight, flipsVertically: false), version: version)
+    }
+
+    private func makeTexture() -> MTLTexture? {
+        version += 1
+        let width = min(max(settings.width, 1), 8192), height = min(max(settings.height, 1), 8192)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        descriptor.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        let pixel = [settings.blue, settings.green, settings.red, settings.alpha]
+            .map { UInt32((min(max($0, 0), 1) * 255).rounded()) }
+        let packed = pixel[0] | pixel[1] << 8 | pixel[2] << 16 | pixel[3] << 24
+        let pixels = [UInt32](repeating: packed, count: width * height)
+        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                        withBytes: pixels, bytesPerRow: width * 4)
+        return texture
+    }
+}
