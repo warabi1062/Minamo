@@ -1,9 +1,9 @@
 import AppKit
 
-/// 文字入力でコピーや取り消しを使えるようにするための、最小限のメニュー。
+/// 仮想カメラの操作と、文字入力でコピーや取り消しを使えるようにするための、最小限のメニュー。
 @MainActor
 enum MainMenu {
-    static func make() -> NSMenu {
+    static func make(camera: NSMenu) -> NSMenu {
         let main = NSMenu()
         add("", to: main, items: [
             item("\(AppInfo.name)について", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
@@ -21,6 +21,7 @@ enum MainMenu {
             item("ペースト", #selector(NSText.paste(_:)), "v"),
             item("すべてを選択", #selector(NSText.selectAll(_:)), "a"),
         ])
+        add(camera, to: main)
         add("ウィンドウ", to: main, items: [
             item("閉じる", #selector(NSWindow.performClose(_:)), "w"),
             item("しまう", #selector(NSWindow.performMiniaturize(_:)), "m"),
@@ -31,6 +32,10 @@ enum MainMenu {
     private static func add(_ title: String, to main: NSMenu, items: [NSMenuItem]) {
         let menu = NSMenu(title: title)
         items.forEach(menu.addItem)
+        add(menu, to: main)
+    }
+
+    private static func add(_ menu: NSMenu, to main: NSMenu) {
         let holder = NSMenuItem()
         holder.submenu = menu
         main.addItem(holder)
