@@ -43,7 +43,6 @@ final class PreviewCanvas: NSView {
         self.studio = studio
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
         layer?.masksToBounds = true
         video.backgroundColor = .black
         video.contentsGravity = .resize
@@ -66,6 +65,11 @@ final class PreviewCanvas: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    /// 外観が変わったときにも呼ばれる。
+    override func updateLayer() { layer?.backgroundColor = Theme.canvas.cgColor }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

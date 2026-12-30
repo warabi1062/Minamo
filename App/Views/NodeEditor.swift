@@ -99,7 +99,7 @@ struct NodeEditor: View {
             Canvas { context, _ in drawOverlay(context, layouts) }.allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .underPageBackgroundColor))
+        .background(Color(nsColor: Theme.canvas))
         .clipped()
         .overlay(alignment: .top) {
             if studio.document.currentScene.items.isEmpty {
@@ -181,13 +181,13 @@ private struct NodeView: View {
         }
         .font(.system(size: 11 * zoom))
         .frame(width: NodeLayout.width * zoom, height: layout.height * zoom)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(nsColor: Theme.node))
         // 下のノードが透けて読みにくくならないように、透明にはせず色を薄くする
-        .overlay { Color(nsColor: .controlBackgroundColor).opacity(isUsed && !isOff ? 0 : 0.5) }
+        .overlay { Color(nsColor: Theme.node).opacity(isUsed && !isOff ? 0 : 0.5) }
         .clipShape(.rect(cornerRadius: 7 * zoom))
         .overlay {
             RoundedRectangle(cornerRadius: 7 * zoom)
-                .strokeBorder(isSelected ? Color.accentColor : .primary.opacity(0.2), lineWidth: isSelected ? 2 : 1)
+                .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: Theme.nodeBorder), lineWidth: isSelected ? 2 : 1)
         }
         .overlay(alignment: .topLeading) { sockets }
         .shadow(color: .black.opacity(0.25), radius: 4 * zoom, y: 2 * zoom)
@@ -333,7 +333,7 @@ private struct NodeView: View {
 
     private func dot(_ point: CGPoint, isFilled: Bool) -> some View {
         let size = 11 * zoom
-        return Circle().fill(isFilled ? Color.yellow : Color(nsColor: .controlBackgroundColor))
+        return Circle().fill(isFilled ? Color.yellow : Color(nsColor: Theme.node))
             .overlay { Circle().strokeBorder(isFilled ? .black.opacity(0.5) : Color.yellow, lineWidth: 1.5 * zoom) }
             .frame(width: size, height: size)
             .offset(x: (point.x - node.x) * zoom - size / 2, y: (point.y - node.y) * zoom - size / 2)
