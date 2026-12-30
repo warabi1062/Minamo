@@ -6,19 +6,21 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var studio: Studio?
     private var statusMenu: StatusMenu?
+    private let viewMenu = ViewMenu()
     private var sceneMenu: SceneMenu?
     private var cameraMenu: CameraMenu?
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !waitForPreviousInstance(), activateRunningInstance() { return }
+        AppAppearance.current.apply()
         do {
             let studio = try Studio()
             self.studio = studio
             let sceneMenu = SceneMenu(studio: studio), cameraMenu = CameraMenu(studio: studio)
             self.sceneMenu = sceneMenu
             self.cameraMenu = cameraMenu
-            NSApp.mainMenu = MainMenu.make(scene: sceneMenu.menu, camera: cameraMenu.menu)
+            NSApp.mainMenu = MainMenu.make(view: viewMenu.menu, scene: sceneMenu.menu, camera: cameraMenu.menu)
             statusMenu = StatusMenu(studio: studio) { [weak self] in self?.showWindow() }
             studio.start()
             if !Self.launchedAtLogin { showWindow() }
