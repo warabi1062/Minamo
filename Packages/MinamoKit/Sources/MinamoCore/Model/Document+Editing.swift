@@ -1,29 +1,38 @@
+import CoreGraphics
 import Foundation
 
-/// 一覧からの操作。画面に依存しない形で持ち、テストできるようにする。
+/// 画面からの操作。画面に依存しない形で持ち、テストできるようにする。
 extension Document {
     // MARK: ソース
 
-    /// 今のシーンの最前面にソースを足す。
+    /// 今のシーンにソースを足す。
+    /// - Parameters:
+    ///   - point: ノードを置く場所。nil なら、つなぎ先の左に置く
+    ///   - socket: つなぐところ。nil なら、最前面に重ねる
     @discardableResult
-    public mutating func addSource(name: String, kind: SourceKind, placement: Placement = Placement()) -> SceneItem {
+    public mutating func addSource(
+        name: String, kind: SourceKind, placement: Placement = Placement(), at point: CGPoint? = nil, to socket: InputSocket? = nil
+    ) -> SceneItem {
         let source = Source(name: uniqueSourceName(name), kind: kind)
         sources.append(source)
-        return place(source.id, placement: placement)
+        return place(source.id, placement: placement, at: point, to: socket)
     }
 
     /// 既存のソースを今のシーンにも置く。中身は共有される。
     @discardableResult
-    public mutating func place(_ sourceID: UUID, placement: Placement = Placement()) -> SceneItem {
+    public mutating func place(
+        _ sourceID: UUID, placement: Placement = Placement(), at point: CGPoint? = nil, to socket: InputSocket? = nil
+    ) -> SceneItem {
         var item = SceneItem(sourceID: sourceID)
         item.placement = placement
         updateGraph { graph in
-            let merge = graph.mainMerge()
-            let x = (graph[merge]?.x ?? 0) - Graph.columnWidth
+            let socket = socket ?? InputSocket(node: graph.mainMerge(), index: 0)
+            let target = graph[socket.node]
+            let x = point.map { Double($0.x) } ?? (target?.x ?? 0) - Graph.columnWidth
             // 手前のものほど上に並び、線が交差しないように、同じ列のいちばん上に置く
             let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
-            graph.add(Node(item: item, x: x, y: column.map { $0.y - 160 }.min() ?? graph[merge]?.y ?? 0))
-            graph.connect(item.id, to: InputSocket(node: merge, index: 0))
+            graph.add(Node(item: item, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - 160 }.min() ?? target?.y ?? 0))
+            graph.connect(item.id, to: socket)
         }
         return item
     }

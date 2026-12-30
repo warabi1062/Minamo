@@ -190,29 +190,11 @@ public struct Graph: Codable, Equatable, Sendable {
         return result
     }
 
-    /// 2 つのソースが、別々の線で同じ「重ねる」に入るところ。順番はここで決まる。
-    private func crossing(_ first: UUID, _ second: UUID) -> (merge: UUID, first: Int, second: Int)? {
-        var next = output?.id
-        while let id = next, let node = self[id] {
-            func index(_ item: UUID) -> Int? { node.inputs.firstIndex { $0.map { isUsed(item, by: $0) } ?? false } }
-            guard let a = index(first), let b = index(second) else { return nil }
-            if a != b { return node.kind == .merge ? (id, a, b) : nil }
-            next = node.inputs[a]
-        }
-        return nil
-    }
-
-    public func canReorder(_ item: UUID, _ other: UUID) -> Bool { crossing(item, other) != nil }
-
-    /// `item` を `other` のすぐ手前（またはすぐ後ろ）に動かす。まとめて 1 本の線になっているものは一緒に動く。
-    public mutating func move(_ item: UUID, inFrontOf other: UUID) { move(item, beside: other, offset: 0) }
-    public mutating func move(_ item: UUID, behind other: UUID) { move(item, beside: other, offset: 1) }
-
-    private mutating func move(_ item: UUID, beside other: UUID, offset: Int) {
-        guard let place = crossing(item, other) else { return }
-        update(place.merge) { node in
-            let moved = node.inputs.remove(at: place.first)
-            node.inputs.insert(moved, at: place.second - (place.first < place.second ? 1 : 0) + offset)
+    /// 「重ねる」の入力を上下に動かす。上ほど手前に映る。
+    public mutating func moveInput(of merge: UUID, from: Int, to: Int) {
+        update(merge) { node in
+            guard node.kind == .merge, node.inputs.indices.contains(from), node.inputs.indices.contains(to) else { return }
+            node.inputs.insert(node.inputs.remove(at: from), at: to)
         }
     }
 

@@ -19,13 +19,14 @@ final class NodeCanvasView: NSView {
     private let state: NodeEditorState
     private var drag: Drag?
     private var isSpaceDown = false
-    private var valueField: ValueField?
+    private var inlineField: InlineField?
 
     private enum Drag {
         case pan(last: CGPoint)
         case select(start: CGPoint, original: Set<UUID>)
         case move(start: CGPoint, positions: [UUID: CGPoint], clicked: UUID, moved: Bool)
         case link
+        case reorder(InputSocket)
         case value(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
     }
 
@@ -53,6 +54,10 @@ final class NodeCanvasView: NSView {
         case input(InputSocket)
         case mute(UUID)
         case shared(UUID)
+        case lock(UUID)
+        case name(UUID, CGRect)
+        /// 「重ねる」の、上下に動かせる入力の行
+        case entry(InputSocket)
         case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
         case setting(UUID, NodeLayout.SourceSetting, CGRect)
         case message(UUID, String, CGRect)
@@ -68,6 +73,8 @@ final class NodeCanvasView: NSView {
                nearest.point.distance(to: point) <= reach { return .input(nearest.socket) }
             guard layout.frame.contains(point) else { continue }
             if layout.muteFrame?.contains(point) == true { return .mute(layout.node.id) }
+            if layout.lockFrame?.contains(point) == true { return .lock(layout.node.id) }
+            if let frame = layout.nameFrame, frame.contains(point) { return .name(layout.node.id, frame) }
             if let id = layout.node.filterID, layout.sharedFrame?.contains(point) == true,
                studio.document.users(ofFilter: id) > 1 { return .shared(layout.node.id) }
             for (index, row) in layout.rows.enumerated() {
@@ -77,6 +84,8 @@ final class NodeCanvasView: NSView {
                 case .parameter(let parameter): return .parameter(layout, parameter, frame)
                 case .setting(let setting): return .setting(layout.node.id, setting, frame)
                 case .message(let text): return .message(layout.node.id, text, frame)
+                case .input(let index, _) where layout.node.kind == .merge && layout.node.inputs.indices.contains(index):
+                    return .entry(InputSocket(node: layout.node.id, index: index))
                 case .output, .input: break
                 }
             }
@@ -121,6 +130,11 @@ final class NodeCanvasView: NSView {
             drag = .link
         case .mute(let id): studio.toggleMute([id])
         case .shared(let id): showSharedMenu(id, at: view)
+        case .lock(let id): studio.toggleLock(id)
+        case .entry(let socket):
+            studio.selectedNodeIDs = [socket.node]
+            drag = .reorder(socket)
+            state.movingInput = socket
         case .setting(let id, let setting, let frame):
             studio.selectedNodeIDs = [id]
             change(setting, of: id, frame: state.toView(frame))
@@ -135,7 +149,8 @@ final class NodeCanvasView: NSView {
                 return
             }
             drag = .value(parameter, filter: id, start: view, value: parameter.value(in: filter.values))
-        case .node(let id):
+        case .name(let id, _) where event.clickCount == 2: editName(of: id)
+        case .node(let id), .name(let id, _):
             if extends {
                 studio.selectedNodeIDs.formSymmetricDifference([id])
             } else if !studio.selectedNodeIDs.contains(id) {
@@ -176,6 +191,13 @@ final class NodeCanvasView: NSView {
             state.insertionTarget = positions.count == 1 ? linkUnder(clicked) : nil
             drag = .move(start: start, positions: positions, clicked: clicked, moved: true)
         case .link: state.pending?.end = point
+        case .reorder(let socket):
+            guard let index = studio.nodeLayouts.first(where: { $0.node.id == socket.node })?.inputIndex(atY: point.y),
+                  index != socket.index else { return }
+            studio.document.updateGraph { $0.moveInput(of: socket.node, from: socket.index, to: index) }
+            let moved = InputSocket(node: socket.node, index: index)
+            drag = .reorder(moved)
+            state.movingInput = moved
         case .value(let parameter, let filter, let start, let value):
             // Shift を押している間は細かく動く
             let speed = event.modifierFlags.contains(.shift) ? 0.1 : 1
@@ -203,14 +225,18 @@ final class NodeCanvasView: NSView {
         state.pending = nil
         state.selectionBox = nil
         state.insertionTarget = nil
+        state.movingInput = nil
     }
 
     private func finishLink(at point: CGPoint, event: NSEvent) {
         guard let pending = state.pending else { return }
         guard let from = pending.from else {
             // 入口から逆向きに引いた線
-            if let socket = pending.socket, let source = node(at: point), source != socket.node {
-                studio.document.updateGraph { $0.moveLink(from: source, at: nil, to: socket) }
+            guard let socket = pending.socket else { return }
+            if let source = node(at: point) {
+                if source != socket.node { studio.document.updateGraph { $0.moveLink(from: source, at: nil, to: socket) } }
+            } else {
+                popUpAddMenu(at: point, feeding: socket)
             }
             return
         }
@@ -221,7 +247,7 @@ final class NodeCanvasView: NSView {
                 studio.document.updateGraph { $0.moveLink(from: from, at: old, to: nil) }
             } else {
                 // 何もないところで離したら、その先につなぐノードを選べるようにする
-                popUpAddMenu(at: point, connecting: from, event: event)
+                popUpAddMenu(at: point, connecting: from)
             }
         }
     }
@@ -245,7 +271,7 @@ final class NodeCanvasView: NSView {
     override func otherMouseUp(with event: NSEvent) { drag = nil }
 
     override func scrollWheel(with event: NSEvent) {
-        valueField?.finish()
+        inlineField?.finish()
         // トラックパッドは移動、マウスのホイールは Blender と同じく拡大縮小
         if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
             let amount = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.01 : event.scrollingDeltaY * 0.1
@@ -257,7 +283,7 @@ final class NodeCanvasView: NSView {
     }
 
     override func magnify(with event: NSEvent) {
-        valueField?.finish()
+        inlineField?.finish()
         state.zoom(by: 1 + event.magnification, at: location(event))
     }
 
@@ -340,19 +366,37 @@ final class NodeCanvasView: NSView {
     }
 
     private func editValue(_ parameter: FilterDefinition.Parameter, filter: FilterInstance, frame: CGRect) {
-        valueField?.finish()
-        let field = ValueField(frame: frame.insetBy(dx: 0, dy: 1), value: parameter.value(in: filter.values)) { [weak self] value in
-            guard let self else { return }
-            valueField = nil
-            if let value {
-                studio.document.updateFilter(filter.id) {
-                    $0.values[parameter.name] = min(max(value, parameter.minimum), parameter.maximum)
-                }
+        let value = parameter.value(in: filter.values).formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
+        edit(value, label: "\(parameter.label) の値", frame: frame, isNumber: true) { [studio] text in
+            // 全角で打っても読めるようにする
+            let text = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+            guard let value = Double(text), value.isFinite else { return }
+            studio.document.updateFilter(filter.id) {
+                $0.values[parameter.name] = min(max(value, parameter.minimum), parameter.maximum)
             }
+        }
+    }
+
+    private func editName(of node: UUID) {
+        guard let source = graph[node]?.item.flatMap({ studio.document.source($0.sourceID) }),
+              let frame = studio.nodeLayouts.first(where: { $0.node.id == node })?.nameFrame else { return }
+        studio.selectedNodeIDs = [node]
+        edit(source.name, label: "ソースの名前", frame: state.toView(frame.insetBy(dx: 0, dy: 3)), isNumber: false) { [studio] name in
+            studio.document.updateSource(source.id) { $0.name = name }
+        }
+    }
+
+    /// ノードの上に入力欄を出す。
+    private func edit(_ text: String, label: String, frame: CGRect, isNumber: Bool, onCommit: @escaping (String) -> Void) {
+        inlineField?.finish()
+        let field = InlineField(frame: frame.insetBy(dx: 0, dy: 1), text: text, isNumber: isNumber) { [weak self] text in
+            guard let self else { return }
+            inlineField = nil
+            if let text { onCommit(text) }
             window?.makeFirstResponder(self)
         }
-        field.setAccessibilityLabel("\(parameter.label) の値")
-        valueField = field
+        field.setAccessibilityLabel(label)
+        inlineField = field
         addSubview(field)
         window?.makeFirstResponder(field)
     }
@@ -371,7 +415,7 @@ final class NodeCanvasView: NSView {
         case ("x", []): studio.removeSelectedNodes()
         case ("m", []): studio.toggleMute(studio.selectedNodeIDs)
         case ("a", []): selectAll(nil)
-        case ("a", .shift): popUpAddMenu(at: mousePoint, event: event)
+        case ("a", .shift): popUpAddMenu(at: mousePoint)
         case ("d", .shift): studio.duplicateSelectedNodes(linked: false)
         case ("d", .option): studio.duplicateSelectedNodes(linked: true)
         case (" ", []): isSpaceDown = true
@@ -398,31 +442,62 @@ final class NodeCanvasView: NSView {
         return state.toModel(bounds.contains(point) ? point : CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
-    private func popUpAddMenu(at point: CGPoint, connecting from: UUID? = nil, event: NSEvent) {
-        addMenu(at: point, connecting: from).popUp(positioning: nil, at: state.toView(point), in: self)
+    private func popUpAddMenu(at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil) {
+        addMenu(at: point, connecting: from, feeding: socket).popUp(positioning: nil, at: state.toView(point), in: self)
     }
 
-    /// - Parameter from: このノードの映像を、足したノードにつなぐ
-    private func addMenu(at point: CGPoint, connecting from: UUID? = nil, after previous: UUID? = nil) -> NSMenu {
+    /// - Parameters:
+    ///   - from: このノードの映像を、足したノードにつなぐ
+    ///   - socket: 足したノードの映像を、ここにつなぐ
+    ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
+    private func addMenu(
+        at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil
+    ) -> NSMenu {
         let menu = NSMenu()
-        func add(_ title: String, to menu: NSMenu, _ new: Studio.NewNode) {
+        // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
+        let place = CGPoint(x: point.x - (socket == nil ? 0 : NodeLayout.width), y: point.y - NodeLayout.header / 2)
+        func addSubmenu(_ title: String, _ submenu: NSMenu) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        func addNode(_ title: String, to menu: NSMenu, _ new: Studio.NewNode) {
             menu.addItem(ClosureMenuItem(title: title) { [studio] in
-                let id = studio.addNode(new, after: previous, at: CGPoint(x: point.x, y: point.y - NodeLayout.header / 2))
-                guard let from else { return }
-                studio.document.updateGraph { $0.connect(from, to: InputSocket(node: id, index: 0)) }
+                let id = studio.addNode(new, after: previous, at: place)
+                studio.document.updateGraph { graph in
+                    if let from { graph.connect(from, to: InputSocket(node: id, index: 0)) }
+                    if let socket { graph.connect(id, to: socket) }
+                }
             })
         }
-        for entry in studio.filterEntries { add(entry.name, to: menu, .filter(file: entry.id)) }
-        add("重ねる", to: menu, .merge)
+
+        // ソースには入口がないので、線の先や途中には置けない
+        if from == nil, previous == nil {
+            func addSource(_ title: String, to menu: NSMenu, _ new: Studio.NewSource) {
+                menu.addItem(ClosureMenuItem(title: title) { [studio] in studio.addSource(new, at: place, to: socket) })
+            }
+            menu.addItem(.sectionHeader(title: "ソース"))
+            addSource("Syphon", to: menu, .syphon)
+            addSource("画像…", to: menu, .image)
+            addSource("単色", to: menu, .color)
+            let others = studio.sourcesInOtherScenes
+            if !others.isEmpty {
+                let submenu = NSMenu()
+                for source in others { addSource(source.name, to: submenu, .existing(source.id)) }
+                addSubmenu("ほかのシーンのソース", submenu)
+            }
+        }
+        menu.addItem(.sectionHeader(title: "フィルター"))
+        for entry in studio.filterEntries { addNode(entry.name, to: menu, .filter(file: entry.id)) }
         if !studio.document.filters.isEmpty {
             let shared = NSMenu()
             for filter in studio.document.filters {
-                add(studio.document.title(ofFilter: filter.id), to: shared, .sharedFilter(filter.id))
+                addNode(studio.document.title(ofFilter: filter.id), to: shared, .sharedFilter(filter.id))
             }
-            let item = NSMenuItem(title: "使っている設定を共有", action: nil, keyEquivalent: "")
-            item.submenu = shared
-            menu.addItem(item)
+            addSubmenu("使っている設定を共有", shared)
         }
+        menu.addItem(.sectionHeader(title: "合成"))
+        addNode("重ねる", to: menu, .merge)
         return menu
     }
 
@@ -431,12 +506,13 @@ final class NodeCanvasView: NSView {
         let point = state.toModel(location(event))
         let id: UUID
         let menu = NSMenu()
+        menu.autoenablesItems = false
         func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureMenuItem(title: title, action: action)) }
         switch hit(point) {
         case nil: return addMenu(at: point)
         case .output(let node), .mute(let node), .shared(let node), .node(let node),
-             .setting(let node, _, _), .message(let node, _, _): id = node
-        case .input(let socket): id = socket.node
+             .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _): id = node
+        case .input(let socket), .entry(let socket): id = socket.node
         case .parameter(let layout, let parameter, _):
             id = layout.node.id
             if let filter = layout.node.filterID {
@@ -458,6 +534,11 @@ final class NodeCanvasView: NSView {
         add(isOff ? "オンにする（M）" : "オフにする（M）") { [studio] in studio.toggleMute([id]) }
         add("複製（⇧D）") { [studio] in studio.duplicateSelectedNodes(linked: false) }
         add("設定を共有して複製（⌥D）") { [studio] in studio.duplicateSelectedNodes(linked: true) }
+        if let item = node.item {
+            add("名前を変更") { [weak self] in self?.editName(of: id) }
+            menu.addItem(.separator())
+            menu.addPlacementItems(for: item, studio: studio)
+        }
         if let filter = node.filterID {
             if studio.document.users(ofFilter: filter) > 1 {
                 add("共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(id) }
@@ -477,19 +558,22 @@ final class NodeCanvasView: NSView {
     }
 }
 
-/// ダブルクリックした値の上に出す入力欄。Return か、ほかを触ると決まり、Escape でやめる。
+/// ダブルクリックしたところに出す入力欄。Return か、ほかを触ると決まり、Escape でやめる。
 @MainActor
-private final class ValueField: NSTextField, NSTextFieldDelegate {
-    private var onEnd: ((Double?) -> Void)?
+private final class InlineField: NSTextField, NSTextFieldDelegate {
+    private var onEnd: ((String?) -> Void)?
     private let original: String
 
-    init(frame: CGRect, value: Double, onEnd: @escaping (Double?) -> Void) {
+    /// - Parameter onEnd: 変えなかったときと、空にしたときは nil が渡る
+    init(frame: CGRect, text: String, isNumber: Bool, onEnd: @escaping (String?) -> Void) {
         self.onEnd = onEnd
-        original = value.formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
+        original = text
         super.init(frame: frame)
-        stringValue = original
-        alignment = .right
-        font = .monospacedDigitSystemFont(ofSize: min(max(frame.height * 0.52, 9), 20), weight: .regular)
+        stringValue = text
+        let size = min(max(frame.height * 0.52, 9), 20)
+        alignment = isNumber ? .right : .left
+        font = isNumber ? .monospacedDigitSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+        cell?.isScrollable = true
         delegate = self
     }
 
@@ -500,11 +584,9 @@ private final class ValueField: NSTextField, NSTextFieldDelegate {
     private func end(commits: Bool) {
         guard let onEnd else { return }
         self.onEnd = nil
-        let text = currentEditor()?.string ?? stringValue
-        // 全角で打っても読めるようにする
-        let number = Double((text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text).trimmingCharacters(in: .whitespaces))
+        let text = (currentEditor()?.string ?? stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
         removeFromSuperview()
-        onEnd(commits && text != original ? number.flatMap { $0.isFinite ? $0 : nil } : nil)
+        onEnd(commits && !text.isEmpty && text != original ? text : nil)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

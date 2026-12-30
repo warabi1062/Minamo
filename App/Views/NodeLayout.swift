@@ -34,6 +34,8 @@ struct NodeLayout {
     static let muteWidth: CGFloat = 28
     /// その左の、設定を共有している数
     static let sharedWidth: CGFloat = 34
+    /// ソースでは同じ場所に、ロックのボタンを置く
+    static let lockWidth: CGFloat = 24
 
     let node: Node
     let rows: [Row]
@@ -108,6 +110,24 @@ struct NodeLayout {
         return CGRect(x: muteFrame.minX - Self.sharedWidth, y: node.y, width: Self.sharedWidth, height: Self.header)
     }
 
+    var lockFrame: CGRect? {
+        guard node.isSource, let muteFrame else { return nil }
+        return CGRect(x: muteFrame.minX - Self.lockWidth, y: node.y, width: Self.lockWidth, height: Self.header)
+    }
+
+    /// ソースの名前。ダブルクリックで変えられる
+    var nameFrame: CGRect? {
+        guard let lockFrame else { return nil }
+        return CGRect(x: node.x + 24, y: node.y, width: lockFrame.minX - node.x - 24, height: Self.header)
+    }
+
+    /// 「重ねる」の、その高さにある入力の番号。
+    func inputIndex(atY y: CGFloat) -> Int {
+        guard let first = rows.firstIndex(where: { if case .input = $0 { true } else { false } }) else { return 0 }
+        let index = Int(((y - frame(ofRow: first).minY) / Self.row).rounded(.down))
+        return min(max(index, 0), max(node.inputs.count - 1, 0))
+    }
+
     var outputSocket: CGPoint? {
         rows.firstIndex { if case .output = $0 { true } else { false } }
             .map { CGPoint(x: frame.maxX, y: frame(ofRow: $0).midY) }
@@ -165,6 +185,8 @@ final class NodeEditorState {
     var selectionBox: CGRect?
     /// 離すと挟まる線
     var insertionTarget: NodeLink?
+    /// 上下に動かしている「重ねる」の入力
+    var movingInput: InputSocket?
 
     struct PendingLink {
         /// nil なら、入口から逆向きに引いている
@@ -185,6 +207,12 @@ final class NodeEditorState {
         let anchor = toModel(point)
         zoom = min(max(zoom * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
         offset = CGPoint(x: point.x - anchor.x * zoom, y: point.y - anchor.y * zoom)
+    }
+
+    /// 足したノードが見えていなければ、全体を表示する。
+    func reveal(_ id: UUID?, in layouts: [NodeLayout]) {
+        guard let frame = layouts.first(where: { $0.node.id == id })?.frame else { return }
+        if !CGRect(origin: .zero, size: size).contains(toView(frame)) { fit(layouts) }
     }
 
     /// すべてのノードが見えるようにする。

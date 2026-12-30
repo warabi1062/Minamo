@@ -12,7 +12,7 @@ final class Studio {
         didSet { if document != oldValue { documentChanged(from: oldValue) } }
     }
 
-    /// ノード編集で選択中のノード。ソース一覧とプレビューの選択も、ここから決まる
+    /// ノード編集で選択中のノード。プレビューの選択も、ここから決まる
     var selectedNodeIDs: Set<UUID> = []
 
     /// 選択中の、シーン上のソース
@@ -193,25 +193,44 @@ final class Studio {
 
     // MARK: ソースの操作
 
-    func addSyphon() {
-        let server = SyphonDirectory.servers.first
-        let settings = SyphonSettings(appName: server?.appName ?? "", serverName: server?.serverName ?? "")
-        let name = server.map { $0.appName.isEmpty ? $0.serverName : $0.appName } ?? "Syphon"
-        selectedItemID = document.addSource(name: name, kind: .syphon(settings)).id
+    /// 足すソースの種類
+    enum NewSource {
+        case syphon, image, color
+        /// ほかのシーンで使っているソース
+        case existing(UUID)
     }
 
-    func addColor() {
-        selectedItemID = document.addSource(name: "単色", kind: .color(ColorSettings(red: 0.16, green: 0.32, blue: 0.4))).id
+    /// 今のシーンに置いていないソース。
+    var sourcesInOtherScenes: [Source] {
+        let placed = Set(document.currentScene.items.map(\.sourceID))
+        return document.sources.filter { !placed.contains($0.id) }
     }
 
-    func addImage() {
-        guard let url = chooseImage() else { return }
-        let size = NSImageRep(contentsOf: url).map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
-        // 画面からはみ出す大きさなら、最初から画面に合わせて置く
-        let fits = size.map { $0.width <= PlacementEditing.canvas.width && $0.height <= PlacementEditing.canvas.height } ?? true
-        let item = document.addSource(
-            name: url.deletingPathExtension().lastPathComponent, kind: .image(ImageSettings(path: url.path)),
-            placement: fits ? Placement() : PlacementEditing.fit(size!))
+    /// - Parameters:
+    ///   - point: ノードを置く場所。nil なら自動で決める
+    ///   - socket: つなぐところ。nil なら最前面に重ねる
+    func addSource(_ new: NewSource, at point: CGPoint? = nil, to socket: InputSocket? = nil) {
+        let item: SceneItem
+        switch new {
+        case .syphon:
+            let server = SyphonDirectory.servers.first
+            let settings = SyphonSettings(appName: server?.appName ?? "", serverName: server?.serverName ?? "")
+            let name = server.map { $0.appName.isEmpty ? $0.serverName : $0.appName } ?? "Syphon"
+            item = document.addSource(name: name, kind: .syphon(settings), at: point, to: socket)
+        case .color:
+            let color = ColorSettings(red: 0.16, green: 0.32, blue: 0.4)
+            item = document.addSource(name: "単色", kind: .color(color), at: point, to: socket)
+        case .image:
+            guard let url = chooseImage() else { return }
+            let size = NSImageRep(contentsOf: url).map { CGSize(width: $0.pixelsWide, height: $0.pixelsHigh) }
+            // 画面からはみ出す大きさなら、最初から画面に合わせて置く
+            let canvas = PlacementEditing.canvas
+            let fits = size.map { $0.width <= canvas.width && $0.height <= canvas.height } ?? true
+            item = document.addSource(
+                name: url.deletingPathExtension().lastPathComponent, kind: .image(ImageSettings(path: url.path)),
+                placement: fits ? Placement() : PlacementEditing.fit(size!), at: point, to: socket)
+        case .existing(let id): item = document.place(id, at: point, to: socket)
+        }
         selectedItemID = item.id
     }
 
@@ -239,6 +258,8 @@ final class Studio {
     func resetPlacement(_ item: SceneItem) {
         document.updateItem(item.id) { $0.placement = Placement() }
     }
+
+    func toggleLock(_ id: UUID) { document.updateItem(id) { $0.isLocked.toggle() } }
 
     // MARK: ノードの操作
 

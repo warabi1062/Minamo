@@ -35,13 +35,24 @@ struct GraphTests {
 
     @Test func 重ねる順番を動かせる() {
         var (document, a, b, c) = document()
+        let merge = document.currentScene.graph.output!.mainInput!
         #expect(order(document) == [a, b, c])
-        document.updateGraph { $0.move(c, inFrontOf: a) }
+        document.updateGraph { $0.moveInput(of: merge, from: 2, to: 0) }
         #expect(order(document) == [c, a, b])
-        document.updateGraph { $0.move(c, behind: b) }
+        document.updateGraph { $0.moveInput(of: merge, from: 0, to: 2) }
         #expect(order(document) == [a, b, c])
-        document.updateGraph { $0.move(a, behind: b) }
-        #expect(order(document) == [b, a, c])
+        document.updateGraph { $0.moveInput(of: merge, from: 0, to: 3) }
+        #expect(order(document) == [a, b, c])
+    }
+
+    @Test func 場所とつなぎ先を決めてソースを足せる() {
+        var (document, a, b, c) = document()
+        let merge = document.currentScene.graph.output!.mainInput!
+        let back = document.addSource(name: "d", kind: red, at: CGPoint(x: -500, y: 90), to: socket(merge, 3)).id
+        #expect(order(document) == [a, b, c, back])
+        #expect(document.currentScene.graph[back].map { [$0.x, $0.y] } == [-500, 90])
+        let front = document.addSource(name: "e", kind: red, at: CGPoint(x: 10, y: 20)).id
+        #expect(order(document) == [front, a, b, c, back])
     }
 
     @Test func 線を同じ重ねるの中で動かすと順番が変わる() {

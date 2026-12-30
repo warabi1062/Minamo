@@ -1,7 +1,7 @@
 import MinamoCore
 import SwiftUI
 
-/// 上に OBS と同じ一覧とプレビュー、下に Blender と同じノード編集を並べる。
+/// 上にシーンのタブと OBS と同じプレビュー、下に Blender と同じノード編集を並べる。
 struct MainView: View {
     @Bindable var studio: Studio
 
@@ -10,13 +10,8 @@ struct MainView: View {
             CameraBar(studio: studio)
             Divider()
             VSplitView {
-                HStack(spacing: 0) {
-                    VStack(spacing: 0) {
-                        SceneList(studio: studio).frame(height: 150)
-                        Divider()
-                        SourceList(studio: studio)
-                    }
-                    .frame(width: 260)
+                VStack(spacing: 0) {
+                    SceneTabs(studio: studio)
                     Divider()
                     PreviewView(studio: studio)
                 }
@@ -107,27 +102,6 @@ struct CameraBar: View {
     }
 }
 
-/// 下の欄に共通する、見出しと追加・削除ボタンの並び。
-struct Dock<Content: View, Actions: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-    @ViewBuilder let actions: Actions
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(title).font(.headline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-            Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            HStack(spacing: 4) { actions }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 7).frame(height: 30)
-        }
-    }
-}
-
 /// メニューから名前を変えられる文字。
 struct EditableName: View {
     let name: String
@@ -141,7 +115,12 @@ struct EditableName: View {
         if isEditing {
             TextField("名前", text: $draft)
                 .textFieldStyle(.plain).focused($isFocused)
-                .onAppear { draft = name; isFocused = true }
+                .onAppear { draft = name }
+                // ダブルクリックの処理が終わってからでないと、焦点が当たらない
+                .task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    isFocused = true
+                }
                 .onSubmit(commit)
                 .onExitCommand { isEditing = false }
                 .onChange(of: isFocused) { if !isFocused, isEditing { commit() } }
@@ -157,7 +136,7 @@ struct EditableName: View {
     }
 }
 
-/// 欄の下に並べる、アイコンだけのボタン。「−」のような細い絵でも押しやすいように、範囲を広く取る。
+/// アイコンだけのボタン。「−」のような細い絵でも押しやすいように、範囲を広く取る。
 struct IconButton: View {
     let symbol: String
     let label: String

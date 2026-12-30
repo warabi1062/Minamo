@@ -220,19 +220,28 @@ final class PreviewCanvas: NSView {
         guard let item = studio.selectedItem else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, enabled: Bool = true, _ action: @escaping () -> Void) {
-            let entry = ClosureMenuItem(title: title, action: action)
-            entry.isEnabled = enabled
-            menu.addItem(entry)
-        }
-        add("画面に合わせる", enabled: !item.isLocked) { [studio] in studio.fitToScreen(item) }
-        add("中央に置く", enabled: !item.isLocked) { [studio] in studio.center(item) }
-        add("位置と大きさをリセット", enabled: !item.isLocked) { [studio] in studio.resetPlacement(item) }
+        menu.addPlacementItems(for: item, studio: studio)
         menu.addItem(.separator())
-        add("複製") { [studio] in studio.duplicate(item) }
-        add(item.isLocked ? "ロックを解除" : "ロック") { [studio] in studio.document.updateItem(item.id) { $0.isLocked.toggle() } }
-        add("削除") { [studio] in studio.document.removeItem(item.id) }
+        menu.addItem(ClosureMenuItem(title: "複製") { [studio] in studio.duplicate(item) })
+        menu.addItem(ClosureMenuItem(title: "削除") { [studio] in studio.document.removeItem(item.id) })
         return menu
+    }
+}
+
+extension NSMenu {
+    /// ソースの位置とロックの操作。プレビューとノードの右クリックで共通に使う。
+    @MainActor
+    func addPlacementItems(for item: SceneItem, studio: Studio) {
+        let moves = [
+            ClosureMenuItem(title: "画面に合わせる") { studio.fitToScreen(item) },
+            ClosureMenuItem(title: "中央に置く") { studio.center(item) },
+            ClosureMenuItem(title: "位置と大きさをリセット") { studio.resetPlacement(item) },
+        ]
+        for move in moves {
+            move.isEnabled = !item.isLocked
+            addItem(move)
+        }
+        addItem(ClosureMenuItem(title: item.isLocked ? "ロックを解除" : "ロック") { studio.toggleLock(item.id) })
     }
 }
 

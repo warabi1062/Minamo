@@ -76,7 +76,7 @@ struct RenderTests {
         document.updateItem(front.id) { $0.isVisible = false }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
         document.updateItem(front.id) { $0.isVisible = true }
-        document.updateGraph { [items = document.currentScene.items] in $0.move(items[1].id, inFrontOf: items[0].id) }
+        document.updateGraph { $0.moveInput(of: $0.output!.mainInput!, from: 1, to: 0) }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
@@ -200,7 +200,7 @@ struct RenderTests {
         var document = Document()
         document.addSource(name: "a", kind: color(1, 0, 0))
         document.addSource(name: "背景", kind: color(0, 0, 0, width: 1920, height: 1080))
-        document.updateGraph { [items = document.currentScene.items] in $0.move(items[0].id, behind: items[1].id) }
+        document.updateGraph { $0.moveInput(of: $0.output!.mainInput!, from: 0, to: 1) }
         document.addFilter("反転.metal", after: document.currentScene.graph.output!.id)
         let image = try draw(engine, document)
         #expect(image[50, 50] == Pixel(r: 0, g: 255, b: 255))

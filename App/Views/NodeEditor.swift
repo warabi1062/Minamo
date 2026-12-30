@@ -24,7 +24,7 @@ struct NodeEditor: View {
             Text("ノード").font(.headline).padding(.trailing, 6)
             Menu { addMenu } label: { Label("追加", systemImage: "plus") }
                 .menuStyle(.borderlessButton).fixedSize()
-                .help("選択中のノードの後に挟みます。選んでいなければ、最終出力の直前に挟みます")
+                .help("ソースは、いちばん手前に重ねます。フィルターは、選択中のノードの後（なければ最終出力の直前）に挟みます")
             Spacer()
             IconButton("plus.square.on.square", "複製（⇧D）") { studio.duplicateSelectedNodes(linked: false) }
                 .disabled(studio.selectedNodeIDs.isEmpty)
@@ -45,20 +45,38 @@ struct NodeEditor: View {
     }
 
     @ViewBuilder private var addMenu: some View {
-        ForEach(studio.filterEntries) { entry in
-            Button(entry.name) { studio.insertNode(.filter(file: entry.id)) }
-        }
-        Button("重ねる") { studio.insertNode(.merge) }
-        if !studio.document.filters.isEmpty {
-            Menu("使っている設定を共有") {
-                ForEach(studio.document.filters) { filter in
-                    Button(studio.document.title(ofFilter: filter.id)) { studio.insertNode(.sharedFilter(filter.id)) }
+        Section("ソース") {
+            Button("Syphon") { add { studio.addSource(.syphon) } }
+            Button("画像…") { add { studio.addSource(.image) } }
+            Button("単色") { add { studio.addSource(.color) } }
+            let others = studio.sourcesInOtherScenes
+            if !others.isEmpty {
+                Menu("ほかのシーンのソース") {
+                    ForEach(others) { source in Button(source.name) { add { studio.addSource(.existing(source.id)) } } }
                 }
             }
         }
+        Section("フィルター") {
+            ForEach(studio.filterEntries) { entry in
+                Button(entry.name) { add { studio.insertNode(.filter(file: entry.id)) } }
+            }
+            if !studio.document.filters.isEmpty {
+                Menu("使っている設定を共有") {
+                    ForEach(studio.document.filters) { filter in
+                        Button(studio.document.title(ofFilter: filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
+                    }
+                }
+            }
+        }
+        Section("合成") { Button("重ねる") { add { studio.insertNode(.merge) } } }
         Divider()
         Button("フィルターを新しく作る…") { studio.createFilter() }
         Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
+    }
+
+    private func add(_ action: () -> Void) {
+        action()
+        state.reveal(studio.selectedNodeIDs.first, in: studio.nodeLayouts)
     }
 
     // MARK: ノードと線
@@ -74,7 +92,8 @@ struct NodeEditor: View {
             }
             ForEach(layouts, id: \.node.id) { layout in
                 let origin = state.toView(layout.frame.origin)
-                NodeView(studio: studio, layout: layout, zoom: state.zoom, isUsed: used.contains(layout.node.id))
+                NodeView(studio: studio, layout: layout, zoom: state.zoom, isUsed: used.contains(layout.node.id),
+                         movingInput: state.movingInput.flatMap { $0.node == layout.node.id ? $0.index : nil })
                     .offset(x: origin.x, y: origin.y)
             }
             Canvas { context, _ in drawOverlay(context, layouts) }.allowsHitTesting(false)
@@ -82,6 +101,11 @@ struct NodeEditor: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .underPageBackgroundColor))
         .clipped()
+        .overlay(alignment: .top) {
+            if studio.document.currentScene.items.isEmpty {
+                Text("「追加」か右クリックから、ソースを置いてください").font(.callout).foregroundStyle(.secondary).padding(14)
+            }
+        }
         .overlay { NodeCanvas(studio: studio, state: state) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             let isFirst = state.size == .zero
@@ -143,6 +167,7 @@ private struct NodeView: View {
     let layout: NodeLayout
     let zoom: CGFloat
     let isUsed: Bool
+    let movingInput: Int?
 
     private var node: Node { layout.node }
     private var isSelected: Bool { studio.selectedNodeIDs.contains(node.id) }
@@ -179,6 +204,10 @@ private struct NodeView: View {
             if let id = node.filterID {
                 let users = studio.document.users(ofFilter: id)
                 if users > 1 { Label("\(users)", systemImage: "link").labelStyle(.titleAndIcon).font(.system(size: 10 * zoom)) }
+            }
+            if let item = node.item {
+                Image(systemName: item.isLocked ? "lock.fill" : "lock.open").opacity(item.isLocked ? 1 : 0.5)
+                    .frame(width: (NodeLayout.lockWidth - 5) * zoom)
             }
             if node.kind != .output {
                 Image(systemName: isOff ? "eye.slash" : "eye").frame(width: (NodeLayout.muteWidth - 10) * zoom)
@@ -219,9 +248,16 @@ private struct NodeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
         case .setting(let setting): settingBar(setting)
         case .parameter(let parameter): valueBar(parameter)
-        case .input(_, let label):
-            Text(label).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
+        case .input(let index, let label):
+            HStack(spacing: 4 * zoom) {
+                Text(label).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if node.kind == .merge, node.inputs.count > 1, node.inputs.indices.contains(index) {
+                    Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12 * zoom).frame(maxHeight: .infinity)
+            .background(Color.accentColor.opacity(movingInput == index ? 0.25 : 0))
         }
     }
 
@@ -307,7 +343,8 @@ private struct NodeHelp: View {
     private let rows = [
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
         ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("ノードを線の上へ", "間に挟む"),
-        ("⇧A・右クリック", "ノードを追加"), ("⇧D", "複製"), ("⌥D", "設定を共有して複製"),
+        ("ソースの名前をダブルクリック", "名前を変える"), ("重ねるの行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
+        ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌥D", "設定を共有して複製"),
         ("M", "オン・オフ"), ("X・Delete", "消す"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
     ]
 
