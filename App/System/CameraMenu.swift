@@ -38,11 +38,6 @@ final class CameraMenu: NSObject, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "仮想カメラを削除しますか？"
         alert.informativeText = "会議アプリのカメラ一覧から\(AppInfo.name)が消えます。シーンやソースの設定は残ります。"
-        let remove = alert.addButton(withTitle: "削除")
-        remove.hasDestructiveAction = true
-        // Return で消してしまわないようにする
-        remove.keyEquivalent = ""
-        alert.addButton(withTitle: "キャンセル").keyEquivalent = "\u{1b}"
-        if alert.runModal() == .alertFirstButtonReturn { studio.cameraExtension.remove() }
+        if alert.confirmsRemoval() { studio.cameraExtension.remove() }
     }
 }

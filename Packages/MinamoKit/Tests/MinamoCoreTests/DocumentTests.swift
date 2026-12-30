@@ -75,6 +75,19 @@ struct DocumentTests {
         #expect(document.scenes.count == 1)
     }
 
+    @Test func シーンの名前と並びを変えられる() {
+        var document = Document()
+        let first = document.currentSceneID
+        let second = document.addScene().id
+        document.renameScene(first, to: " 会議 ")
+        document.renameScene(second, to: "  ")
+        #expect(document.scenes.map(\.name) == ["会議", "シーン 2"])
+        document.moveScene(second, by: -1)
+        document.moveScene(second, by: -1)
+        #expect(document.scenes.map(\.id) == [second, first])
+        #expect(document.currentSceneID == second)
+    }
+
     @Test func 保存して読み直すと同じ状態になる() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

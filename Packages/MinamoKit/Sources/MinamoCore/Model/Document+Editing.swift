@@ -229,6 +229,19 @@ extension Document {
         return scene
     }
 
+    /// 空の名前にはしない。
+    public mutating func renameScene(_ id: UUID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let index = scenes.firstIndex(where: { $0.id == id }) else { return }
+        scenes[index].name = name
+    }
+
+    /// 一覧の中で上下に動かす。端より先には動かない。
+    public mutating func moveScene(_ id: UUID, by offset: Int) {
+        guard let index = scenes.firstIndex(where: { $0.id == id }), scenes.indices.contains(index + offset) else { return }
+        scenes.insert(scenes.remove(at: index), at: index + offset)
+    }
+
     /// 最後の 1 つは消せない。
     public mutating func removeScene(_ id: UUID) {
         guard scenes.count > 1, let index = scenes.firstIndex(where: { $0.id == id }) else { return }
