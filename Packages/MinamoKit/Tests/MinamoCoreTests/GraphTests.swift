@@ -80,6 +80,45 @@ struct GraphTests {
         #expect(document.currentScene.graph.output != nil)
     }
 
+    @Test func ノードを線から外すと前後がつながる() {
+        var document = Document()
+        let item = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0)))
+        let first = document.addFilter("a.metal", after: item.id).id
+        let second = document.addFilter("b.metal", after: first).id
+        let last = document.addFilter("c.metal", after: second).id
+        document.updateGraph { $0.detach([first, second]) }
+        let graph = document.currentScene.graph
+        #expect(graph[last]?.inputs == [item.id])
+        #expect(graph[first]?.mainInput == nil)
+        #expect(graph[second]?.inputs == [first])
+        #expect(!graph.usedNodes.contains(second))
+    }
+
+    @Test func 重ねるを線から外しても映像は残る() throws {
+        var document = Document()
+        let a = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0))).id
+        let b = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0))).id
+        let merge = try #require(document.currentScene.graph.output?.mainInput)
+        document.updateGraph { $0.detach([b]) }
+        #expect(document.currentScene.graph[merge]?.inputs == [a])
+        document.updateGraph { $0.detach([merge]) }
+        #expect(document.currentScene.graph.output?.inputs == [a])
+        #expect(document.currentScene.graph[merge]?.inputs == [])
+    }
+
+    @Test func 出口の線をすべて外せる() throws {
+        var document = Document()
+        let a = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0))).id
+        let filter = document.addFilter("a.metal").id
+        let merge = try #require(document.currentScene.graph.output?.mainInput)
+        document.updateGraph {
+            $0.connect(a, to: InputSocket(node: filter, index: 0))
+            $0.disconnectAll(from: a)
+        }
+        #expect(document.currentScene.graph[merge]?.inputs == [])
+        #expect(document.currentScene.graph[filter]?.inputs == [nil])
+    }
+
     @Test func 線の途中に挟める() {
         var (document, a, _, _) = document()
         let filter = document.addFilter("1.metal")

@@ -241,16 +241,28 @@ struct LinkCurve {
         }
     }
 
-    /// `rect` の中を通っているときの、中心からの近さ。通っていなければ nil
-    func distance(through rect: CGRect) -> CGFloat? {
-        (0...40).compactMap { step in
+    private var points: [CGPoint] {
+        (0...40).map { step in
             let t = CGFloat(step) / 40, u = 1 - t
             let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
-            let point = CGPoint(
+            return CGPoint(
                 x: a * start.x + b * control1.x + c * control2.x + d * end.x,
                 y: a * start.y + b * control1.y + c * control2.y + d * end.y)
-            return rect.contains(point) ? hypot(point.x - rect.midX, point.y - rect.midY) : nil
         }
-        .min()
+    }
+
+    /// `rect` の中を通っているときの、中心からの近さ。通っていなければ nil
+    func distance(through rect: CGRect) -> CGFloat? {
+        points.compactMap { rect.contains($0) ? hypot($0.x - rect.midX, $0.y - rect.midY) : nil }.min()
+    }
+
+    func distance(to point: CGPoint) -> CGFloat {
+        let points = points
+        return zip(points, points.dropFirst()).map { a, b in
+            let dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
+            let t = length > 0 ? min(max(((point.x - a.x) * dx + (point.y - a.y) * dy) / length, 0), 1) : 0
+            return hypot(a.x + t * dx - point.x, a.y + t * dy - point.y)
+        }
+        .min() ?? .infinity
     }
 }

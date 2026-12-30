@@ -76,6 +76,38 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
+    /// `id` の出口から出ている線を、すべて外す。
+    public mutating func disconnectAll(from id: UUID) {
+        for index in nodes.indices {
+            if nodes[index].kind == .merge {
+                nodes[index].inputs.removeAll { $0 == id }
+            } else {
+                nodes[index].inputs = nodes[index].inputs.map { $0 == id ? nil : $0 }
+            }
+        }
+    }
+
+    /// ノードを線から外す。前後はつなぎ直し、外したノードどうしの線は残す。
+    public mutating func detach(_ ids: Set<UUID>) {
+        let ids = ids.filter { self[$0].map { $0.kind != .output } ?? false }
+        let old = self
+        // 外すノードを飛ばして、その手前にある映像を探す
+        func upstream(_ id: UUID) -> [UUID] {
+            guard ids.contains(id), let node = old[id] else { return [id] }
+            let inputs = node.kind == .merge ? node.inputs : [node.mainInput]
+            return inputs.compactMap { $0 }.flatMap(upstream)
+        }
+        for index in nodes.indices {
+            let isDetached = ids.contains(nodes[index].id)
+            nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
+                let isMerge = nodes[index].kind == .merge
+                guard let input, ids.contains(input) != isDetached else { return [input] }
+                if isDetached { return isMerge ? [] : [nil] }
+                return isMerge ? upstream(input) : [upstream(input).first]
+            }
+        }
+    }
+
     /// 線の端をつかんで離したときの動き。
     /// - Parameters:
     ///   - old: つかむ前につながっていたところ。新しく引いた線なら nil

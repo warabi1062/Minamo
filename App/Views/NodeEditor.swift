@@ -30,8 +30,8 @@ struct NodeEditor: View {
                 .disabled(studio.selectedNodeIDs.isEmpty)
             IconButton("link", "設定を共有して複製（⌥D）") { studio.duplicateSelectedNodes(linked: true) }
                 .disabled(studio.selectedNodeIDs.isEmpty)
-            IconButton("trash", "消す（X）") { studio.removeSelectedNodes() }
-                .disabled(studio.selectedNodeIDs.isEmpty)
+            IconButton("trash", "削除（X）") { studio.removeSelection() }
+                .disabled(studio.selectedNodeIDs.isEmpty && studio.selectedLink == nil)
             Divider().frame(height: 16)
             IconButton("rectangle.3.group", "整列") {
                 studio.arrangeNodes()
@@ -136,7 +136,7 @@ struct NodeEditor: View {
             guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index)
             else { continue }
             let path = LinkCurve(start: state.toView(start), end: state.toView(end)).path
-            let isTarget = state.insertionTarget == link
+            let isTarget = state.insertionTarget == link || studio.selectedLink == link
             let color: Color = isTarget ? .accentColor : .primary.opacity(used.contains(link.to.node) ? 0.6 : 0.25)
             context.stroke(path, with: .color(color), lineWidth: (isTarget ? 4 : 2) * max(state.zoom, 0.5))
         }
@@ -342,10 +342,11 @@ private struct NodeView: View {
 private struct NodeHelp: View {
     private let rows = [
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
-        ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("ノードを線の上へ", "間に挟む"),
+        ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
+        ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
         ("ソースの名前をダブルクリック", "名前を変える"), ("重ねるの行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌥D", "設定を共有して複製"),
-        ("M", "オン・オフ"), ("X・Delete", "消す"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
+        ("M", "オン・オフ"), ("X・Delete", "削除"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
     ]
 
     var body: some View {

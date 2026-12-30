@@ -13,7 +13,10 @@ final class Studio {
     }
 
     /// ノード編集で選択中のノード。プレビューの選択も、ここから決まる
-    var selectedNodeIDs: Set<UUID> = []
+    var selectedNodeIDs: Set<UUID> = [] { didSet { if !selectedNodeIDs.isEmpty { selectedLink = nil } } }
+
+    /// 選択中の線。ノードとは同時に選ばない
+    var selectedLink: NodeLink? { didSet { if selectedLink != nil, !selectedNodeIDs.isEmpty { selectedNodeIDs = [] } } }
 
     /// 選択中の、シーン上のソース
     var selectedItemID: UUID? {
@@ -95,6 +98,7 @@ final class Studio {
         registerUndo(old)
         let remaining = selectedNodeIDs.intersection(document.currentScene.graph.nodes.map(\.id))
         if remaining != selectedNodeIDs { selectedNodeIDs = remaining }
+        if let link = selectedLink, !document.currentScene.graph.links.contains(link) { selectedLink = nil }
         // ドラッグ中に何度も書き込まないように、落ち着いてから保存する
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -312,7 +316,14 @@ final class Studio {
         if !copies.isEmpty { selectedNodeIDs = copies }
     }
 
-    func removeSelectedNodes() { document.removeNodes(selectedNodeIDs) }
+    /// 選択中の線かノードを消す。
+    func removeSelection() {
+        if let link = selectedLink {
+            document.updateGraph { $0.disconnect(link.to) }
+        } else {
+            document.removeNodes(selectedNodeIDs)
+        }
+    }
 
     /// フィルターと「重ねる」は素通しに、ソースは非表示にする。
     func toggleMute(_ ids: Set<UUID>) {

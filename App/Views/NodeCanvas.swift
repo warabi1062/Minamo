@@ -14,6 +14,9 @@ struct NodeCanvas: NSViewRepresentable {
 @MainActor
 final class NodeCanvasView: NSView {
     private static let socketReach: CGFloat = 13
+    private static let linkReach: CGFloat = 7
+    /// Option を押したクリックの手ぶれで、線から外してしまわない距離
+    private static let detachThreshold: CGFloat = 4
 
     private let studio: Studio
     private let state: NodeEditorState
@@ -25,6 +28,8 @@ final class NodeCanvasView: NSView {
         case pan(last: CGPoint)
         case select(start: CGPoint, original: Set<UUID>)
         case move(start: CGPoint, positions: [UUID: CGPoint], clicked: UUID, moved: Bool)
+        /// Option を押して、ノードを線から外そうとしている
+        case detach(start: CGPoint, clicked: UUID)
         case link
         case reorder(InputSocket)
         case value(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
@@ -62,6 +67,17 @@ final class NodeCanvasView: NSView {
         case setting(UUID, NodeLayout.SourceSetting, CGRect)
         case message(UUID, String, CGRect)
         case node(UUID)
+        case link(NodeLink)
+
+        var node: UUID? {
+            switch self {
+            case .output(let id), .mute(let id), .shared(let id), .lock(let id), .name(let id, _), .setting(let id, _, _),
+                 .message(let id, _, _), .node(let id): id
+            case .input(let socket), .entry(let socket): socket.node
+            case .parameter(let layout, _, _): layout.node.id
+            case .link: nil
+            }
+        }
     }
 
     private func hit(_ point: CGPoint) -> Hit? {
@@ -91,7 +107,19 @@ final class NodeCanvasView: NSView {
             }
             return .node(layout.node.id)
         }
-        return nil
+        return link(at: state.toView(point)).map { .link($0) }
+    }
+
+    /// `point`（画面の座標）にある線。
+    private func link(at point: CGPoint) -> NodeLink? {
+        let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
+        return graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
+            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index)
+            else { return nil }
+            let distance = LinkCurve(start: state.toView(start), end: state.toView(end)).distance(to: point)
+            return distance <= Self.linkReach ? (link, distance) : nil
+        }
+        .min { $0.distance < $1.distance }?.link
     }
 
     /// 線を離せる入口。ノードの上ならどこで離しても、いちばん近い入口につなぐ。
@@ -121,7 +149,10 @@ final class NodeCanvasView: NSView {
             return
         }
         let extends = event.modifierFlags.contains(.shift)
-        switch hit(point) {
+        let hit = hit(point)
+        if event.modifierFlags.contains(.option), beginDetaching(hit, at: point) { return }
+        switch hit {
+        case .link(let link): studio.selectedLink = link
         case .output(let id):
             state.pending = .init(from: id, socket: nil, end: point)
             drag = .link
@@ -158,18 +189,40 @@ final class NodeCanvasView: NSView {
             } else if !studio.selectedNodeIDs.contains(id) {
                 studio.selectedNodeIDs = [id]
             }
-            let moving = graph.nodes.filter { studio.selectedNodeIDs.contains($0.id) }
-            drag = .move(
-                start: point, positions: Dictionary(uniqueKeysWithValues: moving.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) }),
-                clicked: id, moved: extends)
+            drag = .move(start: point, positions: selectedPositions, clicked: id, moved: extends)
         case nil:
             drag = .select(start: point, original: extends ? studio.selectedNodeIDs : [])
+            studio.selectedLink = nil
             if !extends { studio.selectedNodeIDs = [] }
         }
     }
 
+    private var selectedPositions: [UUID: CGPoint] {
+        let nodes = graph.nodes.filter { studio.selectedNodeIDs.contains($0.id) }
+        return Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) })
+    }
+
+    /// Option を押している間は「外す」操作になる。●なら線をすべて外し、ノードならドラッグで線から抜く。
+    private func beginDetaching(_ hit: Hit?, at point: CGPoint) -> Bool {
+        switch hit {
+        case .output(let id): studio.document.updateGraph { $0.disconnectAll(from: id) }
+        case .input(let socket): studio.document.updateGraph { $0.disconnect(socket) }
+        case .link, nil: return false
+        default:
+            guard let id = hit?.node else { return false }
+            if !studio.selectedNodeIDs.contains(id) { studio.selectedNodeIDs = [id] }
+            drag = .detach(start: point, clicked: id)
+        }
+        return true
+    }
+
     override func mouseDragged(with event: NSEvent) {
         let view = location(event), point = state.toModel(view)
+        if case .detach(let start, let clicked) = drag {
+            guard hypot(point.x - start.x, point.y - start.y) * state.zoom >= Self.detachThreshold else { return }
+            studio.document.updateGraph { $0.detach(studio.selectedNodeIDs) }
+            drag = .move(start: start, positions: selectedPositions, clicked: clicked, moved: true)
+        }
         switch drag {
         case .pan(let last):
             state.offset.x += view.x - last.x
@@ -190,7 +243,9 @@ final class NodeCanvasView: NSView {
                     }
                 }
             }
-            state.insertionTarget = positions.count == 1 ? linkUnder(clicked) : nil
+            // 外したばかりの線に、また挟まないようにする
+            let isDetaching = event.modifierFlags.contains(.option)
+            state.insertionTarget = positions.count == 1 && !isDetaching ? linkUnder(clicked) : nil
             drag = .move(start: start, positions: positions, clicked: clicked, moved: true)
         case .link: state.pending?.end = point
         case .reorder(let socket):
@@ -208,7 +263,7 @@ final class NodeCanvasView: NSView {
             studio.document.updateFilter(filter) {
                 $0.values[parameter.name] = min(max(new, parameter.minimum), parameter.maximum)
             }
-        case nil: break
+        case .detach, nil: break
         }
     }
 
@@ -220,6 +275,7 @@ final class NodeCanvasView: NSView {
             if let link = state.insertionTarget {
                 studio.document.updateGraph { $0.insert(existing: clicked, into: link) }
             }
+        case .detach(_, let clicked): studio.selectedNodeIDs = [clicked]
         case .link: finishLink(at: point, event: event)
         default: break
         }
@@ -409,13 +465,13 @@ final class NodeCanvasView: NSView {
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.shift, .option, .command, .control])
         switch event.specialKey {
-        case .delete, .deleteForward: return studio.removeSelectedNodes()
+        case .delete, .deleteForward: return studio.removeSelection()
         case .home: return state.fit(studio.nodeLayouts)
         default: break
         }
         // 日本語入力や Option の記号に左右されないように、キーの刻印で判定する
         switch (event.characters(byApplyingModifiers: [])?.lowercased(), flags) {
-        case ("x", []): studio.removeSelectedNodes()
+        case ("x", []): studio.removeSelection()
         case ("m", []): studio.toggleMute(studio.selectedNodeIDs)
         case ("a", []): selectAll(nil)
         case ("a", .shift): popUpAddMenu(at: mousePoint)
@@ -453,8 +509,10 @@ final class NodeCanvasView: NSView {
     ///   - from: このノードの映像を、足したノードにつなぐ
     ///   - socket: 足したノードの映像を、ここにつなぐ
     ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
+    ///   - link: この線の途中に挟む
     private func addMenu(
-        at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil
+        at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil,
+        into link: NodeLink? = nil
     ) -> NSMenu {
         let menu = NSMenu()
         // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
@@ -470,12 +528,13 @@ final class NodeCanvasView: NSView {
                 studio.document.updateGraph { graph in
                     if let from { graph.connect(from, to: InputSocket(node: id, index: 0)) }
                     if let socket { graph.connect(id, to: socket) }
+                    if let link { graph.insert(existing: id, into: link) }
                 }
             })
         }
 
         // ソースには入口がないので、線の先や途中には置けない
-        if from == nil, previous == nil {
+        if from == nil, previous == nil, link == nil {
             func addSource(_ title: String, to menu: NSMenu, _ new: Studio.NewSource) {
                 menu.addItem(ClosureMenuItem(title: title) { [studio] in studio.addSource(new, at: place, to: socket) })
             }
@@ -513,6 +572,14 @@ final class NodeCanvasView: NSView {
         func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureMenuItem(title: title, action: action)) }
         switch hit(point) {
         case nil: return addMenu(at: point)
+        case .link(let link):
+            studio.selectedLink = link
+            add("線を削除（X）") { [studio] in studio.removeSelection() }
+            let insert = NSMenuItem(title: "ここに挟む", action: nil, keyEquivalent: "")
+            // ノードの中央が線の上に来るようにする
+            insert.submenu = addMenu(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)
+            menu.addItem(insert)
+            return menu
         case .output(let node), .mute(let node), .shared(let node), .node(let node),
              .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _): id = node
         case .input(let socket), .entry(let socket): id = socket.node
@@ -556,7 +623,7 @@ final class NodeCanvasView: NSView {
             }
         }
         menu.addItem(.separator())
-        add("消す（X）") { [studio] in studio.removeSelectedNodes() }
+        add("削除（X）") { [studio] in studio.removeSelection() }
         return menu
     }
 }
