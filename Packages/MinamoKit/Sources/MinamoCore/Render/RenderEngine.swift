@@ -17,7 +17,7 @@ public final class RenderEngine: @unchecked Sendable {
 
     public enum SetupError: LocalizedError {
         case unavailable
-        public var errorDescription: String? { "このMacではMetalの描画を始められません" }
+        public var errorDescription: String? { "映像の描画を始められません。Macを再起動してから、もう一度開いてください。" }
     }
 
     public let filters: FilterLibrary

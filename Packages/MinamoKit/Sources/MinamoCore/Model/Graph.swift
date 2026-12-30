@@ -1,13 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// シーンの映像の作り方。ソース → フィルター → 重ねる → 出力 を、ノードと線で表す。
+/// シーンの映像の作り方。ソース → フィルター → レイヤー合成 → 出力 を、ノードと線で表す。
 ///
 /// どのノードも出口は 1 つで、線はつなぎ先のノードが `inputs` として持つ。
 public struct Graph: Codable, Equatable, Sendable {
     public private(set) var nodes: [Node]
 
-    /// 「重ねる」と「出力」がつながった、最初の状態
+    /// 「レイヤー合成」と「出力」がつながった、最初の状態
     public init() {
         let merge = Node(kind: .merge, x: 0, y: 0)
         var output = Node(kind: .output, x: 280, y: 0)
@@ -54,7 +54,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return source.kind != .output && !node.isSource && !isUsed(target, by: from)
     }
 
-    /// 「重ねる」には指定した位置に差し込む。ほかのノードでは、前の線と入れ替わる。
+    /// 「レイヤー合成」には指定した位置に差し込む。ほかのノードでは、前の線と入れ替わる。
     @discardableResult
     public mutating func connect(_ from: UUID, to socket: InputSocket) -> Bool {
         guard canConnect(from, to: socket.node), socket.index >= 0 else { return false }
@@ -119,7 +119,7 @@ public struct Graph: Codable, Equatable, Sendable {
         var copy = self
         if let old { copy.disconnect(old) }
         if var socket {
-            // 同じ「重ねる」の中で動かすと、外したぶん番号が詰まる
+            // 同じ「レイヤー合成」の中で動かすと、外したぶん番号が詰まる
             if let old, old.node == socket.node, self[old.node]?.kind == .merge, old.index < socket.index { socket.index -= 1 }
             guard copy.connect(from, to: socket) else { return false }
         }
@@ -164,7 +164,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return true
     }
 
-    /// ソースと、そのソースだけにかかっているフィルター。`merge` は、その先で「重ねる」に入るところ。
+    /// ソースと、そのソースだけにかかっているフィルター。`merge` は、その先で「レイヤー合成」に入るところ。
     func chain(from item: UUID) -> (nodes: [UUID], merge: InputSocket?) {
         let links = links
         var chain = [item]
@@ -188,7 +188,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return used
     }
 
-    /// 出力にいちばん近い「重ねる」。なければ出力の直前に作る。
+    /// 出力にいちばん近い「レイヤー合成」。なければ出力の直前に作る。
     mutating func mainMerge() -> UUID {
         var next = output?.mainInput
         while let id = next, let node = self[id] {
@@ -222,7 +222,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return result
     }
 
-    /// 「重ねる」の入力を上下に動かす。上ほど手前に映る。
+    /// 「レイヤー合成」の入力を上下に動かす。上ほど手前に映る。
     public mutating func moveInput(of merge: UUID, from: Int, to: Int) {
         update(merge) { node in
             guard node.kind == .merge, node.inputs.indices.contains(from), node.inputs.indices.contains(to) else { return }
@@ -230,9 +230,9 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// ソースの重なりの順を決めている「重ねる」の入力と、その「重ねる」の入力の数。
+    /// ソースの重なりの順を決めている「レイヤー合成」の入力と、その「レイヤー合成」の入力の数。
     ///
-    /// 「重ねる」が入れ子なら、いちばん内側のまとまりの中で動かす。順を変えようがなければ nil
+    /// 「レイヤー合成」が入れ子なら、いちばん内側のまとまりの中で動かす。順を変えようがなければ nil
     public func layer(of item: UUID) -> (socket: InputSocket, count: Int)? {
         var id = item
         while let socket = chain(from: id).merge, let count = self[socket.node]?.inputs.count {

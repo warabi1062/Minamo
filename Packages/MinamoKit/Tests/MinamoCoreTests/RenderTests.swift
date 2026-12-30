@@ -166,7 +166,7 @@ struct RenderTests {
         for (x, y) in [(150, 150), (190, 250), (310, 250)] { #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)") }
     }
 
-    @Test func 重ねるを通さず出力につないでも置いた場所に出る() throws {
+    @Test func レイヤー合成を通さず出力につないでも置いた場所に出る() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 0))
         let output = document.currentScene.graph.output!

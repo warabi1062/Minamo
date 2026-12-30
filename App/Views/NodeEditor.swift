@@ -61,14 +61,14 @@ struct NodeEditor: View {
                 Button(entry.name) { add { studio.insertNode(.filter(file: entry.id)) } }
             }
             if !studio.document.filters.isEmpty {
-                Menu("使っている設定を共有") {
+                Menu("既存のフィルターと設定を共有") {
                     ForEach(studio.document.filters) { filter in
                         Button(studio.filterTitle(filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
                     }
                 }
             }
         }
-        Section("合成") { Button("重ねる") { add { studio.insertNode(.merge) } } }
+        Section("合成") { Button("レイヤー合成") { add { studio.insertNode(.merge) } } }
         Divider()
         Button("フィルターを新しく作る…") { studio.createFilter() }
         Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
@@ -346,7 +346,7 @@ private struct NodeHelp: View {
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
         ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
-        ("ソースの名前をダブルクリック", "名前を変える"), ("重ねるの行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
+        ("ソースの名前をダブルクリック", "名前を変更"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),
         ("M", "オン・オフ"), ("X・Delete", "削除"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
     ]

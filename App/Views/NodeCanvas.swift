@@ -63,7 +63,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case shared(UUID)
         case lock(UUID)
         case name(UUID, CGRect)
-        /// 「重ねる」の、上下に動かせる入力の行
+        /// 「レイヤー合成」の、上下に動かせる入力の行
         case entry(InputSocket)
         case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
         case setting(UUID, NodeLayout.SourceSetting, CGRect)
@@ -389,7 +389,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             menu.addItem(item)
         }
         if menu.items.isEmpty {
-            menu.addItem(NSMenuItem(title: "Syphonで出力しているアプリがありません", action: nil, keyEquivalent: ""))
+            menu.addItem(NSMenuItem(title: "Syphonで出力しているアプリがありません。アプリ側の出力をオンにしてください", action: nil, keyEquivalent: ""))
         }
         return menu
     }
@@ -413,7 +413,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(
             title: "\(studio.document.users(ofFilter: filter))か所で同じ設定を使っています", action: nil, keyEquivalent: ""))
-        menu.addItem(ClosureMenuItem(title: "共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(node) })
+        menu.addItem(ClosureMenuItem(title: "設定の共有を解除") { [studio] in studio.document.makeFilterIndependent(node) })
         menu.popUp(positioning: nil, at: point, in: self)
     }
 
@@ -587,7 +587,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         for filter in studio.document.filters {
             addNode(studio.filterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
         }
-        addNode("重ねる", .merge, "merge", .merge)
+        addNode("レイヤー合成", .merge, "merge", .merge)
         return entries
     }
 
@@ -659,7 +659,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
         if let filter = node.filterID {
             if studio.document.users(ofFilter: filter) > 1 {
-                add("共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(id) }
+                add("設定の共有を解除") { [studio] in studio.document.makeFilterIndependent(id) }
             }
             if let entry = studio.document.filter(filter).flatMap({ studio.filterEntry($0.file) }) {
                 menu.addItem(.separator())

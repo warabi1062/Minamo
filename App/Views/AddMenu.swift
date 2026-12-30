@@ -11,7 +11,7 @@ struct AddEntry: Identifiable {
             case .source: "ソース"
             case .otherScenes: "ほかのシーンのソース"
             case .filter: "フィルター"
-            case .sharedFilter: "使っている設定を共有"
+            case .sharedFilter: "既存のフィルターと設定を共有"
             case .merge: "合成"
             }
         }

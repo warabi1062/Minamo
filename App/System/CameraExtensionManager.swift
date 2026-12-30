@@ -81,10 +81,10 @@ final class CameraExtensionManager: NSObject {
         else { return error.localizedDescription }
         switch code {
         case .unsupportedParentBundleLocation: return "「アプリケーション」フォルダに移してから、もう一度開いてください"
-        case .authorizationRequired, .requestCanceled: return "許可されませんでした"
+        case .authorizationRequired, .requestCanceled: return "許可されなかったので、中止しました。もう一度インストールし、確認の画面で許可してください"
         case .codeSignatureInvalid, .validationFailed, .missingEntitlement, .forbiddenBySystemPolicy:
-            return "拡張の署名を確認できませんでした（\(error.code)）"
-        case .extensionNotFound: return "アプリに拡張が入っていません"
+            return "\(AppInfo.name)の署名を確認できません。\(AppInfo.name)を入手し直してください（\(error.code)）"
+        case .extensionNotFound: return "\(AppInfo.name)の中身が欠けています。\(AppInfo.name)を入手し直してください"
         default: return "\(error.localizedDescription)（\(error.code)）"
         }
     }

@@ -59,7 +59,8 @@ struct NodeLayout {
             var rows: [Row] = [.output("映像")]
             if let entry {
                 if let error = entry.error {
-                    let state = entry.definition == nil ? "エラーがあるため、かかっていません" : "エラーがあるため、直前の版で動いています"
+                    let state = entry.definition == nil ? "エラーのため、このフィルターは効いていません。ファイルを直して保存すると、また効きます。"
+                        : "エラーのため、直す前の内容で動いています。ファイルを直して保存すると、反映されます。"
                     rows.append(.message("\(state)\n\n\(error)"))
                 }
             } else if let file = studio.document.filter(id)?.file, !studio.filterEntries.isEmpty {
@@ -121,7 +122,7 @@ struct NodeLayout {
         return CGRect(x: node.x + 24, y: node.y, width: lockFrame.minX - node.x - 24, height: Self.header)
     }
 
-    /// 「重ねる」の、その高さにある入力の番号。
+    /// 「レイヤー合成」の、その高さにある入力の番号。
     func inputIndex(atY y: CGFloat) -> Int {
         guard let first = rows.firstIndex(where: { if case .input = $0 { true } else { false } }) else { return 0 }
         let index = Int(((y - frame(ofRow: first).minY) / Self.row).rounded(.down))
@@ -151,7 +152,7 @@ extension Studio {
         switch node.kind {
         case .source(let item): document.source(item.sourceID)?.name ?? ""
         case .filter(let id): filterTitle(id)
-        case .merge: "重ねる"
+        case .merge: "レイヤー合成"
         case .output: "最終出力"
         }
     }
@@ -185,7 +186,7 @@ final class NodeEditorState {
     var selectionBox: CGRect?
     /// 離すと挟まる線
     var insertionTarget: NodeLink?
-    /// 上下に動かしている「重ねる」の入力
+    /// 上下に動かしている「レイヤー合成」の入力
     var movingInput: InputSocket?
 
     struct PendingLink {

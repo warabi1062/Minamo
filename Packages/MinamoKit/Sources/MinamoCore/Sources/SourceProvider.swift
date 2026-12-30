@@ -59,7 +59,7 @@ final class ColorProvider: SourceProvider {
         self.device = device
     }
 
-    var status: SourceStatus { texture == nil ? .failed("単色を用意できませんでした") : .ready }
+    var status: SourceStatus { texture == nil ? .failed("単色を表示できません。アプリを開き直してください") : .ready }
 
     func update(_ kind: SourceKind) -> Bool {
         guard case .color(let new) = kind else { return false }

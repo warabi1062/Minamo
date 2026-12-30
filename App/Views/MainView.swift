@@ -43,7 +43,7 @@ struct CameraNotice: View {
 
     @ViewBuilder private var button: some View {
         switch studio.cameraExtension.state {
-        case .notInstalled, .failed: Button("仮想カメラを入れる") { studio.cameraExtension.install() }
+        case .notInstalled, .failed: Button("仮想カメラをインストール") { studio.cameraExtension.install() }
         case .needsApproval: Button("システム設定を開く") { studio.cameraExtension.openSystemSettings() }
         case .installed where studio.needsRelaunch: Button("開き直す") { studio.relaunch() }
         default: EmptyView()
@@ -60,13 +60,13 @@ struct CameraNotice: View {
     private var message: String? {
         switch studio.cameraExtension.state {
         case .checking: return nil
-        case .notInstalled: return "仮想カメラがまだ入っていません"
-        case .installing: return "仮想カメラを入れています"
+        case .notInstalled: return "仮想カメラがまだインストールされていません"
+        case .installing: return "仮想カメラをインストールしています"
         case .needsApproval:
             return "システム設定の「一般」→「ログイン項目」→「機能拡張」で、\(AppInfo.name)の ⓘ を押してオンにしてください"
         case .removing: return "仮想カメラを削除しています"
         case .needsRestart: return "Macを再起動すると完了します"
-        case .failed(let reason): return "仮想カメラを入れられませんでした: \(reason)"
+        case .failed(let reason): return "仮想カメラをインストールできませんでした。\(reason)"
         case .installed:
             switch studio.cameraState {
             case .connected: return nil

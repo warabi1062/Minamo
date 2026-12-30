@@ -33,7 +33,7 @@ struct GraphTests {
         #expect(document == before)
     }
 
-    @Test func 重ねる順番を動かせる() {
+    @Test func 重なりの順番を動かせる() {
         var (document, a, b, c) = document()
         let merge = document.currentScene.graph.output!.mainInput!
         #expect(order(document) == [a, b, c])
@@ -55,7 +55,7 @@ struct GraphTests {
         #expect(order(document) == [front, a, b, c, back])
     }
 
-    @Test func 線を同じ重ねるの中で動かすと順番が変わる() {
+    @Test func 線を同じレイヤー合成の中で動かすと順番が変わる() {
         var (document, a, b, c) = document()
         let merge = document.currentScene.graph.output!.mainInput!
         document.updateGraph { $0.moveLink(from: a, at: socket(merge, 0), to: socket(merge, 3)) }
@@ -94,7 +94,7 @@ struct GraphTests {
         #expect(!graph.usedNodes.contains(second))
     }
 
-    @Test func 重ねるを線から外しても映像は残る() throws {
+    @Test func レイヤー合成を線から外しても映像は残る() throws {
         var document = Document()
         let a = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0))).id
         let b = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0))).id

@@ -56,7 +56,7 @@ final class Studio {
         case .locked:
             document = Document()
             canSave = false
-            notice = "設定を読み込めず、退避もできませんでした。元の設定を守るため、今回の変更は保存しません。"
+            notice = "設定を読み込めませんでした。元の設定を守るため、今回の変更は保存しません。Macを再起動してから、もう一度開いてください。"
         case .broken(let backup):
             document = Document()
             notice = "設定を読み込めなかったので、新しく始めました。元の設定は \(backup.lastPathComponent) に残してあります。"
@@ -151,7 +151,7 @@ final class Studio {
         do {
             try store.save(document)
         } catch {
-            notice = "設定を保存できませんでした: \(error.localizedDescription)"
+            notice = "設定を保存できませんでした。ディスクの空き容量を確かめてください。\n\n\(error.localizedDescription)"
         }
     }
 
@@ -199,7 +199,7 @@ final class Studio {
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
             Task { @MainActor in
                 if let error {
-                    self.notice = "開き直せませんでした: \(error.localizedDescription)"
+                    self.notice = "開き直せませんでした。\(AppInfo.name)を終了してから、もう一度開いてください。\n\n\(error.localizedDescription)"
                 } else {
                     NSApp.terminate(nil)
                 }
@@ -364,7 +364,7 @@ final class Studio {
         }
     }
 
-    /// フィルターと「重ねる」は素通しに、ソースは非表示にする。
+    /// フィルターと「レイヤー合成」は素通しに、ソースは非表示にする。
     func toggleMute(_ ids: Set<UUID>) {
         document.updateGraph { graph in
             for id in ids where graph[id]?.isSource == false { graph.update(id) { $0.isMuted.toggle() } }

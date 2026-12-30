@@ -116,9 +116,9 @@ public enum AlphaMode: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .premultiplied: "乗算済み（標準）"
-        case .straight: "乗算なし"
-        case .opaque: "透過を無視"
+        case .premultiplied: "標準"
+        case .straight: "縁が明るく浮くとき"
+        case .opaque: "透過しない"
         }
     }
 }
