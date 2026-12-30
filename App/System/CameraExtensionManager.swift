@@ -1,0 +1,127 @@
+import AppKit
+import MinamoShared
+import Observation
+import SystemExtensions
+
+/// Camera Extension のインストールと削除。
+@MainActor
+@Observable
+final class CameraExtensionManager: NSObject {
+    enum State: Equatable {
+        case checking
+        case notInstalled
+        case installing
+        case needsApproval
+        case installed
+        case removing
+        /// Mac の再起動が必要
+        case needsRestart
+        case failed(String)
+    }
+
+    private(set) var state = State.checking
+
+    @ObservationIgnored private var kinds: [ObjectIdentifier: Kind] = [:]
+
+    private enum Kind { case install, remove, check }
+
+    /// 今の状態を調べ、アプリに同梱した拡張のほうが新しければ入れ替える。
+    func refresh() {
+        submit(.propertiesRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .check)
+    }
+
+    func install() {
+        // 有効化できるのは「アプリケーション」に置いたアプリだけ
+        guard Bundle.main.bundlePath.hasPrefix("/Applications/") else {
+            state = .failed("「アプリケーション」フォルダに移してから、もう一度開いてください")
+            return
+        }
+        state = .installing
+        submit(.activationRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .install)
+    }
+
+    func remove() {
+        state = .removing
+        submit(.deactivationRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .remove)
+    }
+
+    func openSystemSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
+    }
+
+    private func submit(_ request: OSSystemExtensionRequest, _ kind: Kind) {
+        kinds[ObjectIdentifier(request)] = kind
+        request.delegate = self
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+
+    private static var bundledVersion: String? {
+        let url = Bundle.main.bundleURL
+            .appending(path: "Contents/Library/SystemExtensions/\(CameraIdentity.extensionBundleID).systemextension")
+        return Bundle(url: url)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    }
+
+    private static func message(for error: Error) -> String {
+        let error = error as NSError
+        guard error.domain == OSSystemExtensionErrorDomain, let code = OSSystemExtensionError.Code(rawValue: error.code)
+        else { return error.localizedDescription }
+        switch code {
+        case .unsupportedParentBundleLocation: return "「アプリケーション」フォルダに移してから、もう一度開いてください"
+        case .authorizationRequired, .requestCanceled: return "許可されませんでした"
+        case .codeSignatureInvalid, .validationFailed, .missingEntitlement, .forbiddenBySystemPolicy:
+            return "拡張の署名を確認できませんでした（\(error.code)）"
+        case .extensionNotFound: return "アプリに拡張が入っていません"
+        default: return "\(error.localizedDescription)（\(error.code)）"
+        }
+    }
+}
+
+extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
+    nonisolated func request(
+        _ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties,
+        withExtension ext: OSSystemExtensionProperties
+    ) -> OSSystemExtensionRequest.ReplacementAction { .replace }
+
+    nonisolated func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
+        MainActor.assumeIsolated { state = .needsApproval }
+    }
+
+    nonisolated func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        MainActor.assumeIsolated {
+            switch kinds.removeValue(forKey: ObjectIdentifier(request)) {
+            case .install: state = result == .willCompleteAfterReboot ? .needsRestart : .installed
+            case .remove: state = result == .willCompleteAfterReboot ? .needsRestart : .notInstalled
+            case .check, nil: break
+            }
+        }
+    }
+
+    nonisolated func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        MainActor.assumeIsolated {
+            let kind = kinds.removeValue(forKey: ObjectIdentifier(request))
+            // 調べられないのは、まだ入れていないときと同じ扱いにする
+            state = kind == .check ? .notInstalled : .failed(Self.message(for: error))
+        }
+    }
+
+    nonisolated func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
+        MainActor.assumeIsolated {
+            kinds[ObjectIdentifier(request)] = nil
+            // インストールの途中なら、その結果を待つ
+            guard state != .installing, state != .removing else { return }
+            let current = properties.filter { !$0.isUninstalling }
+            if current.contains(where: \.isAwaitingUserApproval) {
+                state = .needsApproval
+            } else if let enabled = current.first(where: \.isEnabled) {
+                if let bundled = Self.bundledVersion, bundled != enabled.bundleVersion,
+                   Bundle.main.bundlePath.hasPrefix("/Applications/") {
+                    install()
+                } else {
+                    state = .installed
+                }
+            } else {
+                state = .notInstalled
+            }
+        }
+    }
+}

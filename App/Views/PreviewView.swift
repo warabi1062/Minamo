@@ -1,0 +1,249 @@
+import AppKit
+import MinamoCore
+import SwiftUI
+
+/// 仮想カメラに出したものと同じフレームを表示し、その上でソースを動かす。
+///
+/// 選択枠はこの画面にだけ重ねて描くので、仮想カメラの映像には映り込まない。
+struct PreviewView: NSViewRepresentable {
+    let studio: Studio
+
+    func makeNSView(context: Context) -> PreviewCanvas { PreviewCanvas(studio: studio) }
+    func updateNSView(_ view: PreviewCanvas, context: Context) {}
+}
+
+@MainActor
+final class PreviewCanvas: NSView {
+    private static let handleSize: CGFloat = 9
+    private static let hitSize: CGFloat = 14
+    private static let snapDistance: CGFloat = 8
+
+    private let studio: Studio
+    private let video = CALayer()
+    private let outline = CAShapeLayer()
+    private let handles = CAShapeLayer()
+    private var refresh: CADisplayLink?
+    private var drag: Drag?
+
+    private struct Drag {
+        var item: SceneItem
+        var frame: CGRect
+        var size: CGSize
+        var start: CGPoint
+        /// nil なら移動
+        var handle: ResizeHandle?
+    }
+
+    init(studio: Studio) {
+        self.studio = studio
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
+        layer?.masksToBounds = true
+        video.backgroundColor = .black
+        video.contentsGravity = .resize
+        outline.fillColor = nil
+        outline.strokeColor = NSColor.systemRed.cgColor
+        outline.lineWidth = 1.5
+        handles.fillColor = NSColor.systemRed.cgColor
+        for sublayer in [video, outline, handles] {
+            sublayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "lineDashPattern": NSNull()]
+            layer?.addSublayer(sublayer)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("プレビュー")
+    }
+
+    required init?(coder: NSCoder) { fatalError("使わない") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refresh?.invalidate()
+        refresh = nil
+        guard window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(update))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        refresh = link
+    }
+
+    // MARK: 表示
+
+    /// 16:9 の映像を、余白を残して収める場所
+    private var videoFrame: CGRect {
+        let available = bounds.insetBy(dx: 16, dy: 16)
+        let canvas = PlacementEditing.canvas
+        let scale = max(min(available.width / canvas.width, available.height / canvas.height), 0.01)
+        let size = CGSize(width: canvas.width * scale, height: canvas.height * scale)
+        return CGRect(x: (bounds.midX - size.width / 2).rounded(), y: (bounds.midY - size.height / 2).rounded(),
+                      width: size.width, height: size.height)
+    }
+
+    private var scale: CGFloat { videoFrame.width / PlacementEditing.canvas.width }
+
+    @objc private func update() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        video.frame = videoFrame
+        if let buffer = studio.engine.latestFrame?.buffer {
+            video.contents = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
+        }
+        guard let item = studio.selectedItem, item.isVisible else {
+            outline.path = nil
+            handles.path = nil
+            return
+        }
+        let frame = toView(studio.frame(of: item))
+        outline.path = CGPath(rect: frame, transform: nil)
+        outline.lineDashPattern = item.isLocked ? [5, 4] : nil
+        let path = CGMutablePath()
+        if !item.isLocked {
+            for handle in ResizeHandle.allCases {
+                let point = handle.position(in: frame)
+                path.addRect(CGRect(x: point.x - Self.handleSize / 2, y: point.y - Self.handleSize / 2,
+                                    width: Self.handleSize, height: Self.handleSize))
+            }
+        }
+        handles.path = path
+    }
+
+    private func toView(_ rect: CGRect) -> CGRect {
+        CGRect(x: videoFrame.minX + rect.minX * scale, y: videoFrame.minY + rect.minY * scale,
+               width: rect.width * scale, height: rect.height * scale)
+    }
+
+    private func toCanvas(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: (point.x - videoFrame.minX) / scale, y: (point.y - videoFrame.minY) / scale)
+    }
+
+    // MARK: 操作
+
+    private func handle(at point: CGPoint) -> ResizeHandle? {
+        guard let item = studio.selectedItem, item.isVisible, !item.isLocked else { return nil }
+        let frame = toView(studio.frame(of: item))
+        return ResizeHandle.allCases
+            .map { (handle: $0, position: $0.position(in: frame)) }
+            .filter { abs($0.position.x - point.x) <= Self.hitSize / 2 && abs($0.position.y - point.y) <= Self.hitSize / 2 }
+            .min { hypot($0.position.x - point.x, $0.position.y - point.y) < hypot($1.position.x - point.x, $1.position.y - point.y) }?
+            .handle
+    }
+
+    /// 手前にあるソースを選ぶ。ロック中のものは、後ろのソースを触れるように素通りする。
+    private func item(at point: CGPoint) -> SceneItem? {
+        let location = toCanvas(point)
+        return studio.document.currentScene.items.first {
+            $0.isVisible && !$0.isLocked && studio.frame(of: $0).contains(location)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        if let handle = handle(at: point), let item = studio.selectedItem {
+            begin(item, at: point, handle: handle)
+            return
+        }
+        // 選択中のソースが別のソースに隠れていても、つかんだらそのまま動かせるようにする
+        if let selected = studio.selectedItem, selected.isVisible, !selected.isLocked,
+           studio.frame(of: selected).contains(toCanvas(point)), item(at: point)?.id == selected.id || event.modifierFlags.contains(.option) {
+            begin(selected, at: point, handle: nil)
+            return
+        }
+        let hit = item(at: point)
+        studio.selectedItemID = hit?.id
+        if let hit { begin(hit, at: point, handle: nil) }
+    }
+
+    private func begin(_ item: SceneItem, at point: CGPoint, handle: ResizeHandle?) {
+        drag = Drag(item: item, frame: studio.frame(of: item), size: studio.size(of: item.sourceID),
+                    start: toCanvas(point), handle: handle)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag else { return }
+        let location = toCanvas(convert(event.locationInWindow, from: nil))
+        let delta = CGSize(width: location.x - drag.start.x, height: location.y - drag.start.y)
+        // Command を押している間は吸着しない
+        let snap = event.modifierFlags.contains(.command) ? nil : SnapLines(
+            canvas: PlacementEditing.canvas,
+            others: studio.document.currentScene.items
+                .filter { $0.id != drag.item.id && $0.isVisible }.map(studio.frame(of:)))
+        let distance = Self.snapDistance / scale
+        let frame: CGRect
+        if let handle = drag.handle {
+            frame = PlacementEditing.resize(
+                drag.frame, handle: handle, by: delta, keepsAspect: !event.modifierFlags.contains(.shift),
+                snap: snap, distance: distance)
+        } else {
+            frame = PlacementEditing.move(drag.frame, by: delta, snap: snap, distance: distance)
+        }
+        studio.document.updateItem(drag.item.id) { $0.placement = Placement(frame: frame, size: drag.size) }
+    }
+
+    override func mouseUp(with event: NSEvent) { drag = nil }
+
+    /// 矢印キーで 1 ピクセル（Shift で 10 ピクセル）ずつ動かし、Delete で消す。
+    override func keyDown(with event: NSEvent) {
+        guard let item = studio.selectedItem else { return super.keyDown(with: event) }
+        let step: Double = event.modifierFlags.contains(.shift) ? 10 : 1
+        let offset: (Double, Double)
+        switch event.specialKey {
+        case .leftArrow: offset = (-step, 0)
+        case .rightArrow: offset = (step, 0)
+        case .upArrow: offset = (0, -step)
+        case .downArrow: offset = (0, step)
+        case .delete, .deleteForward:
+            studio.document.removeItem(item.id)
+            return
+        default: return super.keyDown(with: event)
+        }
+        guard !item.isLocked else { return }
+        studio.document.updateItem(item.id) {
+            $0.placement.x += offset.0
+            $0.placement.y += offset.1
+        }
+    }
+
+    // MARK: 右クリック
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        if let hit = item(at: point) { studio.selectedItemID = hit.id }
+        guard let item = studio.selectedItem else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, enabled: Bool = true, _ action: @escaping () -> Void) {
+            let entry = ClosureMenuItem(title: title, action: action)
+            entry.isEnabled = enabled
+            menu.addItem(entry)
+        }
+        add("画面に合わせる", enabled: !item.isLocked) { [studio] in studio.fitToScreen(item) }
+        add("中央に置く", enabled: !item.isLocked) { [studio] in studio.center(item) }
+        add("位置と大きさをリセット", enabled: !item.isLocked) { [studio] in studio.resetPlacement(item) }
+        menu.addItem(.separator())
+        add("複製") { [studio] in studio.duplicate(item) }
+        add(item.isLocked ? "ロックを解除" : "ロック") { [studio] in studio.document.updateItem(item.id) { $0.isLocked.toggle() } }
+        add("削除") { [studio] in studio.document.removeItem(item.id) }
+        return menu
+    }
+}
+
+private final class ClosureMenuItem: NSMenuItem {
+    private let closure: () -> Void
+
+    init(title: String, action: @escaping () -> Void) {
+        closure = action
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("使わない") }
+
+    @objc private func run() { closure() }
+}

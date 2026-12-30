@@ -1,0 +1,88 @@
+import AppKit
+import MinamoCore
+import SwiftUI
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var studio: Studio?
+    private var statusMenu: StatusMenu?
+    private var window: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if activateRunningInstance() { return }
+        do {
+            let studio = try Studio()
+            self.studio = studio
+            NSApp.mainMenu = MainMenu.make()
+            statusMenu = StatusMenu(studio: studio) { [weak self] in self?.showWindow() }
+            studio.start()
+            if !Self.launchedAtLogin { showWindow() }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "\(AppInfo.name)を起動できません"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// 2 つ起動すると、仮想カメラと設定ファイルを取り合ってしまう。
+    private func activateRunningInstance() -> Bool {
+        guard let identifier = Bundle.main.bundleIdentifier,
+              let other = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+                .first(where: { $0 != .current }) else { return false }
+        if let url = other.bundleURL { NSWorkspace.shared.open(url) }
+        NSApp.terminate(nil)
+        return true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) { studio?.stop() }
+
+    // MARK: 編集画面
+
+    func showWindow() {
+        guard let studio else { return }
+        // 画面を開いている間だけ Dock に出す
+        NSApp.setActivationPolicy(.regular)
+        if window == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1080, height: 820),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.title = AppInfo.name
+            window.isReleasedWhenClosed = false
+            window.contentMinSize = NSSize(width: 860, height: 620)
+            window.contentView = NSHostingView(rootView: MainView(studio: studio))
+            window.delegate = self
+            window.center()
+            window.setFrameAutosaveName("Main")
+            self.window = window
+        }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window?.contentView = nil
+        window = nil
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// ログイン時の自動起動なら、画面を開かずに常駐だけする。
+    private static var launchedAtLogin: Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        return event?.eventID == kAEOpenApplication
+            && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+}
+
+enum AppInfo {
+    /// Config/Shared.xcconfig で決めた表示名
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Minamo"
+}
