@@ -137,8 +137,10 @@ final class PreviewCanvas: NSView {
     /// 手前にあるソースを選ぶ。ロック中のものは、後ろのソースを触れるように素通りする。
     private func item(at point: CGPoint) -> SceneItem? {
         let location = toCanvas(point)
-        return studio.document.currentScene.items.first {
-            $0.isVisible && !$0.isLocked && studio.frame(of: $0).contains(location)
+        let scene = studio.document.currentScene
+        let used = scene.graph.usedNodes
+        return scene.items.first {
+            used.contains($0.id) && $0.isVisible && !$0.isLocked && studio.frame(of: $0).contains(location)
         }
     }
 
@@ -234,7 +236,7 @@ final class PreviewCanvas: NSView {
     }
 }
 
-private final class ClosureMenuItem: NSMenuItem {
+final class ClosureMenuItem: NSMenuItem {
     private let closure: () -> Void
 
     init(title: String, action: @escaping () -> Void) {

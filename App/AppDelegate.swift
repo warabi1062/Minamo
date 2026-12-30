@@ -53,11 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         if window == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 1080, height: 820),
+                contentRect: NSRect(x: 0, y: 0, width: 1180, height: 860),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             window.title = AppInfo.name
             window.isReleasedWhenClosed = false
-            window.contentMinSize = NSSize(width: 860, height: 620)
+            window.contentMinSize = NSSize(width: 900, height: 640)
             let content = NSHostingView(rootView: MainView(studio: studio))
             // 中身に合わせてウィンドウが勝手に伸び、画面からはみ出すのを防ぐ
             content.sizingOptions = []
@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { studio?.undoManager }
 
     func windowWillClose(_ notification: Notification) {
         window?.contentView = nil

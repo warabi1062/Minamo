@@ -1,0 +1,258 @@
+import MinamoCore
+import SwiftUI
+
+/// Blender と同じ考え方のノード編集。左から右へ映像が流れる。
+///
+/// ここでは描くだけで、マウスとキーの操作は `NodeCanvas` がまとめて受け取る。
+struct NodeEditor: View {
+    let studio: Studio
+    @State private var state = NodeEditorState()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            canvas
+        }
+    }
+
+    // MARK: 上の並び
+
+    private var toolbar: some View {
+        HStack(spacing: 4) {
+            Text("ノード").font(.headline).padding(.trailing, 6)
+            Menu { addMenu } label: { Label("追加", systemImage: "plus") }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("選択中のノードの後に挟みます。選んでいなければ、最終出力の直前に挟みます")
+            Spacer()
+            IconButton("plus.square.on.square", "複製（⇧D）") { studio.duplicateSelectedNodes(linked: false) }
+                .disabled(studio.selectedNodeIDs.isEmpty)
+            IconButton("link", "設定を共有して複製（⌥D）") { studio.duplicateSelectedNodes(linked: true) }
+                .disabled(studio.selectedNodeIDs.isEmpty)
+            IconButton("trash", "消す（X）") { studio.removeSelectedNodes() }
+                .disabled(studio.selectedNodeIDs.isEmpty)
+            Divider().frame(height: 16)
+            IconButton("rectangle.3.group", "整列") {
+                studio.arrangeNodes()
+                state.fit(studio.nodeLayouts)
+            }
+            IconButton("arrow.up.left.and.down.right.magnifyingglass", "全体を表示（Home）") { state.fit(studio.nodeLayouts) }
+        }
+        .padding(.horizontal, 10).frame(height: 32)
+    }
+
+    @ViewBuilder private var addMenu: some View {
+        ForEach(studio.filterEntries) { entry in
+            Button(entry.name) { studio.insertNode(.filter(file: entry.id)) }
+        }
+        Button("重ねる") { studio.insertNode(.merge) }
+        if !studio.document.filters.isEmpty {
+            Menu("使っている設定を共有") {
+                ForEach(studio.document.filters) { filter in
+                    Button(studio.document.title(ofFilter: filter.id)) { studio.insertNode(.sharedFilter(filter.id)) }
+                }
+            }
+        }
+        Divider()
+        Button("フィルターを新しく作る…") { studio.createFilter() }
+        Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
+    }
+
+    // MARK: ノードと線
+
+    private var canvas: some View {
+        let layouts = studio.nodeLayouts
+        let graph = studio.document.currentScene.graph
+        let used = graph.usedNodes
+        return ZStack(alignment: .topLeading) {
+            Canvas { context, size in
+                drawGrid(context, size)
+                drawLinks(context, layouts, graph, used)
+            }
+            ForEach(layouts, id: \.node.id) { layout in
+                let origin = state.toView(layout.frame.origin)
+                NodeView(studio: studio, layout: layout, zoom: state.zoom, isUsed: used.contains(layout.node.id))
+                    .offset(x: origin.x, y: origin.y)
+            }
+            Canvas { context, _ in drawOverlay(context, layouts) }.allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .underPageBackgroundColor))
+        .clipped()
+        .overlay { NodeCanvas(studio: studio, state: state) }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            let isFirst = state.size == .zero
+            state.size = size
+            if isFirst { state.fit(studio.nodeLayouts) }
+        }
+        .onChange(of: studio.document.currentSceneID) { state.fit(studio.nodeLayouts) }
+        // フィルターの読み込みが終わるとノードの高さが決まる
+        .onChange(of: studio.filterEntries.isEmpty) { state.fit(studio.nodeLayouts) }
+    }
+
+    private func drawGrid(_ context: GraphicsContext, _ size: CGSize) {
+        let step = 40 * state.zoom * (state.zoom < 0.5 ? 2 : 1)
+        var path = Path()
+        for x in stride(from: state.offset.x.truncatingRemainder(dividingBy: step), to: size.width, by: step) {
+            for y in stride(from: state.offset.y.truncatingRemainder(dividingBy: step), to: size.height, by: step) {
+                path.addRect(CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5))
+            }
+        }
+        context.fill(path, with: .color(.primary.opacity(0.16)))
+    }
+
+    private func drawLinks(_ context: GraphicsContext, _ layouts: [NodeLayout], _ graph: Graph, _ used: Set<UUID>) {
+        let layouts = Dictionary(uniqueKeysWithValues: layouts.map { ($0.node.id, $0) })
+        for link in graph.links {
+            // 引き直している線は、マウスの先に描く
+            if let pending = state.pending, pending.from != nil, pending.socket == link.to { continue }
+            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index)
+            else { continue }
+            let path = LinkCurve(start: state.toView(start), end: state.toView(end)).path
+            let isTarget = state.insertionTarget == link
+            let color: Color = isTarget ? .accentColor : .primary.opacity(used.contains(link.to.node) ? 0.6 : 0.25)
+            context.stroke(path, with: .color(color), lineWidth: (isTarget ? 4 : 2) * max(state.zoom, 0.5))
+        }
+    }
+
+    private func drawOverlay(_ context: GraphicsContext, _ layouts: [NodeLayout]) {
+        if let pending = state.pending {
+            let end = state.toView(pending.end)
+            func point(_ id: UUID?) -> NodeLayout? { layouts.first { $0.node.id == id } }
+            let curve = if let from = pending.from {
+                point(from)?.outputSocket.map { LinkCurve(start: state.toView($0), end: end) }
+            } else {
+                pending.socket.flatMap { point($0.node)?.inputSocket($0.index) }.map { LinkCurve(start: end, end: state.toView($0)) }
+            }
+            if let curve { context.stroke(curve.path, with: .color(.accentColor), lineWidth: 2.5) }
+        }
+        if let box = state.selectionBox {
+            let path = Path(state.toView(box))
+            context.fill(path, with: .color(.accentColor.opacity(0.12)))
+            context.stroke(path, with: .color(.accentColor), lineWidth: 1)
+        }
+    }
+}
+
+/// ノード 1 つの見た目。
+private struct NodeView: View {
+    let studio: Studio
+    let layout: NodeLayout
+    let zoom: CGFloat
+    let isUsed: Bool
+
+    private var node: Node { layout.node }
+    private var isSelected: Bool { studio.selectedNodeIDs.contains(node.id) }
+    private var isOff: Bool { node.item.map { !$0.isVisible } ?? node.isMuted }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ForEach(Array(layout.rows.enumerated()), id: \.offset) { row($0.element).frame(height: NodeLayout.row * zoom) }
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11 * zoom))
+        .frame(width: NodeLayout.width * zoom, height: layout.height * zoom)
+        .background(Color(nsColor: .controlBackgroundColor))
+        // 下のノードが透けて読みにくくならないように、透明にはせず色を薄くする
+        .overlay { Color(nsColor: .controlBackgroundColor).opacity(isUsed && !isOff ? 0 : 0.5) }
+        .clipShape(.rect(cornerRadius: 7 * zoom))
+        .overlay {
+            RoundedRectangle(cornerRadius: 7 * zoom)
+                .strokeBorder(isSelected ? Color.accentColor : .primary.opacity(0.2), lineWidth: isSelected ? 2 : 1)
+        }
+        .overlay(alignment: .topLeading) { sockets }
+        .shadow(color: .black.opacity(0.25), radius: 4 * zoom, y: 2 * zoom)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(studio.title(of: node))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var header: some View {
+        HStack(spacing: 5 * zoom) {
+            Image(systemName: symbol)
+            Text(studio.title(of: node)).fontWeight(.semibold).lineLimit(1)
+            Spacer(minLength: 0)
+            if let id = node.filterID {
+                let users = studio.document.users(ofFilter: id)
+                if users > 1 { Label("\(users)", systemImage: "link").labelStyle(.titleAndIcon).font(.system(size: 10 * zoom)) }
+            }
+            if node.kind != .output {
+                Image(systemName: isOff ? "eye.slash" : "eye").frame(width: (NodeLayout.muteWidth - 10) * zoom)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8 * zoom)
+        .frame(height: NodeLayout.header * zoom)
+        .background(color)
+    }
+
+    private var symbol: String {
+        switch node.kind {
+        case .source(let item): studio.document.source(item.sourceID)?.kind.symbolName ?? "photo"
+        case .filter: "camera.filters"
+        case .merge: "square.3.layers.3d"
+        case .output: "video"
+        }
+    }
+
+    private var color: Color {
+        switch node.kind {
+        case .source: Color(red: 0.16, green: 0.45, blue: 0.42)
+        case .filter: Color(red: 0.36, green: 0.31, blue: 0.58)
+        case .merge: Color(red: 0.27, green: 0.38, blue: 0.55)
+        case .output: Color(red: 0.55, green: 0.25, blue: 0.27)
+        }
+    }
+
+    @ViewBuilder private func row(_ row: NodeLayout.Row) -> some View {
+        switch row {
+        case .output(let label):
+            Text(label).foregroundStyle(.secondary).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12 * zoom)
+        case .error(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
+        case .parameter(let parameter): valueBar(parameter)
+        case .input(_, let label):
+            Text(label).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
+        }
+    }
+
+    /// Blender と同じ、横にドラッグして変える値。
+    private func valueBar(_ parameter: FilterDefinition.Parameter) -> some View {
+        let value = parameter.value(in: node.filterID.flatMap { studio.document.filter($0) }?.values ?? [:])
+        let ratio = (value - parameter.minimum) / (parameter.maximum - parameter.minimum)
+        return HStack(spacing: 4 * zoom) {
+            Text(parameter.label).lineLimit(1)
+            Spacer(minLength: 0)
+            Text(value, format: parameter.format).monospacedDigit()
+        }
+        .padding(.horizontal, 7 * zoom)
+        .frame(maxHeight: .infinity)
+        .background(alignment: .leading) {
+            GeometryReader { Color.accentColor.opacity(0.4).frame(width: $0.size.width * ratio) }
+        }
+        .background(.primary.opacity(0.08))
+        .clipShape(.rect(cornerRadius: 4 * zoom))
+        .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
+    }
+
+    private var sockets: some View {
+        ZStack(alignment: .topLeading) {
+            if let point = layout.outputSocket { dot(point, isFilled: true) }
+            ForEach(layout.inputSockets, id: \.socket) { socket, point in
+                dot(point, isFilled: node.inputs.indices.contains(socket.index) && node.inputs[socket.index] != nil)
+            }
+        }
+    }
+
+    private func dot(_ point: CGPoint, isFilled: Bool) -> some View {
+        let size = 11 * zoom
+        return Circle().fill(isFilled ? Color.yellow : Color(nsColor: .controlBackgroundColor))
+            .overlay { Circle().strokeBorder(isFilled ? .black.opacity(0.5) : Color.yellow, lineWidth: 1.5 * zoom) }
+            .frame(width: size, height: size)
+            .offset(x: (point.x - node.x) * zoom - size / 2, y: (point.y - node.y) * zoom - size / 2)
+    }
+}

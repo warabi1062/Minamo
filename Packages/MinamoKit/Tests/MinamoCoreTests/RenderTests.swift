@@ -76,7 +76,7 @@ struct RenderTests {
         document.updateItem(front.id) { $0.isVisible = false }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
         document.updateItem(front.id) { $0.isVisible = true }
-        document.scenes[0].items.swapAt(0, 1)
+        document.updateGraph { [items = document.currentScene.items] in $0.move(items[1].id, inFrontOf: items[0].id) }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
@@ -87,31 +87,103 @@ struct RenderTests {
         #expect(try draw(try engine(), document)[50, 50] == Pixel(r: 255, g: 255, b: 255))
     }
 
-    @Test func フィルターは上から順にかかる() throws {
-        let engine = try engine(filters: [
-            "半分.metal": "float4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb *= 0.5; return c; }",
-            "足す.metal": "// @param amount \"量\" 0 1 0.2\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb += amount; return c; }",
-        ])
+    private let half = "float4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb *= 0.5; return c; }"
+    private let add = "// @param amount \"量\" 0 1 0.2\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb += amount; return c; }"
+
+    @Test func フィルターはつないだ順にかかる() throws {
+        let engine = try engine(filters: ["半分.metal": half, "足す.metal": add])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(0.4, 0.4, 0.4))
-        document.updateSource(item.sourceID) { $0.filters = [FilterInstance(file: "半分.metal"), FilterInstance(file: "足す.metal")] }
+        let first = document.addFilter("半分.metal", after: item.id)
+        let second = document.addFilter("足す.metal", after: first.id)
         // 0.4 / 2 + 0.2 = 0.4
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 102, g: 102, b: 102)))
-        document.updateSource(item.sourceID) { $0.filters.reverse() }
-        // (0.4 + 0.2) / 2 = 0.3
-        #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 77, g: 77, b: 77)))
-        document.updateSource(item.sourceID) { $0.filters[0].values["amount"] = 0.6 }
-        #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 128, g: 128, b: 128)))
-        document.updateSource(item.sourceID) { $0.filters[0].isEnabled = false }
+        document.updateFilter(second.filterID!) { $0.values["amount"] = 0.6 }
+        #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
+        document.updateGraph { $0.update(second.id) { $0.isMuted = true } }
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
+    }
+
+    @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
+        let engine = try engine(filters: ["足す.metal": add])
+        var document = Document()
+        let a = document.addSource(name: "a", kind: color(0.2, 0.2, 0.2))
+        let b = document.addSource(name: "b", kind: color(0.4, 0.4, 0.4), placement: Placement(x: 200))
+        let filter = document.addFilter("足す.metal", after: a.id)
+        let copy = document.duplicateNodes([filter.id], linked: true).first!
+        document.updateGraph { graph in
+            graph.moveLink(from: copy, at: nil, to: graph.links.first { $0.from == b.id }!.to)
+            graph.links.filter { $0.from == b.id }.forEach { graph.disconnect($0.to) }
+            graph.moveLink(from: b.id, at: nil, to: InputSocket(node: copy, index: 0))
+        }
+        #expect(document.users(ofFilter: filter.filterID!) == 2)
+        document.updateFilter(filter.filterID!) { $0.values["amount"] = 0.4 }
+        var image = try draw(engine, document)
+        #expect(image[50, 50].isClose(to: Pixel(r: 153, g: 153, b: 153)))
+        #expect(image[250, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
+
+        document.makeFilterIndependent(copy)
+        document.updateFilter(filter.filterID!) { $0.values["amount"] = 0 }
+        image = try draw(engine, document)
+        #expect(image[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
+        #expect(image[250, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
+    }
+
+    @Test func まとめてからかけた影は全体の輪郭に1つだけ付く() throws {
+        var document = Document()
+        document.addSource(name: "背景", kind: color(1, 1, 1, width: 1920, height: 1080))
+        let a = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
+        let b = document.addSource(name: "b", kind: color(0, 0, 1), placement: Placement(x: 400, y: 300))
+        let group = document.addMerge()
+        document.updateGraph { graph in
+            for id in [a.id, b.id] {
+                graph.moveLink(from: id, at: graph.links.first { $0.from == id }!.to, to: InputSocket(node: group.id, index: 0))
+            }
+            let main = graph.output!.mainInput!
+            graph.connect(group.id, to: InputSocket(node: main, index: 0))
+        }
+        let shadow = document.addFilter("影.metal", after: group.id)
+        document.updateFilter(shadow.filterID!) { $0.values = ["offsetX": 30, "offsetY": 30, "blur": 0, "opacity": 1] }
+        let image = try draw(try engine(), document)
+        #expect(image[395, 350] == Pixel(r: 255, g: 0, b: 0))
+        #expect(image[405, 350] == Pixel(r: 0, g: 0, b: 255))
+        #expect(image[415, 415].isClose(to: Pixel(r: 0, g: 0, b: 0)))
+        #expect(image[315, 415].isClose(to: Pixel(r: 255, g: 255, b: 255)))
+    }
+
+    @Test func マスクは画面で重なって見える位置で切り抜く() throws {
+        var document = Document()
+        let a = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 100, y: 100, scaleX: 4, scaleY: 4))
+        let shape = document.addSource(name: "形", kind: color(1, 1, 1), placement: Placement(x: 200, y: 200))
+        let mask = document.addFilter("マスク.metal", after: a.id)
+        document.updateGraph { graph in graph.links.filter { $0.from == shape.id }.forEach { graph.disconnect($0.to) } }
+        let engine = try engine()
+        #expect(try draw(engine, document)[150, 150] == Pixel(r: 255, g: 0, b: 0), "つなぐまでは素通し")
+
+        document.updateGraph { $0.connect(shape.id, to: InputSocket(node: mask.id, index: 1)) }
+        let image = try draw(engine, document)
+        #expect(image[250, 250] == Pixel(r: 255, g: 0, b: 0))
+        for (x, y) in [(150, 150), (190, 250), (310, 250)] { #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)") }
+    }
+
+    @Test func 重ねるを通さず出力につないでも置いた場所に出る() throws {
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 0))
+        let output = document.currentScene.graph.output!
+        document.updateGraph { $0.connect(item.id, to: InputSocket(node: output.id, index: 0)) }
+        let engine = try engine()
+        let image = try draw(engine, document)
+        #expect(image[350, 50] == Pixel(r: 255, g: 0, b: 0))
+        #expect(image[50, 50] == Pixel(r: 0, g: 0, b: 0))
+        document.updateGraph { $0.disconnect(InputSocket(node: output.id, index: 0)) }
+        #expect(try draw(engine, document)[350, 50] == Pixel(r: 0, g: 0, b: 0))
     }
 
     @Test func 縁取りはソースの端で切れず元の絵はずれない() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
-        var outline = FilterInstance(file: "縁取り.metal")
-        outline.values = ["width": 20, "red": 0, "green": 1, "blue": 0]
-        document.updateSource(item.sourceID) { $0.filters = [outline] }
+        let outline = document.addFilter("縁取り.metal", after: item.id)
+        document.updateFilter(outline.filterID!) { $0.values = ["width": 20, "red": 0, "green": 1, "blue": 0] }
         let image = try draw(try engine(), document)
         #expect(image[350, 350] == Pixel(r: 255, g: 0, b: 0))
         #expect(image[301, 350].isClose(to: Pixel(r: 255, g: 0, b: 0)))
@@ -121,13 +193,15 @@ struct RenderTests {
         #expect(image[275, 350] == Pixel(r: 0, g: 0, b: 0))
     }
 
-    @Test func シーンのフィルターは合成後の全体にかかり大きさは変わらない() throws {
+    @Test func 重ねた後のフィルターは全体にかかり大きさは変わらない() throws {
         let engine = try engine(filters: [
             "反転.metal": "// @padding 50\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb = 1.0 - c.rgb; return c; }",
         ])
         var document = Document()
         document.addSource(name: "a", kind: color(1, 0, 0))
-        document.scenes[0].filters = [FilterInstance(file: "反転.metal")]
+        document.addSource(name: "背景", kind: color(0, 0, 0, width: 1920, height: 1080))
+        document.updateGraph { [items = document.currentScene.items] in $0.move(items[0].id, behind: items[1].id) }
+        document.addFilter("反転.metal", after: document.currentScene.graph.output!.id)
         let image = try draw(engine, document)
         #expect(image[50, 50] == Pixel(r: 0, g: 255, b: 255))
         #expect(image[99, 99] == Pixel(r: 0, g: 255, b: 255))
@@ -138,7 +212,7 @@ struct RenderTests {
     @Test func ないフィルターは飛ばす() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0))
-        document.updateSource(item.sourceID) { $0.filters = [FilterInstance(file: "ない.metal")] }
+        document.addFilter("ない.metal", after: item.id)
         #expect(try draw(try engine(), document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 

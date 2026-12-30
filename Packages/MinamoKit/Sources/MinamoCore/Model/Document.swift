@@ -2,12 +2,13 @@ import Foundation
 
 /// 保存される設定のすべて。
 ///
-/// ソースの中身とフィルターは全シーンで共有し、配置（`SceneItem`）はシーンごとに持つ。
+/// ソースの中身とフィルターの設定は全シーンで共有できる。配置とつなぎ方（`Graph`）はシーンごとに持つ。
 public struct Document: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public var version = Document.currentVersion
     public var sources: [Source] = []
+    public var filters: [FilterInstance] = []
     public var scenes: [Scene]
     public var currentSceneID: UUID
 
@@ -24,22 +25,33 @@ public struct Document: Codable, Equatable, Sendable {
     }
 
     public func source(_ id: UUID) -> Source? { sources.first { $0.id == id } }
+    public func filter(_ id: UUID) -> FilterInstance? { filters.first { $0.id == id } }
 
     /// 読み込んだ設定の参照切れを直す。シーンが 1 つもなければ初期状態に戻す。
     public mutating func repair() {
         if scenes.isEmpty { self = Document() }
-        let known = Set(sources.map(\.id))
+        let sourceIDs = Set(sources.map(\.id))
+        let filterIDs = Set(filters.map(\.id))
         for index in scenes.indices {
-            scenes[index].items.removeAll { !known.contains($0.sourceID) }
+            scenes[index].graph.repair { node in
+                switch node.kind {
+                case .source(let item): item.id == node.id && sourceIDs.contains(item.sourceID)
+                case .filter(let id): filterIDs.contains(id)
+                case .merge, .output: true
+                }
+            }
         }
         if !scenes.contains(where: { $0.id == currentSceneID }) { currentSceneID = scenes[0].id }
-        removeUnusedSources()
+        removeUnused()
     }
 
-    /// どのシーンにも置かれていないソースを消す。
-    public mutating func removeUnusedSources() {
-        let used = Set(scenes.flatMap { $0.items.map(\.sourceID) })
-        sources.removeAll { !used.contains($0.id) }
+    /// どのシーンにも置かれていないソースと、フィルターの設定を消す。
+    public mutating func removeUnused() {
+        let nodes = scenes.flatMap(\.graph.nodes)
+        let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID })
+        let filterIDs = Set(nodes.compactMap(\.filterID))
+        sources.removeAll { !sourceIDs.contains($0.id) }
+        filters.removeAll { !filterIDs.contains($0.id) }
     }
 }
 
@@ -47,7 +59,6 @@ public struct Source: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     public var name: String
     public var kind: SourceKind
-    public var filters: [FilterInstance] = []
 
     public init(name: String, kind: SourceKind) {
         self.name = name
@@ -134,11 +145,11 @@ public struct ColorSettings: Codable, Equatable, Sendable {
     }
 }
 
+/// フィルターの設定。複数のノードから使うと、値が連動する。
 public struct FilterInstance: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     /// フィルターのファイル名（拡張子を含む）
     public var file: String
-    public var isEnabled = true
     /// 動かした設定値。項目が一時的に消えても値は残し、同じ名前の項目が戻れば引き継ぐ。
     public var values: [String: Double] = [:]
 
@@ -148,12 +159,13 @@ public struct FilterInstance: Codable, Equatable, Identifiable, Sendable {
 public struct Scene: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     public var name: String
-    /// 先頭が最前面（一覧の上が手前）
-    public var items: [SceneItem] = []
-    public var filters: [FilterInstance] = []
+    public var graph = Graph()
     public var hotKey: HotKey?
 
     public init(name: String) { self.name = name }
+
+    /// 先頭が最前面（一覧の上が手前）
+    public var items: [SceneItem] { graph.items }
 }
 
 public struct SceneItem: Codable, Equatable, Identifiable, Sendable {

@@ -1,7 +1,7 @@
 import MinamoCore
 import SwiftUI
 
-/// OBS と同じく、上にプレビュー、下に操作欄を並べる。
+/// 上に OBS と同じ一覧とプレビュー、下に Blender と同じノード編集を並べる。
 struct MainView: View {
     @Bindable var studio: Studio
 
@@ -9,17 +9,25 @@ struct MainView: View {
         VStack(spacing: 0) {
             CameraBar(studio: studio)
             Divider()
-            PreviewView(studio: studio)
-                .frame(minHeight: 240)
-            Divider()
-            HStack(spacing: 0) {
-                SceneList(studio: studio).frame(width: 210)
-                Divider()
-                SourceList(studio: studio).frame(width: 270)
-                Divider()
-                Inspector(studio: studio)
+            VSplitView {
+                HStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        SceneList(studio: studio).frame(height: 150)
+                        Divider()
+                        SourceList(studio: studio)
+                    }
+                    .frame(width: 260)
+                    Divider()
+                    PreviewView(studio: studio)
+                }
+                .frame(minHeight: 280, idealHeight: 420)
+                HStack(spacing: 0) {
+                    NodeEditor(studio: studio)
+                    Divider()
+                    Inspector(studio: studio).frame(width: 290)
+                }
+                .frame(minHeight: 220, idealHeight: 380)
             }
-            .frame(height: 320)
         }
         .alert("お知らせ", isPresented: .init(get: { studio.notice != nil }, set: { if !$0 { studio.notice = nil } })) {
             Button("OK") {}

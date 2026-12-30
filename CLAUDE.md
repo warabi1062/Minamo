@@ -18,7 +18,7 @@ Mac 用の仮想カメラアプリ。Swift のアプリと Camera Extension（Co
 - 開発中も Developer ID で署名して公証する。SIP は無効にしない
 - プロビジョニングプロファイルや証明書はコミットしない
 - 表示名は `Config/Shared.xcconfig` の `MINAMO_DISPLAY_NAME` だけで定義する
-- 操作に迷ったら OBS に合わせる
+- 操作に迷ったら、ソース・シーン・プレビューは OBS に、ノード編集は Blender に合わせる
 - フィルターの書式（`docs/filters.md`）を変えると自作フィルターが壊れるので、互換性に注意する
 
 ## コマンド

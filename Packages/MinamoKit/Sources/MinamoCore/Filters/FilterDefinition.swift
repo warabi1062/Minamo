@@ -26,6 +26,21 @@ public struct FilterDefinition: Equatable, Sendable {
         }
     }
 
+    /// 2 本目以降の入力。フィルターの中では `in.名前(uv)` で色を読む
+    public struct Input: Equatable, Identifiable, Sendable {
+        public var name: String
+        public var label: String
+
+        public var id: String { name }
+
+        public init(name: String, label: String) {
+            self.name = name
+            self.label = label
+        }
+    }
+
+    public static let maximumInputs = 4
+
     public enum Padding: Equatable, Sendable {
         case pixels(Double)
         /// 指定した `@param` の値と同じだけ広げる
@@ -36,6 +51,7 @@ public struct FilterDefinition: Equatable, Sendable {
     public static let maximumPadding = 256
 
     public var parameters: [Parameter] = []
+    public var inputs: [Input] = []
     public var padding: Padding = .pixels(0)
 
     public init() {}
@@ -71,6 +87,15 @@ public struct FilterDefinition: Equatable, Sendable {
                     throw ParseError(line: line, message: "@param \(parameter.name) が2回書かれています")
                 }
                 definition.parameters.append(parameter)
+            } else if let rest = directive("@input", in: body) {
+                let input = try parseInput(rest, line: line)
+                if definition.inputs.contains(where: { $0.name == input.name }) {
+                    throw ParseError(line: line, message: "@input \(input.name) が2回書かれています")
+                }
+                guard definition.inputs.count < maximumInputs else {
+                    throw ParseError(line: line, message: "@input は\(maximumInputs)つまでです")
+                }
+                definition.inputs.append(input)
             } else if let rest = directive("@padding", in: body) {
                 let word = rest.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
                 if let pixels = Double(word), pixels.isFinite, pixels >= 0 {
@@ -102,13 +127,7 @@ public struct FilterDefinition: Equatable, Sendable {
         guard let match = text.wholeMatch(of: /(\S+)\s+"([^"]*)"\s+(\S+)\s+(\S+)\s+(\S+)/) else {
             throw ParseError(line: line, message: usage)
         }
-        let name = String(match.1)
-        guard isIdentifier(name) else {
-            throw ParseError(line: line, message: "\(name) は名前に使えません。英字で始まる英数字と _ だけにしてください")
-        }
-        guard !reservedNames.contains(name) else {
-            throw ParseError(line: line, message: "\(name) は予約されているので、別の名前にしてください")
-        }
+        let name = try checkedName(match.1, line: line)
         guard let minimum = Double(match.3), let maximum = Double(match.4), let value = Double(match.5),
               minimum.isFinite, maximum.isFinite, value.isFinite else {
             throw ParseError(line: line, message: usage)
@@ -122,7 +141,31 @@ public struct FilterDefinition: Equatable, Sendable {
         return Parameter(name: name, label: String(match.2), minimum: minimum, maximum: maximum, defaultValue: value)
     }
 
-    private static let reservedNames: Set<String> = ["filter", "uv", "in", "float", "int", "half", "bool", "return"]
+    private static func parseInput(_ text: String, line: Int) throws -> Input {
+        guard let match = text.wholeMatch(of: /(\S+)\s+"([^"]*)"/) else {
+            throw ParseError(line: line, message: #"@input は「@input 名前 "ラベル"」の形で書いてください"#)
+        }
+        let name = try checkedName(match.1, line: line)
+        guard !["source", "size", "time"].contains(name) else {
+            throw ParseError(line: line, message: "\(name) は予約されているので、別の名前にしてください")
+        }
+        return Input(name: name, label: String(match.2))
+    }
+
+    private static func checkedName(_ text: Substring, line: Int) throws -> String {
+        let name = String(text)
+        guard isIdentifier(name) else {
+            throw ParseError(line: line, message: "\(name) は名前に使えません。英字で始まる英数字と _ だけにしてください")
+        }
+        guard !reservedNames.contains(name) else {
+            throw ParseError(line: line, message: "\(name) は予約されているので、別の名前にしてください")
+        }
+        return name
+    }
+
+    private static let reservedNames: Set<String> = [
+        "filter", "uv", "in", "float", "int", "half", "bool", "return",
+    ]
 
     private static func isIdentifier(_ text: String) -> Bool {
         text.wholeMatch(of: /[A-Za-z][A-Za-z0-9_]*/) != nil

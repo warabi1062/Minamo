@@ -12,8 +12,14 @@ final class Studio {
         didSet { if document != oldValue { documentChanged(from: oldValue) } }
     }
 
+    /// ノード編集で選択中のノード。ソース一覧とプレビューの選択も、ここから決まる
+    var selectedNodeIDs: Set<UUID> = []
+
     /// 選択中の、シーン上のソース
-    var selectedItemID: UUID?
+    var selectedItemID: UUID? {
+        get { selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { document.currentScene.graph[$0]?.item?.id } : nil }
+        set { selectedNodeIDs = newValue.map { [$0] } ?? [] }
+    }
 
     private(set) var frameInfo = RenderEngine.FrameInfo()
     private(set) var cameraState = CameraSink.State.disconnected
@@ -59,6 +65,11 @@ final class Studio {
         let sink = sink
         engine.start { sink.send($0) }
         cameraExtension.refresh()
+        undoManager.levelsOfUndo = 100
+        pressMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.pressCount += 1 }
+            return event
+        }
 
         hotKeys.onPress = { [weak self] id in self?.selectScene(id) }
         updateHotKeys()
@@ -82,9 +93,9 @@ final class Studio {
 
     private func documentChanged(from old: Document) {
         engine.setDocument(document)
-        if let selectedItemID, !document.currentScene.items.contains(where: { $0.id == selectedItemID }) {
-            self.selectedItemID = nil
-        }
+        registerUndo(old)
+        let remaining = selectedNodeIDs.intersection(document.currentScene.graph.nodes.map(\.id))
+        if remaining != selectedNodeIDs { selectedNodeIDs = remaining }
         if document.scenes.map(\.hotKey) != old.scenes.map(\.hotKey) || document.scenes.map(\.id) != old.scenes.map(\.id) {
             updateHotKeys()
         }
@@ -94,6 +105,38 @@ final class Studio {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
             self?.save()
+        }
+    }
+
+    // MARK: 取り消し
+
+    @ObservationIgnored let undoManager = UndoManager()
+    @ObservationIgnored private var pressCount = 0
+    @ObservationIgnored private var recordedPress = -1
+    @ObservationIgnored private var pressMonitor: Any?
+
+    private func registerUndo(_ old: Document) {
+        // シーンの切り替えは編集ではないので、取り消しの対象にしない
+        var sameScene = old
+        sameScene.currentSceneID = document.currentSceneID
+        guard sameScene != document else { return }
+
+        if !undoManager.isUndoing, !undoManager.isRedoing {
+            // 1 回のドラッグの間の変更は、まとめて 1 回で取り消せるようにする
+            switch NSApp.currentEvent?.type {
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+                if recordedPress == pressCount { return }
+                recordedPress = pressCount
+            default: break
+            }
+        }
+        undoManager.registerUndo(withTarget: self) { studio in
+            MainActor.assumeIsolated {
+                var restored = old
+                let current = studio.document.currentSceneID
+                if restored.scenes.contains(where: { $0.id == current }) { restored.currentSceneID = current }
+                studio.document = restored
+            }
         }
     }
 
@@ -197,6 +240,51 @@ final class Studio {
         document.updateItem(item.id) { $0.placement = Placement() }
     }
 
+    // MARK: ノードの操作
+
+    /// 足すノードの種類
+    enum NewNode {
+        case filter(file: String)
+        case sharedFilter(UUID)
+        case merge
+    }
+
+    /// 選択中のノードのすぐ後に挟む。選んでいなければ、最終出力の直前に挟む。
+    func insertNode(_ new: NewNode) {
+        let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first : nil
+        addNode(new, after: selected ?? document.currentScene.graph.output?.id)
+    }
+
+    @discardableResult
+    func addNode(_ new: NewNode, after previous: UUID? = nil, at point: CGPoint = .zero) -> UUID {
+        let node = switch new {
+        case .filter(let file): document.addFilter(file, after: previous, x: point.x, y: point.y)
+        case .sharedFilter(let id): document.addFilter(sharing: id, after: previous, x: point.x, y: point.y)
+        case .merge: document.addMerge(after: previous, x: point.x, y: point.y)
+        }
+        selectedNodeIDs = [node.id]
+        return node.id
+    }
+
+    func duplicateSelectedNodes(linked: Bool) {
+        let copies = document.duplicateNodes(selectedNodeIDs, linked: linked)
+        if !copies.isEmpty { selectedNodeIDs = copies }
+    }
+
+    func removeSelectedNodes() { document.removeNodes(selectedNodeIDs) }
+
+    /// フィルターと「重ねる」は素通しに、ソースは非表示にする。
+    func toggleMute(_ ids: Set<UUID>) {
+        document.updateGraph { graph in
+            for id in ids where graph[id]?.isSource == false { graph.update(id) { $0.isMuted.toggle() } }
+        }
+        for id in ids { document.updateItem(id) { $0.isVisible.toggle() } }
+    }
+
+    func arrangeNodes() {
+        document.updateGraph { graph in graph.arrange { NodeLayout($0, studio: self).height } }
+    }
+
     // MARK: シーンの操作
 
     func selectScene(_ id: UUID) {
@@ -229,6 +317,8 @@ final class Studio {
 
     // MARK: フィルター
 
+    func filterEntry(_ file: String) -> FilterLibrary.Entry? { filterEntries.first { $0.id == file } }
+
     func perform(_ work: () throws -> Void) {
         do { try work() } catch { notice = error.localizedDescription }
     }
@@ -240,6 +330,8 @@ final class Studio {
     func copyFilterForEditing(_ entry: FilterLibrary.Entry) {
         perform { NSWorkspace.shared.open(try engine.filters.copyForEditing(entry)) }
     }
+
+    func openFilter(_ entry: FilterLibrary.Entry) { NSWorkspace.shared.open(entry.url) }
 
     func openFilterFolder() { NSWorkspace.shared.open(engine.filters.userFolder) }
 

@@ -27,6 +27,8 @@ struct FilterDefinitionTests {
         "\n// @param uv \"A\" 0 1 0",
         "\n// @param a \"A\" 1 0 0",
         "\n// @param a \"A\" 0 1 2",
+        "\n// @input a",
+        "\n// @input source \"A\"",
         "\n// @padding ???",
         "\n// @padding nothing",
     ])
@@ -56,6 +58,15 @@ struct FilterCompilerTests {
         float helper(float x) { return x * strength; }
         float4 filter(float2 uv, Input in) { return in.source(uv) * helper(in.time) + in.size.x * 0.0; }
         """)
+    }
+
+    @Test func 入力を増やせる() throws {
+        let filter = try compiler.compile("""
+        // @input mask "マスク"
+        // @input other "もう1枚"
+        float4 filter(float2 uv, Input in) { return in.source(uv) * in.mask(uv).a + in.other(uv); }
+        """)
+        #expect(filter.definition.inputs.map(\.label) == ["マスク", "もう1枚"])
     }
 
     @Test func コンパイルエラーは元のファイルの行番号で知らせる() {
@@ -92,7 +103,7 @@ struct FilterLibraryTests {
     @Test func 同梱の見本はすべて使える() {
         let library = FilterLibrary(device: device, userFolder: folder)
         library.reloadAndWait()
-        #expect(Set(library.entries.map(\.name)) == ["色調補正", "縁取り", "ビネット"])
+        #expect(Set(library.entries.map(\.name)) == ["色調補正", "縁取り", "ビネット", "影", "マスク"])
         for entry in library.entries {
             #expect(entry.error == nil, "\(entry.name)")
             #expect(entry.definition?.parameters.isEmpty == false)
@@ -143,7 +154,7 @@ struct FilterLibraryTests {
         #expect(first != second)
         _ = try library.createNew()
         library.reloadAndWait()
-        #expect(library.entries.count == 6)
+        #expect(library.entries.count == 8)
         #expect(library.entries.allSatisfy { $0.error == nil })
     }
 

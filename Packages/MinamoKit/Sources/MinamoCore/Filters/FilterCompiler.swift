@@ -51,8 +51,22 @@ public struct FilterCompiler: Sendable {
         let members = definition.parameters.map { "    float \($0.name);" }.joined(separator: "\n")
         let assignments = definition.parameters.enumerated()
             .map { "    minamo.\($1.name) = parameters[\($0)];" }.joined(separator: "\n")
+        let inputs = definition.inputs.enumerated()
+        let inputMembers = inputs.map { """
+                texture2d<float> minamo_input\($0);
+                float4 \($1.name)(float2 uv) const { return minamo_sample(minamo_input\($0), uv); }
+            """ }.joined(separator: "\n")
+        let inputArguments = inputs.map { ",\n    texture2d<float> input\($0.offset) [[texture(\($0.offset + 1))]]" }.joined()
+        let inputValues = inputs.map { ", input\($0.offset)" }.joined()
         return """
         \(ShaderSource.common)
+
+        static float4 minamo_sample(texture2d<float> texture, float2 uv) {
+            constexpr sampler linearSampler(filter::linear, address::clamp_to_zero);
+            float4 c = texture.sample(linearSampler, uv, level(0));
+            if (c.a <= 0.0) { return float4(0.0); }
+            return float4(minamo_encode(c.rgb / c.a), c.a);
+        }
 
         struct Input {
             texture2d<float> minamo_texture;
@@ -63,12 +77,8 @@ public struct FilterCompiler: Sendable {
 
             /// ソースの色。色もアルファも 0〜1 で、色にアルファは掛かっていない。
             /// 範囲の外は透明になる。
-            float4 source(float2 uv) const {
-                constexpr sampler linearSampler(filter::linear, address::clamp_to_zero);
-                float4 c = minamo_texture.sample(linearSampler, uv, level(0));
-                if (c.a <= 0.0) { return float4(0.0); }
-                return float4(minamo_encode(c.rgb / c.a), c.a);
-            }
+            float4 source(float2 uv) const { return minamo_sample(minamo_texture, uv); }
+        \(inputMembers)
         };
 
         struct MinamoFilter {
@@ -83,8 +93,8 @@ public struct FilterCompiler: Sendable {
         fragment float4 minamo_fragment(MinamoVertex vertexOut [[stage_in]],
                                         constant MinamoUniforms &uniforms [[buffer(0)]],
                                         constant float *parameters [[buffer(1)]],
-                                        texture2d<float> texture [[texture(0)]]) {
-            Input input = { texture, uniforms.size, uniforms.time };
+                                        texture2d<float> texture [[texture(0)]]\(inputArguments)) {
+            Input input = { texture, uniforms.size, uniforms.time\(inputValues) };
             MinamoFilter minamo;
         \(assignments)
             float2 uv = (vertexOut.position.xy - uniforms.padding) / uniforms.size;

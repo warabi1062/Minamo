@@ -22,12 +22,26 @@ struct DocumentTests {
     @Test func 複製したソースは別々に設定できる() throws {
         var document = Document()
         let item = document.addSource(name: "A", kind: red)
-        document.updateSource(item.sourceID) { $0.filters = [FilterInstance(file: "a.metal")] }
+        let filter = document.addFilter("a.metal", after: item.id)
         let copy = try unwrap(document.duplicateItem(item.id))
-        document.updateSource(copy.sourceID) { $0.filters[0].isEnabled = false }
-        #expect(document.source(item.sourceID)?.filters[0].isEnabled == true)
-        #expect(document.source(copy.sourceID)?.filters[0].isEnabled == false)
-        #expect(document.source(item.sourceID)?.filters[0].id != document.source(copy.sourceID)?.filters[0].id)
+        #expect(document.currentScene.items.map(\.id) == [copy.id, item.id])
+        #expect(document.source(copy.sourceID)?.name == "A 2")
+
+        let copied = try #require(document.currentScene.graph.nodes.first { $0.inputs == [copy.id] })
+        #expect(copied.filterID != nil && copied.filterID != filter.filterID)
+        #expect(document.filters.count == 2)
+    }
+
+    @Test func ソースを消すとそのソースだけのフィルターも消える() {
+        var document = Document()
+        let a = document.addSource(name: "A", kind: red)
+        document.addSource(name: "B", kind: red)
+        document.addFilter("a.metal", after: a.id)
+        document.addFilter("全体.metal", after: document.currentScene.graph.output!.id)
+        document.removeItem(a.id)
+        #expect(document.filters.map(\.file) == ["全体.metal"])
+        #expect(document.currentScene.items.count == 1)
+        #expect(document.currentScene.graph.nodes.count == 4)
     }
 
     @Test func ソースは全シーンで共有され配置はシーンごと() throws {
@@ -83,6 +97,9 @@ struct DocumentTests {
         document.addSource(name: "背景", kind: .image(ImageSettings(path: "/a.png")))
         document.updateItem(item.id) { $0.isLocked = true; $0.placement = Placement(x: 1, y: 2, scaleX: 3, scaleY: 4) }
         document.scenes[0].hotKey = HotKey(keyCode: 1, modifiers: 2, label: "x")
+        let filter = document.addFilter("a.metal", after: item.id)
+        document.updateFilter(filter.filterID!) { $0.values["x"] = 0.5 }
+        document.duplicateNodes([filter.id], linked: true)
         try store.save(document)
         #expect(store.load() == .loaded(document))
     }

@@ -14,7 +14,7 @@ struct SourceList: View {
                         row(item, source).tag(item.id).contextMenu { menu(for: item) }
                     }
                 }
-                .onMove { studio.document.scenes[studio.document.currentSceneIndex].items.move(fromOffsets: $0, toOffset: $1) }
+                .onMove(perform: move)
             }
             .listStyle(.plain)
             .overlay {
@@ -43,6 +43,10 @@ struct SourceList: View {
             }
             .opacity(item.isVisible ? 1 : 0.45)
             Spacer(minLength: 4)
+            if !studio.document.currentScene.graph.usedNodes.contains(item.id) {
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").foregroundStyle(.secondary)
+                    .help("出力につながっていません").accessibilityLabel("出力につながっていません")
+            }
             if let status = studio.frameInfo.statuses[source.id], let message = status.message {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange).help(message)
                     .accessibilityLabel(message)
@@ -94,16 +98,34 @@ struct SourceList: View {
         Button("削除", role: .destructive) { studio.document.removeItem(item.id) }
     }
 
-    private var selectedIndex: Int? {
-        studio.document.currentScene.items.firstIndex { $0.id == studio.selectedItemID }
+    /// 選択中のソースと、`offset` だけ離れた隣のソース。
+    private func neighbor(by offset: Int) -> (item: UUID, other: UUID)? {
+        let items = studio.document.currentScene.items
+        guard let index = items.firstIndex(where: { $0.id == studio.selectedItemID }),
+              items.indices.contains(index + offset) else { return nil }
+        return (items[index].id, items[index + offset].id)
     }
 
     private func canMove(by offset: Int) -> Bool {
-        selectedIndex.map { studio.document.currentScene.items.indices.contains($0 + offset) } ?? false
+        neighbor(by: offset).map { studio.document.currentScene.graph.canReorder($0.item, $0.other) } ?? false
     }
 
     private func move(by offset: Int) {
-        guard canMove(by: offset), let index = selectedIndex else { return }
-        studio.document.scenes[studio.document.currentSceneIndex].items.swapAt(index, index + offset)
+        guard let (item, other) = neighbor(by: offset) else { return }
+        studio.document.updateGraph {
+            if offset < 0 { $0.move(item, inFrontOf: other) } else { $0.move(item, behind: other) }
+        }
+    }
+
+    private func move(from offsets: IndexSet, to destination: Int) {
+        let items = studio.document.currentScene.items
+        guard let index = offsets.first, destination != index, destination != index + 1 else { return }
+        studio.document.updateGraph {
+            if destination > index {
+                $0.move(items[index].id, behind: items[destination - 1].id)
+            } else {
+                $0.move(items[index].id, inFrontOf: items[destination].id)
+            }
+        }
     }
 }
