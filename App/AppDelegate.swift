@@ -58,7 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = AppInfo.name
             window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 860, height: 620)
-            window.contentView = NSHostingView(rootView: MainView(studio: studio))
+            let content = NSHostingView(rootView: MainView(studio: studio))
+            // 中身に合わせてウィンドウが勝手に伸び、画面からはみ出すのを防ぐ
+            content.sizingOptions = []
+            window.contentView = content
             window.delegate = self
             window.center()
             window.setFrameAutosaveName("Main")

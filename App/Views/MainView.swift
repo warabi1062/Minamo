@@ -117,15 +117,14 @@ struct Dock<Content: View, Actions: View>: View {
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            HStack(spacing: 12) { actions }
-                .buttonStyle(.borderless)
+            HStack(spacing: 4) { actions }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).frame(height: 30)
+                .padding(.horizontal, 7).frame(height: 30)
         }
     }
 }
 
-/// ダブルクリックかメニューから名前を変えられる文字。
+/// メニューから名前を変えられる文字。
 struct EditableName: View {
     let name: String
     @Binding var isEditing: Bool
@@ -151,5 +150,25 @@ struct EditableName: View {
         let trimmed = draft.trimmingCharacters(in: .whitespaces)
         if !trimmed.isEmpty { onCommit(trimmed) }
         isEditing = false
+    }
+}
+
+/// 欄の下に並べる、アイコンだけのボタン。「−」のような細い絵でも押しやすいように、範囲を広く取る。
+struct IconButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    init(_ symbol: String, _ label: String, action: @escaping () -> Void) {
+        self.symbol = symbol
+        self.label = label
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 22, height: 22).contentShape(.rect)
+        }
+        .buttonStyle(.borderless).help(label).accessibilityLabel(label)
     }
 }

@@ -23,16 +23,15 @@ struct SourceList: View {
                 }
             }
         } actions: {
-            Menu { addMenu } label: { Image(systemName: "plus") }
+            Menu { addMenu } label: { Image(systemName: "plus").frame(width: 22, height: 22).contentShape(.rect) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .help("ソースを追加").accessibilityLabel("ソースを追加")
-            Button { if let id = studio.selectedItemID { studio.document.removeItem(id) } } label: { Image(systemName: "minus") }
+            IconButton("minus", "ソースを削除") { if let id = studio.selectedItemID { studio.document.removeItem(id) } }
                 .disabled(studio.selectedItem == nil)
-                .help("ソースを削除").accessibilityLabel("ソースを削除")
-            Button { move(by: -1) } label: { Image(systemName: "chevron.up") }
-                .disabled(!canMove(by: -1)).help("手前へ").accessibilityLabel("手前へ")
-            Button { move(by: 1) } label: { Image(systemName: "chevron.down") }
-                .disabled(!canMove(by: 1)).help("後ろへ").accessibilityLabel("後ろへ")
+            IconButton("chevron.up", "手前へ") { move(by: -1) }
+                .disabled(!canMove(by: -1))
+            IconButton("chevron.down", "後ろへ") { move(by: 1) }
+                .disabled(!canMove(by: 1))
         }
     }
 
@@ -58,7 +57,7 @@ struct SourceList: View {
     }
 
     private func toggle(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(width: 18) }
+        Button(action: action) { Image(systemName: symbol).frame(width: 18, height: 18).contentShape(.rect) }
             .buttonStyle(.borderless).help(label).accessibilityLabel(label)
     }
 

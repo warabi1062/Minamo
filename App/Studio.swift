@@ -219,7 +219,11 @@ final class Studio {
         return nil
     }
 
+    /// 設定中に、ほかのシーンのキーを押しても切り替わらず、重複を知らせられるようにする
+    @ObservationIgnored var isSettingHotKey = false { didSet { updateHotKeys() } }
+
     private func updateHotKeys() {
+        guard !isSettingHotKey else { return hotKeys.register([]) }
         hotKeys.register(document.scenes.compactMap { scene in scene.hotKey.map { (scene.id, $0) } })
     }
 

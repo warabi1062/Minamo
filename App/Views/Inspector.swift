@@ -12,6 +12,8 @@ struct Inspector: View {
         if let item = studio.selectedItem, let source = studio.document.source(item.sourceID) {
             VStack(spacing: 0) {
                 header(source.name) {
+                    Button("シーン全体へ") { studio.selectedItemID = nil }
+                        .controlSize(.small).help("選択を外し、シーン全体のフィルターを開く")
                     Picker("", selection: $tab) {
                         Text("フィルター").tag(Tab.filters)
                         Text("設定").tag(Tab.settings)
@@ -156,19 +158,19 @@ struct FilterPanel: View {
                     if filters.isEmpty { Text("フィルターなし").font(.callout).foregroundStyle(.secondary) }
                 }
                 Divider()
-                HStack(spacing: 12) {
-                    Menu { addMenu } label: { Image(systemName: "plus") }
+                HStack(spacing: 4) {
+                    Menu { addMenu } label: { Image(systemName: "plus").frame(width: 22, height: 22).contentShape(.rect) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .help("フィルターを追加").accessibilityLabel("フィルターを追加")
-                    Button { remove(selection) } label: { Image(systemName: "minus") }
-                        .disabled(selected == nil).help("フィルターを外す").accessibilityLabel("フィルターを外す")
-                    Button { move(by: -1) } label: { Image(systemName: "chevron.up") }
-                        .disabled(!canMove(by: -1)).help("先にかける").accessibilityLabel("先にかける")
-                    Button { move(by: 1) } label: { Image(systemName: "chevron.down") }
-                        .disabled(!canMove(by: 1)).help("後にかける").accessibilityLabel("後にかける")
+                    IconButton("minus", "フィルターを外す") { remove(selection) }
+                        .disabled(selected == nil)
+                    IconButton("chevron.up", "先にかける") { move(by: -1) }
+                        .disabled(!canMove(by: -1))
+                    IconButton("chevron.down", "後にかける") { move(by: 1) }
+                        .disabled(!canMove(by: 1))
                     Spacer()
                 }
-                .buttonStyle(.borderless).padding(.horizontal, 12).frame(height: 30)
+                .padding(.horizontal, 7).frame(height: 30)
             }
             .frame(width: 200)
             Divider()

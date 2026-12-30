@@ -29,13 +29,10 @@ struct SceneList: View {
             }
             .listStyle(.plain)
         } actions: {
-            Button { studio.document.addScene() } label: { Image(systemName: "plus") }
-                .help("シーンを追加").accessibilityLabel("シーンを追加")
-            Button { removing = studio.document.currentScene } label: { Image(systemName: "minus") }
+            IconButton("plus", "シーンを追加") { studio.document.addScene() }
+            IconButton("minus", "シーンを削除") { removing = studio.document.currentScene }
                 .disabled(studio.document.scenes.count < 2)
-                .help("シーンを削除").accessibilityLabel("シーンを削除")
-            Button { _ = studio.document.duplicateScene(studio.document.currentSceneID) } label: { Image(systemName: "plus.square.on.square") }
-                .help("シーンを複製").accessibilityLabel("シーンを複製")
+            IconButton("plus.square.on.square", "シーンを複製") { _ = studio.document.duplicateScene(studio.document.currentSceneID) }
         }
         .sheet(item: $settingHotKey) { HotKeySheet(studio: studio, scene: $0) }
         .confirmationDialog(
@@ -93,6 +90,7 @@ struct HotKeySheet: View {
         }
         .padding(20).frame(width: 380)
         .onAppear {
+            studio.isSettingHotKey = true
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 // Return と Esc は、画面を閉じる操作として残す
                 let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -108,6 +106,9 @@ struct HotKeySheet: View {
                 return nil
             }
         }
-        .onDisappear { monitor.map(NSEvent.removeMonitor) }
+        .onDisappear {
+            monitor.map(NSEvent.removeMonitor)
+            studio.isSettingHotKey = false
+        }
     }
 }
