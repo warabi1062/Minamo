@@ -43,7 +43,6 @@ final class PreviewCanvas: NSView {
         self.studio = studio
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.underPageBackgroundColor.cgColor
         layer?.masksToBounds = true
         video.backgroundColor = .black
         video.contentsGravity = .resize
@@ -55,6 +54,7 @@ final class PreviewCanvas: NSView {
             sublayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "lineDashPattern": NSNull()]
             layer?.addSublayer(sublayer)
         }
+        registerForDraggedTypes([.fileURL])
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel("プレビュー")
@@ -65,6 +65,11 @@ final class PreviewCanvas: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    /// 外観が変わったときにも呼ばれる。
+    override func updateLayer() { layer?.backgroundColor = Theme.canvas.cgColor }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -224,6 +229,16 @@ final class PreviewCanvas: NSView {
         }
     }
 
+    // MARK: 画像を落とす
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { sender.imageURLs.isEmpty ? [] : .copy }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = sender.imageURLs
+        studio.addImages(urls, centeredAt: toCanvas(convert(sender.draggingLocation, from: nil)))
+        return !urls.isEmpty
+    }
+
     // MARK: 右クリック
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -241,7 +256,7 @@ final class PreviewCanvas: NSView {
 }
 
 extension NSMenu {
-    /// ソースの位置とロックの操作。プレビューとノードの右クリックで共通に使う。
+    /// ソースの位置と重なりの順、ロックの操作。プレビューとノードの右クリックで共通に使う。
     @MainActor
     func addPlacementItems(for item: SceneItem, studio: Studio) {
         let moves = [
@@ -253,7 +268,29 @@ extension NSMenu {
             move.isEnabled = !item.isLocked
             addItem(move)
         }
+        let layer = studio.document.currentScene.graph.layer(of: item.id)
+        let order = NSMenu()
+        order.autoenablesItems = false
+        for move in LayerMove.allCases {
+            let entry = ClosureMenuItem(title: move.label) { studio.document.moveItem(item.id, move) }
+            entry.isEnabled = layer.map { move.target(from: $0.socket.index, count: $0.count) != $0.socket.index } ?? false
+            order.addItem(entry)
+        }
+        let holder = NSMenuItem(title: "重なりの順", action: nil, keyEquivalent: "")
+        holder.submenu = order
+        addItem(holder)
         addItem(ClosureMenuItem(title: item.isLocked ? "ロックを解除" : "ロック") { studio.toggleLock(item.id) })
+    }
+}
+
+private extension LayerMove {
+    var label: String {
+        switch self {
+        case .front: "最前面へ"
+        case .forward: "前へ"
+        case .backward: "後ろへ"
+        case .back: "最背面へ"
+        }
     }
 }
 

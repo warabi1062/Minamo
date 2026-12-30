@@ -24,7 +24,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             let entry = add("\(scene.name)", #selector(selectScene), to: menu)
             entry.representedObject = scene.id
             entry.state = scene.id == studio.document.currentSceneID ? .on : .off
-            if let key = scene.hotKey { entry.badge = NSMenuItemBadge(string: key.label) }
         }
         menu.addItem(.separator())
         if studio.cameraState != .connected {

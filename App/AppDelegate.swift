@@ -6,17 +6,21 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var studio: Studio?
     private var statusMenu: StatusMenu?
+    private let viewMenu = ViewMenu()
+    private var sceneMenu: SceneMenu?
     private var cameraMenu: CameraMenu?
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !waitForPreviousInstance(), activateRunningInstance() { return }
+        AppAppearance.current.apply()
         do {
             let studio = try Studio()
             self.studio = studio
-            let cameraMenu = CameraMenu(studio: studio)
+            let sceneMenu = SceneMenu(studio: studio), cameraMenu = CameraMenu(studio: studio)
+            self.sceneMenu = sceneMenu
             self.cameraMenu = cameraMenu
-            NSApp.mainMenu = MainMenu.make(camera: cameraMenu.menu)
+            NSApp.mainMenu = MainMenu.make(view: viewMenu.menu, scene: sceneMenu.menu, camera: cameraMenu.menu)
             statusMenu = StatusMenu(studio: studio) { [weak self] in self?.showWindow() }
             studio.start()
             if !Self.launchedAtLogin { showWindow() }
@@ -86,9 +90,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.center()
             window.setFrameAutosaveName("Main")
             self.window = window
+            showSceneName()
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// 今編集しているシーンの名前を、タイトルバーに出し続ける。
+    private func showSceneName() {
+        guard let studio, let window else { return }
+        window.subtitle = withObservationTracking { studio.document.currentScene.name } onChange: { [weak self, weak window] in
+            Task { @MainActor in
+                guard let self, let window, window === self.window else { return }
+                self.showSceneName()
+            }
+        }
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { studio?.undoManager }

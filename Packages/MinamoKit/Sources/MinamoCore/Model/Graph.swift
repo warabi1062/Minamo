@@ -1,13 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// シーンの映像の作り方。ソース → フィルター → 重ねる → 出力 を、ノードと線で表す。
+/// シーンの映像の作り方。ソース → フィルター → レイヤー合成 → 出力 を、ノードと線で表す。
 ///
 /// どのノードも出口は 1 つで、線はつなぎ先のノードが `inputs` として持つ。
 public struct Graph: Codable, Equatable, Sendable {
     public private(set) var nodes: [Node]
 
-    /// 「重ねる」と「出力」がつながった、最初の状態
+    /// 「レイヤー合成」と「出力」がつながった、最初の状態
     public init() {
         let merge = Node(kind: .merge, x: 0, y: 0)
         var output = Node(kind: .output, x: 280, y: 0)
@@ -54,7 +54,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return source.kind != .output && !node.isSource && !isUsed(target, by: from)
     }
 
-    /// 「重ねる」には指定した位置に差し込む。ほかのノードでは、前の線と入れ替わる。
+    /// 「レイヤー合成」には指定した位置に差し込む。ほかのノードでは、前の線と入れ替わる。
     @discardableResult
     public mutating func connect(_ from: UUID, to socket: InputSocket) -> Bool {
         guard canConnect(from, to: socket.node), socket.index >= 0 else { return false }
@@ -76,6 +76,38 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
+    /// `id` の出口から出ている線を、すべて外す。
+    public mutating func disconnectAll(from id: UUID) {
+        for index in nodes.indices {
+            if nodes[index].kind == .merge {
+                nodes[index].inputs.removeAll { $0 == id }
+            } else {
+                nodes[index].inputs = nodes[index].inputs.map { $0 == id ? nil : $0 }
+            }
+        }
+    }
+
+    /// ノードを線から外す。前後はつなぎ直し、外したノードどうしの線は残す。
+    public mutating func detach(_ ids: Set<UUID>) {
+        let ids = ids.filter { self[$0].map { $0.kind != .output } ?? false }
+        let old = self
+        // 外すノードを飛ばして、その手前にある映像を探す
+        func upstream(_ id: UUID) -> [UUID] {
+            guard ids.contains(id), let node = old[id] else { return [id] }
+            let inputs = node.kind == .merge ? node.inputs : [node.mainInput]
+            return inputs.compactMap { $0 }.flatMap(upstream)
+        }
+        for index in nodes.indices {
+            let isDetached = ids.contains(nodes[index].id)
+            nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
+                let isMerge = nodes[index].kind == .merge
+                guard let input, ids.contains(input) != isDetached else { return [input] }
+                if isDetached { return isMerge ? [] : [nil] }
+                return isMerge ? upstream(input) : [upstream(input).first]
+            }
+        }
+    }
+
     /// 線の端をつかんで離したときの動き。
     /// - Parameters:
     ///   - old: つかむ前につながっていたところ。新しく引いた線なら nil
@@ -87,7 +119,7 @@ public struct Graph: Codable, Equatable, Sendable {
         var copy = self
         if let old { copy.disconnect(old) }
         if var socket {
-            // 同じ「重ねる」の中で動かすと、外したぶん番号が詰まる
+            // 同じ「レイヤー合成」の中で動かすと、外したぶん番号が詰まる
             if let old, old.node == socket.node, self[old.node]?.kind == .merge, old.index < socket.index { socket.index -= 1 }
             guard copy.connect(from, to: socket) else { return false }
         }
@@ -132,7 +164,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return true
     }
 
-    /// ソースと、そのソースだけにかかっているフィルター。`merge` は、その先で「重ねる」に入るところ。
+    /// ソースと、そのソースだけにかかっているフィルター。`merge` は、その先で「レイヤー合成」に入るところ。
     func chain(from item: UUID) -> (nodes: [UUID], merge: InputSocket?) {
         let links = links
         var chain = [item]
@@ -156,7 +188,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return used
     }
 
-    /// 出力にいちばん近い「重ねる」。なければ出力の直前に作る。
+    /// 出力にいちばん近い「レイヤー合成」。なければ出力の直前に作る。
     mutating func mainMerge() -> UUID {
         var next = output?.mainInput
         while let id = next, let node = self[id] {
@@ -190,12 +222,24 @@ public struct Graph: Codable, Equatable, Sendable {
         return result
     }
 
-    /// 「重ねる」の入力を上下に動かす。上ほど手前に映る。
+    /// 「レイヤー合成」の入力を上下に動かす。上ほど手前に映る。
     public mutating func moveInput(of merge: UUID, from: Int, to: Int) {
         update(merge) { node in
             guard node.kind == .merge, node.inputs.indices.contains(from), node.inputs.indices.contains(to) else { return }
             node.inputs.insert(node.inputs.remove(at: from), at: to)
         }
+    }
+
+    /// ソースの重なりの順を決めている「レイヤー合成」の入力と、その「レイヤー合成」の入力の数。
+    ///
+    /// 「レイヤー合成」が入れ子なら、いちばん内側のまとまりの中で動かす。順を変えようがなければ nil
+    public func layer(of item: UUID) -> (socket: InputSocket, count: Int)? {
+        var id = item
+        while let socket = chain(from: id).merge, let count = self[socket.node]?.inputs.count {
+            if count > 1 { return (socket, count) }
+            id = socket.node
+        }
+        return nil
     }
 
     // MARK: 整列
@@ -334,5 +378,20 @@ public struct NodeLink: Hashable, Sendable {
     public init(from: UUID, to: InputSocket) {
         self.from = from
         self.to = to
+    }
+}
+
+/// 重なりの順の動かし方。
+public enum LayerMove: CaseIterable, Sendable {
+    case front, forward, backward, back
+
+    /// 先頭（0）が最前面
+    public func target(from index: Int, count: Int) -> Int {
+        switch self {
+        case .front: 0
+        case .forward: max(index - 1, 0)
+        case .backward: min(index + 1, count - 1)
+        case .back: count - 1
+        }
     }
 }

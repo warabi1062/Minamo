@@ -3,6 +3,7 @@ import AVFoundation
 import MinamoCore
 import Observation
 import ServiceManagement
+import UniformTypeIdentifiers
 
 /// アプリ全体の状態。画面からの操作はすべてここを通り、描画と保存に伝わる。
 @MainActor
@@ -13,7 +14,10 @@ final class Studio {
     }
 
     /// ノード編集で選択中のノード。プレビューの選択も、ここから決まる
-    var selectedNodeIDs: Set<UUID> = []
+    var selectedNodeIDs: Set<UUID> = [] { didSet { if !selectedNodeIDs.isEmpty { selectedLink = nil } } }
+
+    /// 選択中の線。ノードとは同時に選ばない
+    var selectedLink: NodeLink? { didSet { if selectedLink != nil, !selectedNodeIDs.isEmpty { selectedNodeIDs = [] } } }
 
     /// 選択中の、シーン上のソース
     var selectedItemID: UUID? {
@@ -38,7 +42,6 @@ final class Studio {
     @ObservationIgnored private let sink = CameraSink()
     @ObservationIgnored private let store = DocumentStore.standard
     @ObservationIgnored private var canSave = true
-    @ObservationIgnored private let hotKeys = HotKeyCenter()
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var statusTimer: Timer?
     @ObservationIgnored private var activity: NSObjectProtocol?
@@ -53,7 +56,7 @@ final class Studio {
         case .locked:
             document = Document()
             canSave = false
-            notice = "設定を読み込めず、退避もできませんでした。元の設定を守るため、今回の変更は保存しません。"
+            notice = "設定を読み込めませんでした。元の設定を守るため、今回の変更は保存しません。Macを再起動してから、もう一度開いてください。"
         case .broken(let backup):
             document = Document()
             notice = "設定を読み込めなかったので、新しく始めました。元の設定は \(backup.lastPathComponent) に残してあります。"
@@ -73,9 +76,6 @@ final class Studio {
         engine.start { sink.send($0) }
         cameraExtension.refresh()
         undoManager.levelsOfUndo = 100
-
-        hotKeys.onPress = { [weak self] id in self?.selectScene(id) }
-        updateHotKeys()
 
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshStatus() }
@@ -99,9 +99,7 @@ final class Studio {
         registerUndo(old)
         let remaining = selectedNodeIDs.intersection(document.currentScene.graph.nodes.map(\.id))
         if remaining != selectedNodeIDs { selectedNodeIDs = remaining }
-        if document.scenes.map(\.hotKey) != old.scenes.map(\.hotKey) || document.scenes.map(\.id) != old.scenes.map(\.id) {
-            updateHotKeys()
-        }
+        if let link = selectedLink, !document.currentScene.graph.links.contains(link) { selectedLink = nil }
         // ドラッグ中に何度も書き込まないように、落ち着いてから保存する
         saveTask?.cancel()
         saveTask = Task { [weak self] in
@@ -153,7 +151,7 @@ final class Studio {
         do {
             try store.save(document)
         } catch {
-            notice = "設定を保存できませんでした: \(error.localizedDescription)"
+            notice = "設定を保存できませんでした。ディスクの空き容量を確かめてください。\n\n\(error.localizedDescription)"
         }
     }
 
@@ -201,7 +199,7 @@ final class Studio {
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
             Task { @MainActor in
                 if let error {
-                    self.notice = "開き直せませんでした: \(error.localizedDescription)"
+                    self.notice = "開き直せませんでした。\(AppInfo.name)を終了してから、もう一度開いてください。\n\n\(error.localizedDescription)"
                 } else {
                     NSApp.terminate(nil)
                 }
@@ -259,6 +257,23 @@ final class Studio {
         case .existing(let id): item = document.place(id, at: point, to: socket)
         }
         selectedItemID = item.id
+    }
+
+    /// Finder から落とした画像を、ソースとして足す。
+    /// - Parameters:
+    ///   - point: ノードを置く場所。nil なら自動で決める
+    ///   - center: 映像の中で、画像の中央を置く場所。nil なら自動で決める
+    func addImages(_ urls: [URL], at point: CGPoint? = nil, centeredAt center: CGPoint? = nil) {
+        beginDrag()
+        defer { endDrag() }
+        for (index, url) in urls.enumerated() {
+            let placement = center.map { PlacementEditing.initial(forImageAt: url, centeredAt: $0) }
+                ?? PlacementEditing.initial(forImageAt: url)
+            let item = document.addSource(
+                name: url.deletingPathExtension().lastPathComponent, kind: .image(ImageSettings(path: url.path)),
+                placement: placement, at: point.map { CGPoint(x: $0.x, y: $0.y + CGFloat(index) * 100) })
+            selectedItemID = item.id
+        }
     }
 
     func chooseImage() -> URL? {
@@ -319,9 +334,37 @@ final class Studio {
         if !copies.isEmpty { selectedNodeIDs = copies }
     }
 
-    func removeSelectedNodes() { document.removeNodes(selectedNodeIDs) }
+    // MARK: コピーと貼り付け
 
-    /// フィルターと「重ねる」は素通しに、ソースは非表示にする。
+    var canPasteNodes: Bool { NSPasteboard.general.availableType(from: [.minamoNodes]) != nil }
+
+    func copySelectedNodes() {
+        guard let clip = document.clip(selectedNodeIDs), let data = try? JSONEncoder().encode(clip) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data, forType: .minamoNodes)
+    }
+
+    /// - Parameter center: 貼ったノード全体の中央を置く場所
+    func pasteNodes(centeredAt center: CGPoint) {
+        guard let data = NSPasteboard.general.data(forType: .minamoNodes),
+              let clip = try? JSONDecoder().decode(NodeClip.self, from: data) else { return }
+        let frames = clip.nodes.map { NodeLayout($0, studio: self).frame }
+        guard let first = frames.first else { return }
+        let bounds = frames.dropFirst().reduce(first) { $0.union($1) }
+        let pasted = document.paste(clip, offset: ((center.x - bounds.midX).rounded(), (center.y - bounds.midY).rounded()))
+        if !pasted.isEmpty { selectedNodeIDs = pasted }
+    }
+
+    /// 選択中の線かノードを消す。
+    func removeSelection() {
+        if let link = selectedLink {
+            document.updateGraph { $0.disconnect(link.to) }
+        } else {
+            document.removeNodes(selectedNodeIDs)
+        }
+    }
+
+    /// フィルターと「レイヤー合成」は素通しに、ソースは非表示にする。
     func toggleMute(_ ids: Set<UUID>) {
         document.updateGraph { graph in
             for id in ids where graph[id]?.isSource == false { graph.update(id) { $0.isMuted.toggle() } }
@@ -339,27 +382,6 @@ final class Studio {
         guard id != document.currentSceneID, document.scenes.contains(where: { $0.id == id }) else { return }
         selectedItemID = nil
         document.currentSceneID = id
-    }
-
-    /// 重複や登録の失敗があれば、その理由を返す。
-    func setHotKey(_ hotKey: HotKey?, for sceneID: UUID) -> String? {
-        guard let index = document.scenes.firstIndex(where: { $0.id == sceneID }) else { return nil }
-        if let hotKey {
-            if let other = document.sceneUsing(hotKey, except: sceneID) {
-                return "\(hotKey.label) は「\(other.name)」で使っています"
-            }
-            guard hotKeys.canRegister(hotKey) else { return "\(hotKey.label) はほかのアプリが使っているため、設定できません" }
-        }
-        document.scenes[index].hotKey = hotKey
-        return nil
-    }
-
-    /// 設定中に、ほかのシーンのキーを押しても切り替わらず、重複を知らせられるようにする
-    @ObservationIgnored var isSettingHotKey = false { didSet { updateHotKeys() } }
-
-    private func updateHotKeys() {
-        guard !isSettingHotKey else { return hotKeys.register([]) }
-        hotKeys.register(document.scenes.compactMap { scene in scene.hotKey.map { (scene.id, $0) } })
     }
 
     // MARK: フィルター
@@ -399,5 +421,19 @@ final class Studio {
                 if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             }
         }
+    }
+}
+
+extension NSPasteboard.PasteboardType {
+    static let minamoNodes = Self("com.warabi1062.minamo.nodes")
+}
+
+extension NSDraggingInfo {
+    /// Finder から落とされた画像ファイル
+    @MainActor var imageURLs: [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [
+            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier],
+        ]
+        return draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL] ?? []
     }
 }

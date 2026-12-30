@@ -12,19 +12,25 @@ struct NodeCanvas: NSViewRepresentable {
 }
 
 @MainActor
-final class NodeCanvasView: NSView {
+final class NodeCanvasView: NSView, NSMenuItemValidation {
     private static let socketReach: CGFloat = 13
+    private static let linkReach: CGFloat = 7
+    /// Option を押したクリックの手ぶれで、線から外してしまわない距離
+    private static let detachThreshold: CGFloat = 4
 
     private let studio: Studio
     private let state: NodeEditorState
     private var drag: Drag?
     private var isSpaceDown = false
     private var inlineField: InlineField?
+    private var addPopover: NSPopover?
 
     private enum Drag {
         case pan(last: CGPoint)
         case select(start: CGPoint, original: Set<UUID>)
         case move(start: CGPoint, positions: [UUID: CGPoint], clicked: UUID, moved: Bool)
+        /// Option を押して、ノードを線から外そうとしている
+        case detach(start: CGPoint, clicked: UUID)
         case link
         case reorder(InputSocket)
         case value(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
@@ -34,6 +40,8 @@ final class NodeCanvasView: NSView {
         self.studio = studio
         self.state = state
         super.init(frame: .zero)
+        registerForDraggedTypes([.fileURL])
+        state.finishEditing = { [weak self] in self?.inlineField?.finish() }
         setAccessibilityElement(false)
     }
 
@@ -56,12 +64,23 @@ final class NodeCanvasView: NSView {
         case shared(UUID)
         case lock(UUID)
         case name(UUID, CGRect)
-        /// 「重ねる」の、上下に動かせる入力の行
+        /// 「レイヤー合成」の、上下に動かせる入力の行
         case entry(InputSocket)
         case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
         case setting(UUID, NodeLayout.SourceSetting, CGRect)
         case message(UUID, String, CGRect)
         case node(UUID)
+        case link(NodeLink)
+
+        var node: UUID? {
+            switch self {
+            case .output(let id), .mute(let id), .shared(let id), .lock(let id), .name(let id, _), .setting(let id, _, _),
+                 .message(let id, _, _), .node(let id): id
+            case .input(let socket), .entry(let socket): socket.node
+            case .parameter(let layout, _, _): layout.node.id
+            case .link: nil
+            }
+        }
     }
 
     private func hit(_ point: CGPoint) -> Hit? {
@@ -91,7 +110,19 @@ final class NodeCanvasView: NSView {
             }
             return .node(layout.node.id)
         }
-        return nil
+        return link(at: state.toView(point)).map { .link($0) }
+    }
+
+    /// `point`（画面の座標）にある線。
+    private func link(at point: CGPoint) -> NodeLink? {
+        let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
+        return graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
+            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index)
+            else { return nil }
+            let distance = LinkCurve(start: state.toView(start), end: state.toView(end)).distance(to: point)
+            return distance <= Self.linkReach ? (link, distance) : nil
+        }
+        .min { $0.distance < $1.distance }?.link
     }
 
     /// 線を離せる入口。ノードの上ならどこで離しても、いちばん近い入口につなぐ。
@@ -121,7 +152,10 @@ final class NodeCanvasView: NSView {
             return
         }
         let extends = event.modifierFlags.contains(.shift)
-        switch hit(point) {
+        let hit = hit(point)
+        if event.modifierFlags.contains(.option), beginDetaching(hit, at: point) { return }
+        switch hit {
+        case .link(let link): studio.selectedLink = link
         case .output(let id):
             state.pending = .init(from: id, socket: nil, end: point)
             drag = .link
@@ -158,18 +192,40 @@ final class NodeCanvasView: NSView {
             } else if !studio.selectedNodeIDs.contains(id) {
                 studio.selectedNodeIDs = [id]
             }
-            let moving = graph.nodes.filter { studio.selectedNodeIDs.contains($0.id) }
-            drag = .move(
-                start: point, positions: Dictionary(uniqueKeysWithValues: moving.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) }),
-                clicked: id, moved: extends)
+            drag = .move(start: point, positions: selectedPositions, clicked: id, moved: extends)
         case nil:
             drag = .select(start: point, original: extends ? studio.selectedNodeIDs : [])
+            studio.selectedLink = nil
             if !extends { studio.selectedNodeIDs = [] }
         }
     }
 
+    private var selectedPositions: [UUID: CGPoint] {
+        let nodes = graph.nodes.filter { studio.selectedNodeIDs.contains($0.id) }
+        return Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) })
+    }
+
+    /// Option を押している間は「外す」操作になる。●なら線をすべて外し、ノードならドラッグで線から抜く。
+    private func beginDetaching(_ hit: Hit?, at point: CGPoint) -> Bool {
+        switch hit {
+        case .output(let id): studio.document.updateGraph { $0.disconnectAll(from: id) }
+        case .input(let socket): studio.document.updateGraph { $0.disconnect(socket) }
+        case .link, nil: return false
+        default:
+            guard let id = hit?.node else { return false }
+            if !studio.selectedNodeIDs.contains(id) { studio.selectedNodeIDs = [id] }
+            drag = .detach(start: point, clicked: id)
+        }
+        return true
+    }
+
     override func mouseDragged(with event: NSEvent) {
         let view = location(event), point = state.toModel(view)
+        if case .detach(let start, let clicked) = drag {
+            guard hypot(point.x - start.x, point.y - start.y) * state.zoom >= Self.detachThreshold else { return }
+            studio.document.updateGraph { $0.detach(studio.selectedNodeIDs) }
+            drag = .move(start: start, positions: selectedPositions, clicked: clicked, moved: true)
+        }
         switch drag {
         case .pan(let last):
             state.offset.x += view.x - last.x
@@ -190,7 +246,9 @@ final class NodeCanvasView: NSView {
                     }
                 }
             }
-            state.insertionTarget = positions.count == 1 ? linkUnder(clicked) : nil
+            // 外したばかりの線に、また挟まないようにする
+            let isDetaching = event.modifierFlags.contains(.option)
+            state.insertionTarget = positions.count == 1 && !isDetaching ? linkUnder(clicked) : nil
             drag = .move(start: start, positions: positions, clicked: clicked, moved: true)
         case .link: state.pending?.end = point
         case .reorder(let socket):
@@ -208,7 +266,7 @@ final class NodeCanvasView: NSView {
             studio.document.updateFilter(filter) {
                 $0.values[parameter.name] = min(max(new, parameter.minimum), parameter.maximum)
             }
-        case nil: break
+        case .detach, nil: break
         }
     }
 
@@ -220,6 +278,7 @@ final class NodeCanvasView: NSView {
             if let link = state.insertionTarget {
                 studio.document.updateGraph { $0.insert(existing: clicked, into: link) }
             }
+        case .detach(_, let clicked): studio.selectedNodeIDs = [clicked]
         case .link: finishLink(at: point, event: event)
         default: break
         }
@@ -331,7 +390,7 @@ final class NodeCanvasView: NSView {
             menu.addItem(item)
         }
         if menu.items.isEmpty {
-            menu.addItem(NSMenuItem(title: "Syphonで出力しているアプリがありません", action: nil, keyEquivalent: ""))
+            menu.addItem(NSMenuItem(title: "Syphonで出力しているアプリがありません。アプリ側の出力をオンにしてください", action: nil, keyEquivalent: ""))
         }
         return menu
     }
@@ -355,7 +414,7 @@ final class NodeCanvasView: NSView {
         let menu = NSMenu()
         menu.addItem(NSMenuItem(
             title: "\(studio.document.users(ofFilter: filter))か所で同じ設定を使っています", action: nil, keyEquivalent: ""))
-        menu.addItem(ClosureMenuItem(title: "共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(node) })
+        menu.addItem(ClosureMenuItem(title: "設定の共有を解除") { [studio] in studio.document.makeFilterIndependent(node) })
         menu.popUp(positioning: nil, at: point, in: self)
     }
 
@@ -409,13 +468,13 @@ final class NodeCanvasView: NSView {
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.shift, .option, .command, .control])
         switch event.specialKey {
-        case .delete, .deleteForward: return studio.removeSelectedNodes()
+        case .delete, .deleteForward: return studio.removeSelection()
         case .home: return state.fit(studio.nodeLayouts)
         default: break
         }
         // 日本語入力や Option の記号に左右されないように、キーの刻印で判定する
         switch (event.characters(byApplyingModifiers: [])?.lowercased(), flags) {
-        case ("x", []): studio.removeSelectedNodes()
+        case ("x", []): studio.removeSelection()
         case ("m", []): studio.toggleMute(studio.selectedNodeIDs)
         case ("a", []): selectAll(nil)
         case ("a", .shift): popUpAddMenu(at: mousePoint)
@@ -435,7 +494,37 @@ final class NodeCanvasView: NSView {
         return super.resignFirstResponder()
     }
 
+    // MARK: 編集メニュー
+
     override func selectAll(_ sender: Any?) { studio.selectedNodeIDs = Set(graph.nodes.map(\.id)) }
+
+    @objc func copy(_ sender: Any?) { studio.copySelectedNodes() }
+
+    @objc func cut(_ sender: Any?) {
+        studio.copySelectedNodes()
+        studio.removeSelection()
+    }
+
+    @objc func paste(_ sender: Any?) { studio.pasteNodes(centeredAt: mousePoint) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)), #selector(cut(_:)): studio.selectedNodeIDs.contains { graph[$0].map { $0.kind != .output } ?? false }
+        case #selector(paste(_:)): studio.canPasteNodes
+        default: true
+        }
+    }
+
+    // MARK: 画像を落とす
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { sender.imageURLs.isEmpty ? [] : .copy }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let urls = sender.imageURLs
+        let point = state.toModel(convert(sender.draggingLocation, from: nil))
+        studio.addImages(urls, at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y - NodeLayout.header / 2))
+        return !urls.isEmpty
+    }
 
     // MARK: メニュー
 
@@ -445,63 +534,84 @@ final class NodeCanvasView: NSView {
         return state.toModel(bounds.contains(point) ? point : CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
+    /// 名前で絞り込める追加メニューを出す。
     private func popUpAddMenu(at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil) {
-        addMenu(at: point, connecting: from, feeding: socket).popUp(positioning: nil, at: state.toView(point), in: self)
+        let entries = addEntries(at: point, connecting: from, feeding: socket)
+        addPopover?.close()
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.contentViewController = NSHostingController(rootView: AddMenu(entries: entries) { [weak popover] entry in
+            popover?.close()
+            entry?.action()
+        })
+        addPopover = popover
+        popover.show(relativeTo: CGRect(origin: state.toView(point), size: CGSize(width: 1, height: 1)), of: self, preferredEdge: .maxX)
     }
 
     /// - Parameters:
     ///   - from: このノードの映像を、足したノードにつなぐ
     ///   - socket: 足したノードの映像を、ここにつなぐ
     ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
-    private func addMenu(
-        at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil
-    ) -> NSMenu {
-        let menu = NSMenu()
+    ///   - link: この線の途中に挟む
+    private func addEntries(
+        at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil,
+        into link: NodeLink? = nil
+    ) -> [AddEntry] {
         // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
         let place = CGPoint(x: point.x - (socket == nil ? 0 : NodeLayout.width), y: point.y - NodeLayout.header / 2)
-        func addSubmenu(_ title: String, _ submenu: NSMenu) {
-            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            item.submenu = submenu
-            menu.addItem(item)
-        }
-        func addNode(_ title: String, to menu: NSMenu, _ new: Studio.NewNode) {
-            menu.addItem(ClosureMenuItem(title: title) { [studio] in
+        var entries: [AddEntry] = []
+        func addNode(_ title: String, _ section: AddEntry.Section, _ keyword: String, _ new: Studio.NewNode) {
+            entries.append(AddEntry(title: title, section: section, keyword: keyword) { [studio] in
                 let id = studio.addNode(new, after: previous, at: place)
                 studio.document.updateGraph { graph in
                     if let from { graph.connect(from, to: InputSocket(node: id, index: 0)) }
                     if let socket { graph.connect(id, to: socket) }
+                    if let link { graph.insert(existing: id, into: link) }
                 }
+            })
+        }
+        func addSource(_ title: String, _ section: AddEntry.Section, _ keyword: String, _ new: Studio.NewSource) {
+            entries.append(AddEntry(title: title, section: section, keyword: keyword) { [studio] in
+                studio.addSource(new, at: place, to: socket)
             })
         }
 
         // ソースには入口がないので、線の先や途中には置けない
-        if from == nil, previous == nil {
-            func addSource(_ title: String, to menu: NSMenu, _ new: Studio.NewSource) {
-                menu.addItem(ClosureMenuItem(title: title) { [studio] in studio.addSource(new, at: place, to: socket) })
-            }
-            menu.addItem(.sectionHeader(title: "ソース"))
-            addSource("Syphon", to: menu, .syphon)
-            addSource("画像…", to: menu, .image)
-            addSource("単色", to: menu, .color)
-            let others = studio.sourcesInOtherScenes
-            if !others.isEmpty {
+        if from == nil, previous == nil, link == nil {
+            addSource("Syphon", .source, "syphon", .syphon)
+            addSource("画像…", .source, "image", .image)
+            addSource("単色", .source, "color", .color)
+            for source in studio.sourcesInOtherScenes { addSource(source.name, .otherScenes, "", .existing(source.id)) }
+        }
+        for entry in studio.filterEntries { addNode(entry.name, .filter, entry.id, .filter(file: entry.id)) }
+        for filter in studio.document.filters {
+            addNode(studio.filterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
+        }
+        addNode("レイヤー合成", .merge, "merge", .merge)
+        return entries
+    }
+
+    /// 右クリックの「挟む」の中に出す一覧。
+    private func insertItem(_ title: String, _ entries: [AddEntry]) -> NSMenuItem {
+        let menu = NSMenu()
+        for section in AddEntry.Section.allCases {
+            let items = entries.filter { $0.section == section }.map { ClosureMenuItem(title: $0.title, action: $0.action) }
+            guard !items.isEmpty else { continue }
+            if section.isNested {
                 let submenu = NSMenu()
-                for source in others { addSource(source.name, to: submenu, .existing(source.id)) }
-                addSubmenu("ほかのシーンのソース", submenu)
+                items.forEach(submenu.addItem)
+                let holder = NSMenuItem(title: section.title, action: nil, keyEquivalent: "")
+                holder.submenu = submenu
+                menu.addItem(holder)
+            } else {
+                menu.addItem(.sectionHeader(title: section.title))
+                items.forEach(menu.addItem)
             }
         }
-        menu.addItem(.sectionHeader(title: "フィルター"))
-        for entry in studio.filterEntries { addNode(entry.name, to: menu, .filter(file: entry.id)) }
-        if !studio.document.filters.isEmpty {
-            let shared = NSMenu()
-            for filter in studio.document.filters {
-                addNode(studio.filterTitle(filter.id), to: shared, .sharedFilter(filter.id))
-            }
-            addSubmenu("使っている設定を共有", shared)
-        }
-        menu.addItem(.sectionHeader(title: "合成"))
-        addNode("重ねる", to: menu, .merge)
-        return menu
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = menu
+        return item
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -512,7 +622,15 @@ final class NodeCanvasView: NSView {
         menu.autoenablesItems = false
         func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureMenuItem(title: title, action: action)) }
         switch hit(point) {
-        case nil: return addMenu(at: point)
+        case nil:
+            popUpAddMenu(at: point)
+            return nil
+        case .link(let link):
+            studio.selectedLink = link
+            add("線を削除（X）") { [studio] in studio.removeSelection() }
+            // ノードの中央が線の上に来るようにする
+            menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
+            return menu
         case .output(let node), .mute(let node), .shared(let node), .node(let node),
              .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _): id = node
         case .input(let socket), .entry(let socket): id = socket.node
@@ -528,9 +646,7 @@ final class NodeCanvasView: NSView {
         if !studio.selectedNodeIDs.contains(id) { studio.selectedNodeIDs = [id] }
         guard let node = graph[id] else { return nil }
 
-        let insert = NSMenuItem(title: node.kind == .output ? "この前に挟む" : "この後に挟む", action: nil, keyEquivalent: "")
-        insert.submenu = addMenu(at: point, after: id)
-        menu.addItem(insert)
+        menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
         guard node.kind != .output else { return menu }
         menu.addItem(.separator())
         let isOff = node.item.map { !$0.isVisible } ?? node.isMuted
@@ -544,7 +660,7 @@ final class NodeCanvasView: NSView {
         }
         if let filter = node.filterID {
             if studio.document.users(ofFilter: filter) > 1 {
-                add("共有をやめて分ける") { [studio] in studio.document.makeFilterIndependent(id) }
+                add("設定の共有を解除") { [studio] in studio.document.makeFilterIndependent(id) }
             }
             if let entry = studio.document.filter(filter).flatMap({ studio.filterEntry($0.file) }) {
                 menu.addItem(.separator())
@@ -556,7 +672,7 @@ final class NodeCanvasView: NSView {
             }
         }
         menu.addItem(.separator())
-        add("消す（X）") { [studio] in studio.removeSelectedNodes() }
+        add("削除（X）") { [studio] in studio.removeSelection() }
         return menu
     }
 }

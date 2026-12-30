@@ -59,7 +59,8 @@ struct NodeLayout {
             var rows: [Row] = [.output("映像")]
             if let entry {
                 if let error = entry.error {
-                    let state = entry.definition == nil ? "エラーがあるため、かかっていません" : "エラーがあるため、直前の版で動いています"
+                    let state = entry.definition == nil ? "エラーのため、このフィルターは効いていません。ファイルを直して保存すると、また効きます。"
+                        : "エラーのため、直す前の内容で動いています。ファイルを直して保存すると、反映されます。"
                     rows.append(.message("\(state)\n\n\(error)"))
                 }
             } else if let file = studio.document.filter(id)?.file, !studio.filterEntries.isEmpty {
@@ -121,7 +122,7 @@ struct NodeLayout {
         return CGRect(x: node.x + 24, y: node.y, width: lockFrame.minX - node.x - 24, height: Self.header)
     }
 
-    /// 「重ねる」の、その高さにある入力の番号。
+    /// 「レイヤー合成」の、その高さにある入力の番号。
     func inputIndex(atY y: CGFloat) -> Int {
         guard let first = rows.firstIndex(where: { if case .input = $0 { true } else { false } }) else { return 0 }
         let index = Int(((y - frame(ofRow: first).minY) / Self.row).rounded(.down))
@@ -151,7 +152,7 @@ extension Studio {
         switch node.kind {
         case .source(let item): document.source(item.sourceID)?.name ?? ""
         case .filter(let id): filterTitle(id)
-        case .merge: "重ねる"
+        case .merge: "レイヤー合成"
         case .output: "最終出力"
         }
     }
@@ -175,6 +176,12 @@ extension Studio {
 @Observable
 final class NodeEditorState {
     static let zoomRange: ClosedRange<CGFloat> = 0.25...2
+    private static let zoomSteps: [CGFloat] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+    enum ZoomDirection { case `in`, out }
+
+    /// ノードの上に出している入力欄を閉じる。見ている場所を変えると、欄だけが元の場所に残ってしまうため。
+    @ObservationIgnored var finishEditing: () -> Void = {}
 
     var zoom: CGFloat = 1
     var offset = CGPoint.zero
@@ -185,7 +192,7 @@ final class NodeEditorState {
     var selectionBox: CGRect?
     /// 離すと挟まる線
     var insertionTarget: NodeLink?
-    /// 上下に動かしている「重ねる」の入力
+    /// 上下に動かしている「レイヤー合成」の入力
     var movingInput: InputSocket?
 
     struct PendingLink {
@@ -209,6 +216,23 @@ final class NodeEditorState {
         offset = CGPoint(x: point.x - anchor.x * zoom, y: point.y - anchor.y * zoom)
     }
 
+    /// 画面の中央を動かさずに、決まった刻みで 1 段拡大・縮小する。
+    func stepZoom(_ direction: ZoomDirection) {
+        // 全体表示などで刻みとほぼ同じ率になっているときに、見た目の変わらない段を踏まない
+        let next = switch direction {
+        case .in: Self.zoomSteps.first { $0 > zoom + 0.01 }
+        case .out: Self.zoomSteps.last { $0 < zoom - 0.01 }
+        }
+        if let next { setZoom(next) }
+    }
+
+    func resetZoom() { setZoom(1) }
+
+    private func setZoom(_ value: CGFloat) {
+        finishEditing()
+        zoom(by: value / zoom, at: CGPoint(x: size.width / 2, y: size.height / 2))
+    }
+
     /// 足したノードが見えていなければ、全体を表示する。
     func reveal(_ id: UUID?, in layouts: [NodeLayout]) {
         guard let frame = layouts.first(where: { $0.node.id == id })?.frame else { return }
@@ -218,6 +242,7 @@ final class NodeEditorState {
     /// すべてのノードが見えるようにする。
     func fit(_ layouts: [NodeLayout]) {
         guard let first = layouts.first, size.width > 0, size.height > 0 else { return }
+        finishEditing()
         let bounds = layouts.dropFirst().reduce(first.frame) { $0.union($1.frame) }
         let scale = min((size.width - 60) / bounds.width, (size.height - 50) / bounds.height)
         zoom = min(max(scale, Self.zoomRange.lowerBound), 1)
@@ -241,16 +266,28 @@ struct LinkCurve {
         }
     }
 
-    /// `rect` の中を通っているときの、中心からの近さ。通っていなければ nil
-    func distance(through rect: CGRect) -> CGFloat? {
-        (0...40).compactMap { step in
+    private var points: [CGPoint] {
+        (0...40).map { step in
             let t = CGFloat(step) / 40, u = 1 - t
             let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
-            let point = CGPoint(
+            return CGPoint(
                 x: a * start.x + b * control1.x + c * control2.x + d * end.x,
                 y: a * start.y + b * control1.y + c * control2.y + d * end.y)
-            return rect.contains(point) ? hypot(point.x - rect.midX, point.y - rect.midY) : nil
         }
-        .min()
+    }
+
+    /// `rect` の中を通っているときの、中心からの近さ。通っていなければ nil
+    func distance(through rect: CGRect) -> CGFloat? {
+        points.compactMap { rect.contains($0) ? hypot($0.x - rect.midX, $0.y - rect.midY) : nil }.min()
+    }
+
+    func distance(to point: CGPoint) -> CGFloat {
+        let points = points
+        return zip(points, points.dropFirst()).map { a, b in
+            let dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
+            let t = length > 0 ? min(max(((point.x - a.x) * dx + (point.y - a.y) * dy) / length, 0), 1) : 0
+            return hypot(a.x + t * dx - point.x, a.y + t * dy - point.y)
+        }
+        .min() ?? .infinity
     }
 }

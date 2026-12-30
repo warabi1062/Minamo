@@ -72,11 +72,11 @@ final class ImageProvider: SourceProvider {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result: State
             if path.isEmpty {
-                result = .failed("画像が選ばれていません")
+                result = .failed("画像を選んでください")
             } else if let texture = Self.makeTexture(path: path, device: device) {
                 result = .loaded(texture)
             } else {
-                result = .failed("画像を読み込めません: \((path as NSString).lastPathComponent)")
+                result = .failed("\((path as NSString).lastPathComponent) を読み込めません。別の画像を選んでください")
             }
             guard let self else { return }
             self.lock.withLock {

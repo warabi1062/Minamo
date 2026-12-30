@@ -30,8 +30,8 @@ struct NodeEditor: View {
                 .disabled(studio.selectedNodeIDs.isEmpty)
             IconButton("link", "設定を共有して複製（⌥D）") { studio.duplicateSelectedNodes(linked: true) }
                 .disabled(studio.selectedNodeIDs.isEmpty)
-            IconButton("trash", "消す（X）") { studio.removeSelectedNodes() }
-                .disabled(studio.selectedNodeIDs.isEmpty)
+            IconButton("trash", "削除（X）") { studio.removeSelection() }
+                .disabled(studio.selectedNodeIDs.isEmpty && studio.selectedLink == nil)
             Divider().frame(height: 16)
             IconButton("rectangle.3.group", "整列") {
                 studio.arrangeNodes()
@@ -61,14 +61,14 @@ struct NodeEditor: View {
                 Button(entry.name) { add { studio.insertNode(.filter(file: entry.id)) } }
             }
             if !studio.document.filters.isEmpty {
-                Menu("使っている設定を共有") {
+                Menu("既存のフィルターと設定を共有") {
                     ForEach(studio.document.filters) { filter in
                         Button(studio.filterTitle(filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
                     }
                 }
             }
         }
-        Section("合成") { Button("重ねる") { add { studio.insertNode(.merge) } } }
+        Section("合成") { Button("レイヤー合成") { add { studio.insertNode(.merge) } } }
         Divider()
         Button("フィルターを新しく作る…") { studio.createFilter() }
         Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
@@ -99,7 +99,7 @@ struct NodeEditor: View {
             Canvas { context, _ in drawOverlay(context, layouts) }.allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .underPageBackgroundColor))
+        .background(Color(nsColor: Theme.canvas))
         .clipped()
         .overlay(alignment: .top) {
             if studio.document.currentScene.items.isEmpty {
@@ -107,6 +107,7 @@ struct NodeEditor: View {
             }
         }
         .overlay { NodeCanvas(studio: studio, state: state) }
+        .overlay(alignment: .bottomTrailing) { ZoomControl(state: state).padding(10) }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             let isFirst = state.size == .zero
             state.size = size
@@ -136,7 +137,7 @@ struct NodeEditor: View {
             guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.inputSocket(link.to.index)
             else { continue }
             let path = LinkCurve(start: state.toView(start), end: state.toView(end)).path
-            let isTarget = state.insertionTarget == link
+            let isTarget = state.insertionTarget == link || studio.selectedLink == link
             let color: Color = isTarget ? .accentColor : .primary.opacity(used.contains(link.to.node) ? 0.6 : 0.25)
             context.stroke(path, with: .color(color), lineWidth: (isTarget ? 4 : 2) * max(state.zoom, 0.5))
         }
@@ -161,6 +162,30 @@ struct NodeEditor: View {
     }
 }
 
+/// 今の拡大率と、それを変えるボタン。
+private struct ZoomControl: View {
+    let state: NodeEditorState
+
+    private var percent: Int { Int((state.zoom * 100).rounded()) }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            IconButton("minus", "縮小") { state.stepZoom(.out) }
+                .disabled(state.zoom <= NodeEditorState.zoomRange.lowerBound)
+            Text("\(percent)%").font(.callout.monospacedDigit()).frame(width: 44)
+                .accessibilityLabel("拡大率 \(percent)%")
+            IconButton("plus", "拡大") { state.stepZoom(.in) }
+                .disabled(state.zoom >= NodeEditorState.zoomRange.upperBound)
+            Divider().frame(height: 16)
+            IconButton("arrow.counterclockwise", "100%に戻す") { state.resetZoom() }
+                .disabled(percent == 100)
+        }
+        .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(Color(nsColor: Theme.node), in: .rect(cornerRadius: 7))
+        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: Theme.nodeBorder)) }
+    }
+}
+
 /// ノード 1 つの見た目。
 private struct NodeView: View {
     let studio: Studio
@@ -181,13 +206,13 @@ private struct NodeView: View {
         }
         .font(.system(size: 11 * zoom))
         .frame(width: NodeLayout.width * zoom, height: layout.height * zoom)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(nsColor: Theme.node))
         // 下のノードが透けて読みにくくならないように、透明にはせず色を薄くする
-        .overlay { Color(nsColor: .controlBackgroundColor).opacity(isUsed && !isOff ? 0 : 0.5) }
+        .overlay { Color(nsColor: Theme.node).opacity(isUsed && !isOff ? 0 : 0.5) }
         .clipShape(.rect(cornerRadius: 7 * zoom))
         .overlay {
             RoundedRectangle(cornerRadius: 7 * zoom)
-                .strokeBorder(isSelected ? Color.accentColor : .primary.opacity(0.2), lineWidth: isSelected ? 2 : 1)
+                .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: Theme.nodeBorder), lineWidth: isSelected ? 2 : 1)
         }
         .overlay(alignment: .topLeading) { sockets }
         .shadow(color: .black.opacity(0.25), radius: 4 * zoom, y: 2 * zoom)
@@ -322,7 +347,9 @@ private struct NodeView: View {
 
     private var sockets: some View {
         ZStack(alignment: .topLeading) {
-            if let point = layout.outputSocket { dot(point, isFilled: true) }
+            if let point = layout.outputSocket {
+                dot(point, isFilled: studio.document.currentScene.graph.links.contains { $0.from == node.id })
+            }
             ForEach(layout.inputSockets, id: \.socket) { socket, point in
                 dot(point, isFilled: node.inputs.indices.contains(socket.index) && node.inputs[socket.index] != nil)
             }
@@ -331,7 +358,7 @@ private struct NodeView: View {
 
     private func dot(_ point: CGPoint, isFilled: Bool) -> some View {
         let size = 11 * zoom
-        return Circle().fill(isFilled ? Color.yellow : Color(nsColor: .controlBackgroundColor))
+        return Circle().fill(isFilled ? Color.yellow : Color(nsColor: Theme.node))
             .overlay { Circle().strokeBorder(isFilled ? .black.opacity(0.5) : Color.yellow, lineWidth: 1.5 * zoom) }
             .frame(width: size, height: size)
             .offset(x: (point.x - node.x) * zoom - size / 2, y: (point.y - node.y) * zoom - size / 2)
@@ -342,10 +369,11 @@ private struct NodeView: View {
 private struct NodeHelp: View {
     private let rows = [
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
-        ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("ノードを線の上へ", "間に挟む"),
-        ("ソースの名前をダブルクリック", "名前を変える"), ("重ねるの行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
-        ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌥D", "設定を共有して複製"),
-        ("M", "オン・オフ"), ("X・Delete", "消す"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
+        ("●から●へドラッグ", "つなぐ"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
+        ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
+        ("ソースの名前をダブルクリック", "名前を変更"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
+        ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),
+        ("M", "オン・オフ"), ("X・Delete", "削除"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
     ]
 
     var body: some View {

@@ -19,7 +19,7 @@ final class CameraMenu: NSObject, NSMenuDelegate {
             .state = studio.showsTestPattern ? .on : .off
         menu.addItem(.separator())
         let isInstalled = studio.cameraExtension.state != .notInstalled
-        add(isInstalled ? "仮想カメラを入れ直す" : "仮想カメラを入れる", "会議アプリのカメラ一覧に\(AppInfo.name)が出ないときに使う") {
+        add(isInstalled ? "仮想カメラを再インストール" : "仮想カメラをインストール", "会議アプリのカメラ一覧に\(AppInfo.name)が出ないときに使う") {
             [studio] in studio.cameraExtension.install()
         }
         add("仮想カメラを削除…", "会議アプリのカメラ一覧から\(AppInfo.name)を消す") { [weak self] in self?.confirmRemoval() }
@@ -38,11 +38,6 @@ final class CameraMenu: NSObject, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "仮想カメラを削除しますか？"
         alert.informativeText = "会議アプリのカメラ一覧から\(AppInfo.name)が消えます。シーンやソースの設定は残ります。"
-        let remove = alert.addButton(withTitle: "削除")
-        remove.hasDestructiveAction = true
-        // Return で消してしまわないようにする
-        remove.keyEquivalent = ""
-        alert.addButton(withTitle: "キャンセル").keyEquivalent = "\u{1b}"
-        if alert.runModal() == .alertFirstButtonReturn { studio.cameraExtension.remove() }
+        if alert.confirmsRemoval() { studio.cameraExtension.remove() }
     }
 }

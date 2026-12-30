@@ -1,7 +1,7 @@
 import MinamoCore
 import SwiftUI
 
-/// 上にシーンのタブと OBS と同じプレビュー、下に Blender と同じノード編集を並べる。
+/// 上に OBS と同じプレビュー、下に Blender と同じノード編集を並べる。
 struct MainView: View {
     @Bindable var studio: Studio
 
@@ -9,12 +9,8 @@ struct MainView: View {
         VStack(spacing: 0) {
             CameraNotice(studio: studio)
             VSplitView {
-                VStack(spacing: 0) {
-                    SceneTabs(studio: studio)
-                    Divider()
-                    PreviewView(studio: studio)
-                }
-                .frame(minHeight: 280, idealHeight: 420)
+                PreviewView(studio: studio)
+                    .frame(minHeight: 240, idealHeight: 420)
                 NodeEditor(studio: studio)
                     .frame(minHeight: 220, idealHeight: 380)
             }
@@ -47,7 +43,7 @@ struct CameraNotice: View {
 
     @ViewBuilder private var button: some View {
         switch studio.cameraExtension.state {
-        case .notInstalled, .failed: Button("仮想カメラを入れる") { studio.cameraExtension.install() }
+        case .notInstalled, .failed: Button("仮想カメラをインストール") { studio.cameraExtension.install() }
         case .needsApproval: Button("システム設定を開く") { studio.cameraExtension.openSystemSettings() }
         case .installed where studio.needsRelaunch: Button("開き直す") { studio.relaunch() }
         default: EmptyView()
@@ -64,13 +60,13 @@ struct CameraNotice: View {
     private var message: String? {
         switch studio.cameraExtension.state {
         case .checking: return nil
-        case .notInstalled: return "仮想カメラがまだ入っていません"
-        case .installing: return "仮想カメラを入れています"
+        case .notInstalled: return "仮想カメラがまだインストールされていません"
+        case .installing: return "仮想カメラをインストールしています"
         case .needsApproval:
             return "システム設定の「一般」→「ログイン項目」→「機能拡張」で、\(AppInfo.name)の ⓘ を押してオンにしてください"
         case .removing: return "仮想カメラを削除しています"
         case .needsRestart: return "Macを再起動すると完了します"
-        case .failed(let reason): return "仮想カメラを入れられませんでした: \(reason)"
+        case .failed(let reason): return "仮想カメラをインストールできませんでした。\(reason)"
         case .installed:
             switch studio.cameraState {
             case .connected: return nil
@@ -100,40 +96,6 @@ struct FrameRateLabel: View {
         .font(.callout)
         .padding(.trailing, 14)
         .frame(width: Self.size.width, height: Self.size.height, alignment: .trailing)
-    }
-}
-
-/// メニューから名前を変えられる文字。
-struct EditableName: View {
-    let name: String
-    @Binding var isEditing: Bool
-    let onCommit: (String) -> Void
-
-    @State private var draft = ""
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        if isEditing {
-            TextField("名前", text: $draft)
-                .textFieldStyle(.plain).focused($isFocused)
-                .onAppear { draft = name }
-                // ダブルクリックの処理が終わってからでないと、焦点が当たらない
-                .task {
-                    try? await Task.sleep(for: .milliseconds(50))
-                    isFocused = true
-                }
-                .onSubmit(commit)
-                .onExitCommand { isEditing = false }
-                .onChange(of: isFocused) { if !isFocused, isEditing { commit() } }
-        } else {
-            Text(name).lineLimit(1).truncationMode(.middle)
-        }
-    }
-
-    private func commit() {
-        let trimmed = draft.trimmingCharacters(in: .whitespaces)
-        if !trimmed.isEmpty { onCommit(trimmed) }
-        isEditing = false
     }
 }
 
