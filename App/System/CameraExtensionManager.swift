@@ -19,8 +19,9 @@ final class CameraExtensionManager: NSObject {
         case failed(String)
     }
 
-    private(set) var state = State.checking
+    private(set) var state = State.checking { didSet { if state == .needsApproval { watchApproval() } } }
 
+    @ObservationIgnored private var approvalWatch: Task<Void, Never>?
     @ObservationIgnored private var kinds: [ObjectIdentifier: Kind] = [:]
 
     private enum Kind { case install, remove, check }
@@ -28,6 +29,19 @@ final class CameraExtensionManager: NSObject {
     /// 今の状態を調べ、アプリに同梱した拡張のほうが新しければ入れ替える。
     func refresh() {
         submit(.propertiesRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .check)
+    }
+
+    /// 起動する前から許可待ちだったときは、許可されても知らせが来ないので、自分で確かめ続ける。
+    private func watchApproval() {
+        guard approvalWatch == nil else { return }
+        approvalWatch = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, state == .needsApproval else { break }
+                refresh()
+            }
+            self?.approvalWatch = nil
+        }
     }
 
     func install() {

@@ -25,6 +25,8 @@ final class Studio {
     private(set) var cameraState = CameraSink.State.disconnected
     /// カメラの許可がなく、つなげないと思われる状態
     private(set) var isCameraDenied = false
+    /// 拡張が入れ替わると、起動したままのアプリからは新しいカメラが見えない。開き直すとつながる。
+    private(set) var needsRelaunch = false
     private(set) var filterEntries: [FilterLibrary.Entry] = []
     private(set) var syphonServers: [SyphonServer] = []
     var showsTestPattern = false { didSet { engine.setShowsTestPattern(showsTestPattern) } }
@@ -163,11 +165,14 @@ final class Studio {
     private func requestCameraAccessIfNeeded() {
         guard cameraExtension.state == .installed, cameraState != .connected else {
             disconnectedSince = nil
+            if needsRelaunch { needsRelaunch = false }
             return
         }
         let since = disconnectedSince ?? Date()
         disconnectedSince = since
         guard Date().timeIntervalSince(since) > 3 else { return }
+        let lost = cameraState == .disconnected && Date().timeIntervalSince(since) > 6
+        if needsRelaunch != lost { needsRelaunch = lost }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined:
             guard !asksCameraAccess else { return }
@@ -175,6 +180,25 @@ final class Studio {
             AVCaptureDevice.requestAccess(for: .video) { _ in }
         case .denied, .restricted: isCameraDenied = true
         default: isCameraDenied = false
+        }
+    }
+
+    /// 起動時の引数で渡す、前の自分のプロセス番号
+    static let previousPIDKey = "previousPID"
+
+    func relaunch() {
+        save()
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        configuration.arguments = ["-\(Self.previousPIDKey)", "\(ProcessInfo.processInfo.processIdentifier)"]
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
+            Task { @MainActor in
+                if let error {
+                    self.notice = "開き直せませんでした: \(error.localizedDescription)"
+                } else {
+                    NSApp.terminate(nil)
+                }
+            }
         }
     }
 

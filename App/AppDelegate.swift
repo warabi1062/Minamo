@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if activateRunningInstance() { return }
+        if !waitForPreviousInstance(), activateRunningInstance() { return }
         do {
             let studio = try Studio()
             self.studio = studio
@@ -24,6 +24,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             alert.runModal()
             NSApp.terminate(nil)
         }
+    }
+
+    /// 「開き直す」で起動されたときは、前の自分が終わるのを待つ。
+    private func waitForPreviousInstance() -> Bool {
+        let pid = pid_t(UserDefaults.standard.integer(forKey: Studio.previousPIDKey))
+        guard pid > 0 else { return false }
+        let deadline = Date().addingTimeInterval(5)
+        while kill(pid, 0) == 0 {
+            if Date() > deadline { return false }
+            usleep(50_000)
+        }
+        return true
     }
 
     /// 2 つ起動すると、仮想カメラと設定ファイルを取り合ってしまう。

@@ -63,6 +63,7 @@ struct CameraBar: View {
         switch studio.cameraExtension.state {
         case .notInstalled, .failed: Button("仮想カメラを入れる") { studio.cameraExtension.install() }
         case .needsApproval: Button("システム設定を開く") { studio.cameraExtension.openSystemSettings() }
+        case .installed where studio.needsRelaunch: Button("開き直す") { studio.relaunch() }
         default: EmptyView()
         }
     }
@@ -84,7 +85,7 @@ struct CameraBar: View {
         case .notInstalled: return "仮想カメラがまだ入っていません"
         case .installing: return "仮想カメラを入れています"
         case .needsApproval:
-            return "システム設定の「一般」→「ログイン項目と機能拡張」→「カメラ機能拡張」で、\(AppInfo.name)をオンにしてください"
+            return "システム設定の「一般」→「ログイン項目」→「機能拡張」で、\(AppInfo.name)の ⓘ を押してオンにしてください"
         case .removing: return "仮想カメラを削除しています"
         case .needsRestart: return "Macを再起動すると完了します"
         case .failed(let reason): return "仮想カメラを入れられませんでした: \(reason)"
@@ -95,6 +96,8 @@ struct CameraBar: View {
                 return "仮想カメラに出力中\(pattern) \(studio.frameInfo.framesPerSecond)fps"
             case _ where studio.isCameraDenied:
                 return "システム設定の「プライバシーとセキュリティ」→「カメラ」で、\(AppInfo.name)をオンにしてください"
+            case .disconnected where studio.needsRelaunch:
+                return "仮想カメラが新しくなりました。\(AppInfo.name)を開き直すとつながります"
             case .disconnected: return "仮想カメラにつないでいます"
             case .failed(let reason): return reason
             }

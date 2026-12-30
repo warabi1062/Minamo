@@ -1,6 +1,7 @@
 import CoreMediaIO
 import Foundation
 import MinamoShared
+import os
 
 /// 会議アプリが読む側のストリーム。
 final class OutputStreamSource: NSObject, CMIOExtensionStreamSource {
@@ -33,6 +34,7 @@ final class OutputStreamSource: NSObject, CMIOExtensionStreamSource {
 
 /// Minamo アプリが書き込む側のストリーム。
 final class InputStreamSource: NSObject, CMIOExtensionStreamSource {
+    private let log = Logger(subsystem: CameraIdentity.extensionBundleID, category: "input")
     private(set) var stream: CMIOExtensionStream!
     private weak var camera: CameraDeviceSource?
 
@@ -63,7 +65,10 @@ final class InputStreamSource: NSObject, CMIOExtensionStreamSource {
 
     /// ほかのアプリが映像を差し込めないように、Minamo だけを受け付ける。
     func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
-        guard client.signingID == CameraIdentity.appBundleID else { return false }
+        guard ClientVerifier.isMinamo(pid: client.pid) else {
+            log.error("Minamo 以外からの送信を断りました (pid \(client.pid))")
+            return false
+        }
         camera?.setInputClient(client)
         return true
     }
