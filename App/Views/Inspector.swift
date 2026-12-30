@@ -94,7 +94,8 @@ struct SourceSettings: View {
             if settings.isUnselected {
                 Text("選んでください").tag(current)
             } else if !studio.syphonServers.contains(current) {
-                Text("\(current.label)（起動していません）").tag(current)
+                let isRunning = studio.frameInfo.statuses[source.id]?.message == nil
+                Text(isRunning ? current.label : "\(current.label)（起動していません）").tag(current)
             }
             ForEach(studio.syphonServers) { Text($0.label).tag($0) }
         }

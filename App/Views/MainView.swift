@@ -94,6 +94,8 @@ struct CameraBar: View {
             case .connected:
                 let pattern = studio.showsTestPattern ? "（テスト映像）" : ""
                 return "仮想カメラに出力中\(pattern) \(studio.frameInfo.framesPerSecond)fps"
+            case _ where studio.isCameraDenied:
+                return "システム設定の「プライバシーとセキュリティ」→「カメラ」で、\(AppInfo.name)をオンにしてください"
             case .disconnected: return "仮想カメラにつないでいます"
             case .failed(let reason): return reason
             }

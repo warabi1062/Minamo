@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Metal
 import Syphon
 
@@ -46,6 +46,11 @@ final class SyphonProvider: SourceProvider {
     private var client: SyphonMetalClient?
     private var nextAttempt: TimeInterval = 0
     private var hasFrame = false
+    /// つないでいる出力元のアプリ
+    private var owner: NSRunningApplication?
+    private var connectedID: String?
+    /// 強制終了した出力元は Syphon の一覧に残り続けるので、覚えておいて避ける
+    private var deadIDs = Set<String>()
 
     init(settings: SyphonSettings, device: MTLDevice) {
         self.settings = settings
@@ -70,7 +75,13 @@ final class SyphonProvider: SourceProvider {
     }
 
     func frame() -> SourceFrame? {
-        if let client, !client.isValid { disconnect() }
+        if owner?.isTerminated == true {
+            // 強制終了では終了の知らせが来ず、client は有効なままになる
+            if let connectedID { deadIDs.insert(connectedID) }
+            disconnect()
+        } else if let client, !client.isValid {
+            disconnect()
+        }
         if client == nil { connectIfNeeded() }
         guard let texture = client?.newFrameImage() else {
             hasFrame = false
@@ -89,7 +100,11 @@ final class SyphonProvider: SourceProvider {
         let found = SyphonDirectory.descriptions(
             appName: settings.appName.isEmpty ? nil : settings.appName,
             serverName: settings.serverName.isEmpty ? nil : settings.serverName)
-        guard let description = found.first else { return }
+        func id(_ description: [String: Any]) -> String? { description[SyphonServerDescriptionUUIDKey] as? String }
+        guard let description = found.last(where: { id($0).map { !deadIDs.contains($0) } ?? true }) else { return }
+        connectedID = id(description)
+        let appName = description[SyphonServerDescriptionAppNameKey] as? String
+        owner = NSWorkspace.shared.runningApplications.last { $0.localizedName == appName }
         client = SyphonMetalClient(
             serverDescription: description, device: device, options: nil, newFrameHandler: nil)
     }
@@ -97,6 +112,8 @@ final class SyphonProvider: SourceProvider {
     private func disconnect() {
         client?.stop()
         client = nil
+        owner = nil
+        connectedID = nil
         hasFrame = false
     }
 }

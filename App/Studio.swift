@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import MinamoCore
 import Observation
 import ServiceManagement
@@ -16,6 +17,8 @@ final class Studio {
 
     private(set) var frameInfo = RenderEngine.FrameInfo()
     private(set) var cameraState = CameraSink.State.disconnected
+    /// カメラの許可がなく、つなげないと思われる状態
+    private(set) var isCameraDenied = false
     private(set) var filterEntries: [FilterLibrary.Entry] = []
     private(set) var syphonServers: [SyphonServer] = []
     var showsTestPattern = false { didSet { engine.setShowsTestPattern(showsTestPattern) } }
@@ -30,6 +33,8 @@ final class Studio {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var statusTimer: Timer?
     @ObservationIgnored private var activity: NSObjectProtocol?
+    @ObservationIgnored private var disconnectedSince: Date?
+    @ObservationIgnored private var asksCameraAccess = false
 
     init() throws {
         engine = try RenderEngine()
@@ -106,8 +111,28 @@ final class Studio {
                 || info.framesPerSecond != frameInfo.framesPerSecond { frameInfo = info }
         }
         if sink.state != cameraState { cameraState = sink.state }
+        requestCameraAccessIfNeeded()
         let servers = SyphonDirectory.servers
         if servers != syphonServers { syphonServers = servers }
+    }
+
+    /// 仮想カメラに書き込むにも、カメラの許可がいることがある。つながらないときだけ許可を求める。
+    private func requestCameraAccessIfNeeded() {
+        guard cameraExtension.state == .installed, cameraState != .connected else {
+            disconnectedSince = nil
+            return
+        }
+        let since = disconnectedSince ?? Date()
+        disconnectedSince = since
+        guard Date().timeIntervalSince(since) > 3 else { return }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .notDetermined:
+            guard !asksCameraAccess else { return }
+            asksCameraAccess = true
+            AVCaptureDevice.requestAccess(for: .video) { _ in }
+        case .denied, .restricted: isCameraDenied = true
+        default: isCameraDenied = false
+        }
     }
 
     // MARK: 選択中のソース
