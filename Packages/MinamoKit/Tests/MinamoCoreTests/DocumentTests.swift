@@ -88,6 +88,37 @@ struct DocumentTests {
         #expect(document.currentSceneID == second)
     }
 
+    @Test func コピーしたノードを別のシーンに貼れる() throws {
+        var document = Document()
+        let item = document.addSource(name: "A", kind: red)
+        document.updateItem(item.id) { $0.placement.x = 50 }
+        let filter = document.addFilter("a.metal", after: item.id)
+        document.updateFilter(filter.filterID!) { $0.values["x"] = 0.5 }
+        let copied = try #require(document.clip(Set(document.currentScene.graph.nodes.map(\.id))))
+        #expect(!copied.nodes.contains { $0.kind == .output })
+        let clip = try JSONDecoder().decode(NodeClip.self, from: JSONEncoder().encode(copied))
+
+        document.addScene()
+        let pasted = try unwrap(document.paste(clip, offset: (10, 0)))
+        let graph = document.currentScene.graph
+        #expect(pasted.count == 3)
+        let source = try #require(graph.nodes.first { $0.isSource }), copy = try #require(graph.nodes.first { $0.filterID != nil })
+        #expect(source.item?.placement.x == 50 && source.item?.sourceID != item.sourceID)
+        #expect(copy.inputs == [source.id] && copy.filterID != filter.filterID)
+        #expect(document.filter(copy.filterID!)?.values == ["x": 0.5])
+        #expect(graph.nodes.contains { $0.inputs == [copy.id] && pasted.contains($0.id) })
+    }
+
+    @Test func コピーした後に元を消しても貼れる() throws {
+        var document = Document()
+        let item = document.addSource(name: "A", kind: red)
+        let clip = try #require(document.clip([item.id]))
+        document.removeItem(item.id)
+        document.paste(clip, linked: true, offset: (0, 0))
+        #expect(document.sources.map(\.name) == ["A"])
+        #expect(document.clip([]) == nil)
+    }
+
     @Test func 重なりの順を動かせる() {
         var document = Document()
         let ids = ["A", "B", "C"].map { document.addSource(name: $0, kind: red).id }

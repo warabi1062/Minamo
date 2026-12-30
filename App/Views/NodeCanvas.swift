@@ -12,7 +12,7 @@ struct NodeCanvas: NSViewRepresentable {
 }
 
 @MainActor
-final class NodeCanvasView: NSView {
+final class NodeCanvasView: NSView, NSMenuItemValidation {
     private static let socketReach: CGFloat = 13
     private static let linkReach: CGFloat = 7
     /// Option を押したクリックの手ぶれで、線から外してしまわない距離
@@ -492,7 +492,26 @@ final class NodeCanvasView: NSView {
         return super.resignFirstResponder()
     }
 
+    // MARK: 編集メニュー
+
     override func selectAll(_ sender: Any?) { studio.selectedNodeIDs = Set(graph.nodes.map(\.id)) }
+
+    @objc func copy(_ sender: Any?) { studio.copySelectedNodes() }
+
+    @objc func cut(_ sender: Any?) {
+        studio.copySelectedNodes()
+        studio.removeSelection()
+    }
+
+    @objc func paste(_ sender: Any?) { studio.pasteNodes(centeredAt: mousePoint) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)), #selector(cut(_:)): studio.selectedNodeIDs.contains { graph[$0].map { $0.kind != .output } ?? false }
+        case #selector(paste(_:)): studio.canPasteNodes
+        default: true
+        }
+    }
 
     // MARK: 画像を落とす
 

@@ -125,40 +125,14 @@ extension Document {
         removeUnused()
     }
 
-    /// ノードをまとめて複製する。複製どうしの線だけをコピーし、線の途中に挟めるように、外とはつながない。
+    /// ノードをまとめて複製する。
     /// - Parameter linked: フィルターの設定とソースの中身を、元と共有する
     /// - Returns: 複製したノード
     @discardableResult
     public mutating func duplicateNodes(
         _ ids: Set<UUID>, linked: Bool, offset: (x: Double, y: Double) = (40, 40)
     ) -> Set<UUID> {
-        let originals = currentScene.graph.nodes.filter { ids.contains($0.id) && $0.kind != .output }
-        let copies = Dictionary(uniqueKeysWithValues: originals.map { ($0.id, UUID()) })
-        for original in originals {
-            var node = original
-            node.id = copies[original.id]!
-            node.x += offset.x
-            node.y += offset.y
-            node.inputs = node.inputs.map { $0.flatMap { copies[$0] } }
-            if node.kind == .merge { node.inputs.removeAll { $0 == nil } }
-            switch node.kind {
-            case .source(var item):
-                item.id = node.id
-                item.isLocked = false
-                if !linked, var source = source(item.sourceID) {
-                    source.id = UUID()
-                    source.name = uniqueSourceName(source.name)
-                    sources.append(source)
-                    item.sourceID = source.id
-                }
-                node.kind = .source(item)
-            case .filter(let id):
-                if !linked, let copy = copyFilter(id) { node.kind = .filter(copy) }
-            case .merge, .output: break
-            }
-            updateGraph { $0.add(node) }
-        }
-        return Set(copies.values)
+        clip(ids).map { paste($0, linked: linked, offset: offset) } ?? []
     }
 
     /// 中身を別々に変えられるコピーを、元のすぐ手前に重ねる。フィルターも同じようにかける。

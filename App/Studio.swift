@@ -334,6 +334,27 @@ final class Studio {
         if !copies.isEmpty { selectedNodeIDs = copies }
     }
 
+    // MARK: コピーと貼り付け
+
+    var canPasteNodes: Bool { NSPasteboard.general.availableType(from: [.minamoNodes]) != nil }
+
+    func copySelectedNodes() {
+        guard let clip = document.clip(selectedNodeIDs), let data = try? JSONEncoder().encode(clip) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data, forType: .minamoNodes)
+    }
+
+    /// - Parameter center: 貼ったノード全体の中央を置く場所
+    func pasteNodes(centeredAt center: CGPoint) {
+        guard let data = NSPasteboard.general.data(forType: .minamoNodes),
+              let clip = try? JSONDecoder().decode(NodeClip.self, from: data) else { return }
+        let frames = clip.nodes.map { NodeLayout($0, studio: self).frame }
+        guard let first = frames.first else { return }
+        let bounds = frames.dropFirst().reduce(first) { $0.union($1) }
+        let pasted = document.paste(clip, offset: ((center.x - bounds.midX).rounded(), (center.y - bounds.midY).rounded()))
+        if !pasted.isEmpty { selectedNodeIDs = pasted }
+    }
+
     /// 選択中の線かノードを消す。
     func removeSelection() {
         if let link = selectedLink {
@@ -401,6 +422,10 @@ final class Studio {
             }
         }
     }
+}
+
+extension NSPasteboard.PasteboardType {
+    static let minamoNodes = Self("com.warabi1062.minamo.nodes")
 }
 
 extension NSDraggingInfo {
