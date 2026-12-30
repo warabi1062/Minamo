@@ -103,7 +103,9 @@ struct FilterLibraryTests {
     @Test func 同梱の見本はすべて使える() {
         let library = FilterLibrary(device: device, userFolder: folder)
         library.reloadAndWait()
-        #expect(Set(library.entries.map(\.name)) == ["色調補正", "縁取り", "ビネット", "影", "マスク"])
+        #expect(Set(library.entries.map(\.name)) == [
+            "色調補正", "縁取り", "ビネット", "影", "マスク", "グリッチ", "走査線", "モザイク", "色相", "波打ち", "ネオン",
+        ])
         for entry in library.entries {
             #expect(entry.error == nil, "\(entry.name)")
             #expect(entry.definition?.parameters.isEmpty == false)
@@ -155,7 +157,7 @@ struct FilterLibraryTests {
         #expect(first != second)
         _ = try library.createNew()
         library.reloadAndWait()
-        #expect(library.entries.count == 8)
+        #expect(library.entries.count == 14)
         #expect(library.entries.allSatisfy { $0.error == nil })
         #expect(library.entries.map(\.id).filter { $0.contains { !$0.isASCII } } == [])
         let names = library.entries.map(\.name)

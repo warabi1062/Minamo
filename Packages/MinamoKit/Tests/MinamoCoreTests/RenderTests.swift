@@ -138,6 +138,44 @@ struct RenderTests {
         #expect(try red(at: 2.1) == 0)
     }
 
+    /// 色と不透明度がなめらかに変わる絵。左上の角のあたりは透明
+    private let pattern = """
+        float4 filter(float2 uv, Input in) { return float4(uv.x, uv.y, 1.0 - uv.x, smoothstep(0.3, 0.8, uv.x + uv.y)); }
+        """
+
+    /// 白い背景に重ねた模様に、フィルターをかけて 1 秒動かした絵
+    private func patternImage(_ engine: RenderEngine, filter file: String?, strength: Double? = nil) throws -> Image {
+        var document = Document()
+        document.addSource(name: "白", kind: color(1, 1, 1, width: 640, height: 480))
+        let item = document.addSource(name: "模様", kind: color(0, 0, 0, width: 640, height: 480))
+        let pattern = document.addFilter("pattern.metal", after: item.id)
+        if let file {
+            let filter = document.addFilter(file, after: pattern.id)
+            if let strength { document.updateFilter(filter.filterID!) { $0.values["strength"] = strength } }
+        }
+        engine.setDocument(document)
+        for frame in 0..<30 { _ = engine.drawFrame(time: Double(frame) / 30) }
+        return Image(try #require(engine.drawFrame(time: 1)).buffer)
+    }
+
+    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon"])
+    func 強さが0なら元の絵のままで効かせても透明なところは黒くならない(_ name: String) throws {
+        let engine = try engine(filters: ["pattern.metal": pattern])
+        let original = try patternImage(engine, filter: nil)
+        let off = try patternImage(engine, filter: name + ".metal", strength: 0)
+        let on = try patternImage(engine, filter: name + ".metal")
+        var changed = 0, differences = 0
+        for y in stride(from: 0, to: 480, by: 7) {
+            for x in stride(from: 0, to: 640, by: 7) {
+                if off[x, y] != original[x, y] { differences += 1 }
+                if !on[x, y].isClose(to: original[x, y], tolerance: 8) { changed += 1 }
+            }
+        }
+        #expect(differences == 0)
+        #expect(changed > 300, "\(changed)")
+        #expect(on[5, 5].isClose(to: Pixel(r: 255, g: 255, b: 255)), "\(on[5, 5])")
+    }
+
     @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
         let engine = try engine(filters: ["add.metal": add])
         var document = Document()
