@@ -101,7 +101,8 @@ public struct FilterCompiler: Sendable {
             float4 c = minamo.filter(uv, input);
             if (any(isnan(c)) || any(isinf(c))) { return float4(0.0); }
             float a = saturate(c.a);
-            return float4(minamo_decode(saturate(c.rgb)) * a, a);
+            // 16 ビット小数に切り捨てられても、色を変えないフィルターなら元の値に戻るように、最小の桁の半分より小さく足しておく
+            return float4(minamo_decode(saturate(c.rgb)) * a, a) * (1.0 + 1.0 / 8192.0);
         }
         """
     }
