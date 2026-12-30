@@ -42,7 +42,7 @@ struct RenderTests {
 
     private func draw(_ engine: RenderEngine, _ document: Document) throws -> Image {
         engine.setDocument(document)
-        return Image(try #require(engine.drawFrame(time: 0)).0)
+        return Image(try #require(engine.drawFrame(time: 0)).buffer)
     }
 
     private func color(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1, width: Int = 100, height: Int = 100) -> SourceKind {
@@ -117,6 +117,25 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 128, g: 0, b: 0)))
         document.updateValue(value.id, to: 9)
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+    }
+
+    @Test func 周期が起きている間だけフィルターに効く() throws {
+        let engine = try engine(filters: ["red.metal": """
+            // @param level "強さ" 0 1 1
+            float4 filter(float2 uv, Input in) { return float4(level, 0, 0, 1); }
+            """])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(0, 0, 1))
+        let filter = document.addFilter("red.metal", after: item.id)
+        let cycle = document.addCycle(to: InputSocket(node: filter.id, parameter: "level"))
+        for field in [CycleSettings.Field.peakMaximum, .peakMinimum, .lengthMaximum, .lengthMinimum] { document.updateCycle(cycle.id, field, to: 1) }
+        engine.setDocument(document)
+        func red(at time: Double) throws -> Int { Image(try #require(engine.drawFrame(time: time)).buffer)[50, 50].r }
+        #expect(try red(at: 0) == 0)
+        engine.fireCycle(cycle.id)
+        #expect(try red(at: 1) == 255)
+        #expect(try red(at: 1.9) == 255)
+        #expect(try red(at: 2.1) == 0)
     }
 
     @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
@@ -254,7 +273,7 @@ struct RenderTests {
         for _ in 0..<100 where engine.drawFrame(time: 0)?.1[item.sourceID]?.status != .ready {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let (buffer, infos) = try #require(engine.drawFrame(time: 0))
+        let (buffer, infos, _) = try #require(engine.drawFrame(time: 0))
         #expect(infos[item.sourceID]?.size == CGSize(width: 40, height: 40))
         let image = Image(buffer)
         #expect(image[20, 5] == Pixel(r: 0, g: 0, b: 255))
