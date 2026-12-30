@@ -6,7 +6,15 @@ import SwiftUI
 /// ここでは描くだけで、マウスとキーの操作は `NodeCanvas` がまとめて受け取る。
 struct NodeEditor: View {
     let studio: Studio
+    let arrangement: PaneArrangement
     @State private var state = NodeEditorState()
+    /// 最後に表示した並べ方
+    @State private var shownArrangement: PaneArrangement?
+
+    private struct Shape: Equatable {
+        var size: CGSize
+        var arrangement: PaneArrangement
+    }
     @State private var showsHelp = false
 
     var body: some View {
@@ -109,10 +117,12 @@ struct NodeEditor: View {
         }
         .overlay { NodeCanvas(studio: studio, state: state) }
         .overlay(alignment: .bottomTrailing) { ZoomControl(state: state).padding(10) }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            let isFirst = state.size == .zero
-            state.size = size
-            if isFirst { state.fit(studio.nodeLayouts) }
+        .onGeometryChange(for: Shape.self) { [arrangement] in Shape(size: $0.size, arrangement: arrangement) } action: { shape in
+            // 並べ方を変えて形が変わると、ノードが見えないところに行ってしまうことがある
+            let needsFit = shownArrangement != shape.arrangement && state.size != shape.size
+            shownArrangement = shape.arrangement
+            state.size = shape.size
+            if needsFit { state.fit(studio.nodeLayouts) }
         }
         .onChange(of: studio.document.currentSceneID) { state.fit(studio.nodeLayouts) }
         // フィルターの読み込みが終わるとノードの高さが決まる
