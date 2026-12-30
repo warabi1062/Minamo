@@ -571,15 +571,19 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
     }
 
-    // MARK: 画像を落とす
+    // MARK: ファイルを落とす
 
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { sender.imageURLs.isEmpty ? [] : .copy }
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.imageURLs.isEmpty && sender.filterURLs.isEmpty ? [] : .copy
+    }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let urls = sender.imageURLs
+        let images = sender.imageURLs, filters = sender.filterURLs
         let point = state.toModel(convert(sender.draggingLocation, from: nil))
-        studio.addImages(urls, at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y - NodeLayout.header / 2))
-        return !urls.isEmpty
+        let place = CGPoint(x: point.x - NodeLayout.width / 2, y: point.y - NodeLayout.header / 2)
+        if !images.isEmpty { studio.addImages(images, at: place) }
+        if !filters.isEmpty { studio.addFilterFiles(filters, at: place) }
+        return !images.isEmpty || !filters.isEmpty
     }
 
     // MARK: メニュー

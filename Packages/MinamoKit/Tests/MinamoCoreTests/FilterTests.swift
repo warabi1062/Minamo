@@ -178,6 +178,56 @@ struct FilterLibraryTests {
         #expect(names.contains("新しいフィルター"))
     }
 
+    @Test func 取り込むとコピーされ元を消しても使える() throws {
+        let outside = folder.appending(path: "outside"), user = folder.appending(path: "user")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let library = FilterLibrary(device: device, userFolder: user)
+        library.reloadAndWait()
+        func file(_ name: String, _ text: String) throws -> URL {
+            let url = outside.appending(path: name)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+        func name(_ id: String) -> String? { library.entries.first { $0.id == id }?.name }
+
+        let red = try file("red.metal", source("float4(1, 0, 0, 1)"))
+        #expect(try library.importFile(red) == "red.metal")
+        // もう一度取り込んでも増えない
+        #expect(try library.importFile(red) == "red.metal")
+        try FileManager.default.removeItem(at: red)
+        library.reloadAndWait()
+        #expect(library.compiled("red.metal") != nil)
+
+        // 中身の違う同じ名前のファイルと、同梱と同じ名前のファイルは、別のものになる
+        #expect(try library.importFile(file("red.metal", source("float4(0.5, 0, 0, 1)"))) == "red-2.metal")
+        #expect(name("red.metal") == "red" && name("red-2.metal") == "red 2")
+        #expect(try library.importFile(file("Shadow.metal", source("float4(0.0)"))) == "Shadow-2.metal")
+        #expect(library.entries.first { $0.id == "shadow.metal" }?.isBuiltIn == true)
+
+        // 日本語のファイル名は、画面の名前に残す
+        #expect(try library.importFile(file("赤い光.metal", source("float4(0.2)"))) == "imported-filter.metal")
+        #expect(name("imported-filter.metal") == "赤い光")
+        #expect(try library.importFile(file("青い光.metal", "// @name \"青\"\n" + source("float4(0.3)"))) == "imported-filter-2.metal")
+        #expect(name("imported-filter-2.metal") == "青")
+    }
+
+    @Test func 使えないファイルは理由を知らせて取り込まない() throws {
+        let user = folder.appending(path: "user")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = FilterLibrary(device: device, userFolder: user, builtInFolder: nil)
+        func message(_ text: String) throws -> String {
+            try write(text, "x.metal")
+            do {
+                _ = try library.importFile(folder.appending(path: "x.metal"))
+                return ""
+            } catch { return error.localizedDescription }
+        }
+        #expect(try message("kernel void blur(uint2 id [[thread_position_in_grid]]) {}").contains("用に書かれたフィルターではない"))
+        #expect(try message(source("oops")).contains("1行目"))
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: user.path)) ?? [] == [])
+    }
+
     @Test func Windowsの改行でも読める() throws {
         let text = "// @name \"赤\"\r\n// @param level \"強さ\" 0 1 0.5\r\n" + source("float4(level)") + "\r\n"
         let definition = try FilterCompiler(device: device).compile(text).definition

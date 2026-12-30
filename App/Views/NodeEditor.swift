@@ -83,6 +83,7 @@ struct NodeEditor: View {
         }
         Divider()
         Button("フィルターを新しく作る…") { studio.createFilter() }
+        Button("フィルターのファイルを取り込む…") { add { studio.chooseFilterFiles() } }
         Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
     }
 

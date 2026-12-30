@@ -438,6 +438,37 @@ final class Studio {
         perform { NSWorkspace.shared.open(try engine.filters.copyForEditing(entry)) }
     }
 
+    /// フィルターのファイルを選んで取り込み、最後の 1 つを `insertNode` と同じところに挟む。
+    func chooseFilterFiles() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: FilterLibrary.fileExtension)].compactMap { $0 }
+        panel.allowsMultipleSelection = true
+        panel.message = "取り込むフィルターのファイル（.\(FilterLibrary.fileExtension)）を選んでください"
+        guard panel.runModal() == .OK, let file = importFilters(panel.urls).last else { return }
+        insertNode(.filter(file: file))
+    }
+
+    /// Finder から落としたフィルターを取り込み、ノードを置く。線にはつながない。
+    func addFilterFiles(_ urls: [URL], at point: CGPoint) {
+        beginDrag()
+        defer { endDrag() }
+        for (index, file) in importFilters(urls).enumerated() {
+            addNode(.filter(file: file), at: CGPoint(x: point.x + CGFloat(index) * 40, y: point.y + CGFloat(index) * 40))
+        }
+    }
+
+    /// 使えないファイルがあれば、理由をまとめて知らせる。
+    private func importFilters(_ urls: [URL]) -> [String] {
+        var files: [String] = [], failures: [String] = []
+        for url in urls {
+            do { files.append(try engine.filters.importFile(url)) } catch { failures.append(error.localizedDescription) }
+        }
+        // 足したノードに、一瞬「見つかりません」と出ないようにする
+        filterEntries = engine.filters.entries
+        if !failures.isEmpty { notice = failures.joined(separator: "\n\n") }
+        return files
+    }
+
     func openFilter(_ entry: FilterLibrary.Entry) { NSWorkspace.shared.open(entry.url) }
 
     func openFilterFolder() { NSWorkspace.shared.open(engine.filters.userFolder) }
@@ -459,6 +490,12 @@ extension NSPasteboard.PasteboardType {
 }
 
 extension NSDraggingInfo {
+    /// Finder から落とされたフィルターのファイル
+    @MainActor var filterURLs: [URL] {
+        let urls = draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.filter { $0.pathExtension.lowercased() == FilterLibrary.fileExtension }
+    }
+
     /// Finder から落とされた画像ファイル
     @MainActor var imageURLs: [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [
