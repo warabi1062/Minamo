@@ -70,12 +70,11 @@ jobs:
           MINAMO_NOTARY_KEY: ${{ runner.temp }}/notary.p8
           MINAMO_NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           MINAMO_NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
-        run: Scripts/build.sh --version "$VERSION"
+        run: Scripts/build.sh --dmg --version "$VERSION"
 
       - name: Releases に下書きを作る
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ditto -c -k --keepParent dist/Minamo.app "Minamo-$VERSION.zip"
           # タグは、下書きを公開したときに、このコミットに付く
-          gh release create "v$VERSION" "Minamo-$VERSION.zip" --draft --target "$GITHUB_SHA" --generate-notes --title "Minamo $VERSION"
+          gh release create "v$VERSION" "dist/Minamo-$VERSION.dmg" --draft --target "$GITHUB_SHA" --generate-notes --title "Minamo $VERSION"

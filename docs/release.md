@@ -1,12 +1,12 @@
 # リリースの手順
 
-GitHub Actions の「Release」（`.github/workflows/release.yml`）を、バージョンを指定して実行する。テスト・ビルド・署名・公証をして、アプリの zip を付けた下書きを Releases に作る。公開は、中身を確かめてから手で行う。
+GitHub Actions の「Release」（`.github/workflows/release.yml`）を、バージョンを指定して実行する。テスト・ビルド・署名・公証をして、DMG を付けた下書きを Releases に作る。公開は、中身を確かめてから手で行う。
 
 ## リリースする
 
 1. GitHub の「Actions」→「Release」→「Run workflow」を開く
 2. ブランチは main のまま、バージョンに `0.2.0` のように入れて実行する
-3. 終わったら、Releases の下書きから zip をダウンロードして動かす
+3. 終わったら、Releases の下書きから DMG をダウンロードし、Minamo を「アプリケーション」にドラッグして動かす
 4. 問題がなければ「Publish release」を押す。このとき、ビルドしたコミットに `v0.2.0` のタグが付く
 
 ターミナルから実行するときは、次のようにする。
@@ -17,6 +17,14 @@ gh workflow run release.yml -f version=0.2.0
 
 - `Config/Shared.xcconfig` の `MARKETING_VERSION` は手元のビルド用なので、リリースのために書き換えない（書き換えると、拡張も変わったことになる）
 - main 以外での実行、`0.2.0` の形でないバージョン、もうあるバージョンは、エラーで止まる。下書きを作り直すときは、先に前の下書きを消す
+
+## DMG の窓
+
+開いた窓の背景とアイコンの並びは、`Design/dmg/` にある。CI では Finder を使わず、できあがったファイルをそのまま入れる。
+
+- 変えるときは、`background.svg` か `Scripts/make-dmg-layout.sh` を直し、手元でこのスクリプトを実行して、できた `background.tiff` と `window.dsstore` をコミットする
+- 背景はボリューム名と場所で探されるので、ボリューム名（`Minamo`）と背景のファイル名を変えるときは、`Scripts/build.sh` も合わせる
+- 公証は、アプリと DMG の 2 回行う。取り出した後のアプリが、ネットにつながっていなくても開けるようにするため
 
 ## 拡張の番号
 
