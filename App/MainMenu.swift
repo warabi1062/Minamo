@@ -3,7 +3,7 @@ import AppKit
 /// シーンの操作と、文字入力でコピーや取り消しを使えるようにするための、最小限のメニュー。
 @MainActor
 enum MainMenu {
-    static func make(view: NSMenu, scene: NSMenu) -> NSMenu {
+    static func make(edit: NSMenu, view: NSMenu, scene: NSMenu) -> NSMenu {
         let main = NSMenu()
         add("", to: main, items: [
             item("\(AppInfo.name)について", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
@@ -13,15 +13,7 @@ enum MainMenu {
             .separator(),
             item("\(AppInfo.name)を終了", #selector(NSApplication.terminate(_:)), "q"),
         ])
-        add("編集", to: main, items: [
-            item("取り消す", Selector(("undo:")), "z"),
-            item("やり直す", Selector(("redo:")), "Z"),
-            .separator(),
-            item("カット", #selector(NSText.cut(_:)), "x"),
-            item("コピー", #selector(NSText.copy(_:)), "c"),
-            item("ペースト", #selector(NSText.paste(_:)), "v"),
-            item("すべてを選択", #selector(NSText.selectAll(_:)), "a"),
-        ])
+        add(edit, to: main)
         add(view, to: main)
         add(scene, to: main)
         return main
