@@ -1,175 +1,59 @@
 # Minamo
 
-OBS から仮想カメラに要らないものを抜き、フィルターの自作を楽にした Mac 用の仮想カメラアプリ。
+A virtual camera for Mac. Arrange your sources as you would in OBS, connect effects as nodes, and pick Minamo as the camera in Zoom, Google Meet and other apps.
 
-[Glemir](https://github.com/warabi1062/Glemir) のアバター映像を、社内 MTG や友達との通話で使うために作っている。名前は「水面（みなも）」から。
+It does one thing: make the picture your camera shows. There is no streaming, recording or audio.
 
-> 開発中。
+> The app's interface is in Japanese only for now.
 
-## できること
+## Features
 
-- **出力**: 1920×1080 か 1280×720、30fps か 60fps。アプリの起動中は常に映像を出す
-- **ソース**: Syphon・画像・単色。複数置けて、移動・拡大縮小・前後の入れ替えが自由
-- **ノード**: ソース・エフェクト・最終出力などを線でつなぐ。エフェクトは 1 つずつ別のノードで、映像の線に直接挟むか、「エフェクト合成」にまとめてつないで、上から順にかける。1 つのエフェクトで使えるのは、どちらか片方。1 つのエフェクトを何か所にも使える。「値」ノードの数を、フィルターの設定につなげる。「数値の周期」なら時間に合わせて数が変わり、「オン・オフの周期」ならノードのスイッチがときどき入る
-- **フィルター**: Metal の 1 ファイル。保存で即反映する。ぼかし・影・クロマキーから、グリッチ・万華鏡・トンネルまで 45 種類を同梱
-- **シーン**: 配置とつなぎ方はシーンごとに持つ。複製したシーンとは、ソースの中身とフィルターの設定を共有する
-- **操作感**: プレビューは OBS、ノードは Blender に合わせる。普段はメニューバーに常駐する
+- **Sources**: video from any app that supports [Syphon](https://syphon.info), images, and solid colors
+- **Node editor**: chain, branch and share effects, and let them switch on or change over time
+- **45 built-in filters**: from blur, shadow and chroma key to glitch, hologram and kaleidoscope
+- **Your own filters**: a single Metal file each, applied to the live video every time you save
+- **Scenes**: switch between setups without interrupting the call
 
-配信・録画・音声・トランジションは扱わない。
+## Install
 
-## 仕組み
+Requires macOS 14 or later.
 
+1. Open the DMG from [Releases](https://github.com/warabi1062/Minamo/releases) and drag Minamo to Applications
+2. Open Minamo and click 仮想カメラをインストール (Install Virtual Camera)
+3. In System Settings → General → Login Items & Extensions, turn on the camera extension for Minamo
+4. Choose Minamo as the camera in your meeting app
+
+Then press <kbd>Shift</kbd> + <kbd>A</kbd> in the node editor to add a source or a filter. The [usage guide](docs/usage.md) covers the rest.
+
+## Write a filter
+
+This is a complete filter. `@param` becomes a slider in the app.
+
+```metal
+// @name "Invert"
+// @param strength "Strength" 0.0 1.0 0.5
+
+float4 filter(float2 uv, Input in) {
+    float4 c = in.source(uv);
+    c.rgb = mix(c.rgb, 1.0 - c.rgb, strength);
+    return c;
+}
 ```
-ソース → [フィルター…] → レイヤー合成 → [フィルター…] → 最終出力 → Camera Extension → Zoom / Meet
-```
 
-これが基本の形で、枝分かれや「レイヤー合成」の入れ子もできる。
+See [Writing filters](docs/filters.md) for everything a filter can do.
 
-合成とフィルターはアプリ側で行い、Camera Extension は受け取った映像を出すだけにする。
+## Build
 
-## 使い方
-
-1. [Releases](https://github.com/warabi1062/Minamo/releases) の DMG を開き、Minamo を「アプリケーション」にドラッグする
-2. 「アプリケーション」フォルダの Minamo を開き、「仮想カメラをインストール」を押す
-3. システム設定の「一般」→「ログイン項目」→「機能拡張」で、Minamo の ⓘ を押してオンにする
-4. 会議アプリのカメラで Minamo を選ぶ
-
-新しい版にするときは、通話中を避け、Minamo を終了してから、同じようにドラッグして置き換える。
-
-やめるときは、Minamo を終了してゴミ箱に入れる。カメラの拡張も、macOS がいっしょに消す。
-
-映像の大きさとコマ数は、タイトルバーの右上に出ている今の設定を押して選ぶ。どのシーンでも同じものを使い、配置やフィルターの見た目は変わらない。通話中に変えても映像は途切れない。会議アプリに出るカメラの大きさは、カメラを使っているアプリがなくなったときに切り替わる。
-
-プレビューとノードの並べ方は、タイトルバー右端のボタンか、メニューバーの「表示」→「レイアウト」で選ぶ。プレビューを上・下・左・右に置けるほか、片方だけにもできる。境界はドラッグで動かし、ダブルクリックで元の位置に戻す。
-
-画面の外観は、メニューバーの「表示」→「外観」で「システムに合わせる」「ライト」「ダーク」から選ぶ。会議アプリに出る映像は変わらない。
-
-プレビューの操作は OBS に合わせている。
-
-| 操作 | 動き |
-|---|---|
-| ドラッグ | 移動。端と中央に吸着する。選択中のソースは、ほかの後ろに隠れていても動かせる |
-| 四隅・辺をドラッグ | 縦横比を保って拡大縮小。Shift を押している間は、縦横を別々に変えられる |
-| 四隅・辺を Option + ドラッグ | 切り抜き。切った辺は緑の点線になる。外へ戻すと広がり、右クリックの「切り抜きを解除」で元に戻る。フィルターは切り抜いた形にかかる |
-| Command を押しながら | 吸着しない |
-| 矢印キー | 1 ピクセルずつ移動。Shift で 10 ピクセル |
-| 右クリック | 画面に合わせる・中央に置く・リセット・重なりの順など |
-| 画像をドロップ | 画像のソースを足す |
-
-### シーン
-
-メニューバーの「シーン」で切り替える。追加・名前の変更・複製・並べ替え・削除も同じメニューから。今のシーンの名前は、タイトルバーに出る。常駐アイコンのメニューからも切り替えられる。
-
-### ノード
-
-ソースもノードとして足す。足すと自動で「レイヤー合成」のいちばん手前につながる。プレビューの選択はノードと連動する。ソースとフィルターの設定は、どれもノードの上で変える。
-
-| 操作 | 動き |
-|---|---|
-| ●から●へドラッグ | 同じ色どうしをつなぐ（黄色は映像、紫はエフェクト、灰色は数、桃色はオン・オフ）。何もないところで離すと、その先のノードを選べる |
-| 線の端をドラッグ | つなぎ替える。何もないところで離すと外れる |
-| 線をクリック | 選ぶ。X、Delete で線だけを削除。右クリックで、途中にノードを挟める |
-| ●を Option + クリック | その●につながる線をすべて外す |
-| ノードを Option + ドラッグ | 線から外して動かす。前後の線はつながる |
-| ノードを線の上に置く | 間に挟む |
-| ●（空の入口）から何もないところへドラッグ | そこにつなぐソースやフィルターを選べる |
-| Shift + A、右クリック | ソース・エフェクト・エフェクト合成・レイヤー合成・値・数値の周期・オン・オフの周期を追加。フィルターは、動く見本で効果を確かめられる。名前や効果を打つと絞り込める（`shadow` のようなファイル名でもよい） |
-| 画像をドロップ | 画像のソースを足す |
-| フィルターのファイル（`.metal`）をドロップ | 取り込んで、エフェクトのノードを足す。元のファイルは消してよい |
-| エフェクトの右の紫の●を「エフェクト合成」へドラッグ | その映像に、ほかのエフェクトとまとめてかける。その間、黄色い●は塞がる。1 つのエフェクトを、いくつもの「エフェクト合成」につなげる |
-| エフェクトのノードを映像の線の上に置く | その映像に直接かかる。入口と出口の黄色い●をつないでも同じ。その間、紫の●は塞がって × が付く。線を外すと、また使える |
-| 「エフェクト合成」の「＋ エフェクトを追加」を押す | 選んだエフェクトを最後にかける |
-| 「エフェクト合成」の行を上下にドラッグ | かける順を変える。上から順にかかる |
-| 「エフェクト合成」のスイッチを押す | つないだエフェクトをまとめてオン・オフ。周期も 1 本つなげば済む。1 つだけ切るには、エフェクトのスイッチを使う |
-| エフェクトの名前の左の矢印を押す、H | 設定を閉じる・開く。閉じている間、設定につないだ線は見出しに集まる |
-| 「レイヤー合成」の行を上下にドラッグ | 重なりの順を変える。上ほど手前 |
-| ノードの名前をダブルクリック | 名前を変更。ソース以外は、空にすると元の名前に戻る |
-| ソースの鍵を押す | プレビューで動かないようにする |
-| ノードの値を横にドラッグ | 値を変える。Shift で細かく |
-| ノードの値をダブルクリック | 数を打ち込む。右クリックで初期値に戻せる |
-| エフェクトの名前の右の数字（共有している数）を押す | 設定の共有を解除 |
-| オレンジの知らせを押す | エラーなどの全文を見る |
-| Shift + D / Option + D | 複製 / 設定を共有して複製。複製は元から切り離し、いっしょに選んだものどうしの線だけを残す。設定を共有した複製は、周期・値・エフェクトの線もつないだままにする |
-| Command + C / X / V | コピー / カット / ペースト。別のシーンにも貼れる。ソースと設定は元とは別のものになり、選んでいないノードとの線は切れる。周期から切れたノードはオフになる |
-| 「オン」「オフ」の行を押す、M | オン・オフ。オフの間、ソースは映らず、フィルターはかからず、「レイヤー合成」はいちばん上の入力だけを通す |
-| 「元の絵も重ねる」の行を押す | 影と縁取りにあるスイッチ。オフにすると、影や線だけが出る。このときオフにすると、何も出ない |
-| X、Delete | 削除。前後の線はつながる |
-| スクロール、Space + ドラッグ、中ボタン | 移動 |
-| ピンチ、Command + スクロール、ホイール、右下の − ＋ | 拡大縮小。今の拡大率は右下に出る。↺ で 100% に戻る |
-| Option + Command + L | ノードを整列。映像の線がまっすぐになるように、左上から右下へ並べ、全体を表示する。上の並びのボタン、「表示」メニュー、ノードの右クリックからも使える |
-| Home | 全体を表示 |
-| Command + Z | 取り消す（ソースやシーンの編集も） |
-
-よくある使い方:
-
-- **エフェクトを役割ごとにまとめる**: ときどき効かせるもの（グリッチ・色収差など）と、いつもかけるもの（影・鉛筆画など）を、それぞれ 1 つの「エフェクト合成」につなぐ。周期をつなぐのは、「エフェクト合成」ごとに 1 本で済む
-- **同じ影を複数のソースに**: 影のノードを、それぞれのソースの「エフェクト合成」につなぐ。値を変えると、どちらも変わる
-- **いくつもの設定を 1 つの数で動かす**: フィルターの設定の左にある灰色の●から何もないところへドラッグし、「値」を選ぶ。今の値のまま「値」ノードができるので、その右の●をほかの設定にもつなぐ。つないだ設定は「値」ノードで変え、線を外すと元の値に戻る
-- **100秒に1回だけ効かせる**: フィルターのスイッチ（「オン」の行）の左にある桃色の●から何もないところへドラッグし、「オン・オフの周期」を選ぶ。オンの間だけ、フィルターが今の設定でかかる。間隔と長さには幅を持たせられ、起きるたびにその中から選び直す。両方を同じ数にすると、毎回同じになる。間隔は、始まりから次の始まりまで。「今すぐ試す」で、待たずに 1 回起こせる
-- **効くたびに強さを変える**: 「強さ」などの設定の左にある灰色の●に「数値の周期」をつなぐ。間隔ごとに、値の幅の中から選び直す。「いつ効くか」は、スイッチにつないだ「オン・オフの周期」で決める
-- **ときどき画像を出す**: 画像のソースのスイッチに「オン・オフの周期」をつなぐ
-- **最終出力にエフェクト**: 「最終出力」を右クリックし、「この前に挟む」で選ぶ
-- **影だけにグリッチ**: 影の「元の絵も重ねる」をオフにし、「エフェクト合成」で影の下にグリッチをつなぐ。元のソースの●からも「レイヤー合成」のいちばん上へ線を引くと、アバターはそのままで、影だけが乱れる
-- **まとめて 1 つの影**: ソースを別の「レイヤー合成」に集め、その後の「エフェクト合成」に影をつなぐ
-
-- **背景だけを動かす**: アバターの線に「プラズマ」「集中線」「トンネル」「光の粒」のどれかを挟む。アバターの後ろにだけ模様が出る。模様だけが欲しいときは「元の絵も重ねる」をオフにする
-- **まだらに消す・出す**: 「ディゾルブ」の「進み具合」に「値」をつなぎ、0 から 1 の間で動かす
-- **漂う粒を雪や桜にする**: 「光の粒」の設定を変える。値の目安は、フィルターのファイルの先頭に書いてある
-
-### 同梱のフィルター
-
-| 分類 | フィルター |
-|---|---|
-| 基本 | ぼかし、切り抜き・角丸、クロマキー、シャープ、端をなじませる、色調補正、マスク、影、縁取り、外枠、反射 |
-| 光 | 発光、リムライト、光の筋、きらめき、オーラ、ネオン、ビネット |
-| 色と質感 | 色相、2色刷り、網点、ドット絵、モザイク、走査線、VHS、ホログラム、文字アート、鉛筆画、サーモグラフィ |
-| 動きと変形 | グリッチ、色収差、波打ち、残像、フィードバック、万華鏡、ミラー、タイル、ズームブラー、渦、ディゾルブ、帯ずらし |
-| 背景 | プラズマ、集中線、トンネル、光の粒 |
-
-フィルターの作り方は [docs/filters.md](docs/filters.md) を参照。
-
-## ビルド
-
-Xcode と次の 3 つが必要。
-
-- Developer ID Application 証明書
-- プロビジョニングプロファイル。`Config/Minamo_Developer_ID.provisionprofile` に置く（コミットしない）
-- 公証の認証情報。`xcrun notarytool store-credentials` で `Glemir` の名前で保存したもの
+Compositing and filters live in a Swift package, which you can test without a signing certificate:
 
 ```bash
-Scripts/build.sh --install
+swift test --package-path Packages/MinamoKit
 ```
 
-ビルド・署名・公証をして `/Applications` に入れ、起動する。`--install` を外すと `dist/` に作るだけになる。別の証明書などを使うときは、環境変数 `MINAMO_IDENTITY` / `MINAMO_PROFILE` / `MINAMO_NOTARY_PROFILE` で指定する。SIP は有効のままでよい。
+Running the virtual camera needs an app signed with a Developer ID, because macOS only loads signed and notarized camera extensions. See [Building and releasing](docs/release.md).
 
-### 公証を待たずに試す
+## License
 
-```bash
-Scripts/build.sh --install --skip-notarize
-```
+Minamo is available under the [MIT License](LICENSE).
 
-作った Mac で動かすだけなら、アプリ本体に公証はいらない。公証が必要なのは拡張を入れるときなので、拡張（`CameraExtension/`、`MinamoShared`、`Config/` の関連ファイル）に変更がなければ、このコマンドで数秒で試せる。変更があるときはエラーで止まる。拡張に変更がない間は、公証する場合も含めて入っている拡張をそのまま使うので、入れ替えは起きない。
-
-### リリース
-
-GitHub Actions の「Release」をバージョンを指定して実行すると、公証済みの DMG を作り、Releases に下書きで置く。手元で DMG を作るときは `Scripts/build.sh --dmg` を使う。準備と手順は [docs/release.md](docs/release.md) を参照。
-
-### テスト
-
-```bash
-cd Packages/MinamoKit && swift test
-```
-
-## 構成
-
-| 場所 | 内容 |
-|---|---|
-| `App/` | 画面、メニューバー、拡張のインストール |
-| `CameraExtension/` | 仮想カメラ。受け取った映像を出し、途切れたら待機画像を出す |
-| `Packages/MinamoKit/Sources/MinamoCore/` | ソース・ノードのつながり・合成・フィルター・設定の保存・拡張への送信 |
-| `Packages/MinamoKit/Sources/MinamoShared/` | アプリと拡張で共有する ID と映像の大きさ |
-| `Packages/MinamoKit/Sources/Syphon/` | [Syphon](https://github.com/Syphon/Syphon-Framework) の受信部分（同じフォルダの License.txt に従う）。ライセンス文はアプリにも同梱し、「Minamo」メニューの「ライセンス」で読める |
-| `Config/` | 表示名、Info.plist、権限 |
-| `Design/` | アイコン、フィルターの見本、DMG の窓のもとになる絵 |
-
-設定は `~/Library/Application Support/Minamo/document.json` に保存する。
+It includes the receiving part of [Syphon](https://github.com/Syphon/Syphon-Framework), which is under [its own license](Packages/MinamoKit/Sources/Syphon/License.txt).

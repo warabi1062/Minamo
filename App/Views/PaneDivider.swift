@@ -2,14 +2,14 @@ import AppKit
 import MinamoCore
 import SwiftUI
 
-/// プレビューとノードの境界。ドラッグで大きさを変え、ダブルクリックで元に戻す。
+/// The divider between the preview and the nodes. Drag to resize, double-click to reset.
 struct PaneDivider: NSViewRepresentable {
-    /// 線は細くても、つかみやすいように判定は広く取る
+    /// The line is thin, but its hit area is wide enough to grab easily
     static let reach: CGFloat = 4
 
     let axis: PaneArrangement.Axis
     let onStart: () -> Void
-    /// つかんだところから、右下へ動いた量
+    /// The distance moved toward the bottom right from where it was grabbed
     let onDrag: (CGSize) -> Void
     let onReset: () -> Void
 

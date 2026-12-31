@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !waitForPreviousInstance(), activateRunningInstance() { return }
         AppAppearance.current.apply()
-        // タブは使わないので、macOS が「表示」メニューにタブの項目を足さないようにする
+        // Minamo has no tabs, so keep macOS from adding tab items to the View menu
         NSWindow.allowsAutomaticWindowTabbing = false
         do {
             let studio = try Studio()
@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// 自動で開き直したときは、前の自分が終わるのを待つ。
+    /// After an automatic relaunch, waits for the previous instance to exit.
     private func waitForPreviousInstance() -> Bool {
         let pid = Studio.previousPID
         guard pid > 0 else { return false }
@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
-    /// 2 つ起動すると、仮想カメラと設定ファイルを取り合ってしまう。
+    /// Two running instances would fight over the virtual camera and the settings file.
     private func activateRunningInstance() -> Bool {
         guard let identifier = Bundle.main.bundleIdentifier,
               let other = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
@@ -69,11 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) { studio?.stop() }
 
-    // MARK: 編集画面
+    // MARK: Editor window
 
     func showWindow() {
         guard let studio else { return }
-        // 画面を開いている間だけ Dock に出す
+        // Show a Dock icon only while the window is open
         NSApp.setActivationPolicy(.regular)
         if window == nil {
             let window = NSWindow(
@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 900, height: 640)
             let content = NSHostingView(rootView: MainView(studio: studio, layout: layout))
-            // 中身に合わせてウィンドウが勝手に伸び、画面からはみ出すのを防ぐ
+            // Keep the window from growing to fit its content and running off the screen
             content.sizingOptions = []
             window.contentView = content
             let status = NSTitlebarAccessoryViewController()
@@ -101,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// 今編集しているシーンの名前を、タイトルバーに出し続ける。
+    /// Keeps the name of the scene being edited in the title bar.
     private func showSceneName() {
         guard let studio, let window else { return }
         window.subtitle = withObservationTracking { studio.document.currentScene.name } onChange: { [weak self, weak window] in
@@ -117,12 +117,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         window?.contentView = nil
         window = nil
-        // メニューも Dock のアイコンも消えるので、ライセンスだけを残さない
+        // The menu bar and the Dock icon go away, so don't leave the license window behind
         licenseWindow?.close()
         NSApp.setActivationPolicy(.accessory)
     }
 
-    // MARK: ライセンス
+    // MARK: Licenses
 
     @objc func showLicenses(_ sender: Any?) {
         if licenseWindow == nil {
@@ -141,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         licenseWindow?.makeKeyAndOrderFront(sender)
     }
 
-    /// ログイン時の自動起動なら、画面を開かずに常駐だけする。
+    /// When launched at login, stay in the menu bar without opening the window.
     private static var launchedAtLogin: Bool {
         let event = NSAppleEventManager.shared().currentAppleEvent
         return event?.eventID == kAEOpenApplication
@@ -150,6 +150,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 enum AppInfo {
-    /// Config/Shared.xcconfig で決めた表示名
+    /// The display name set in Config/Shared.xcconfig
     static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Minamo"
 }

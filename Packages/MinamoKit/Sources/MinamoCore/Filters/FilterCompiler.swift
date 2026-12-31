@@ -1,7 +1,7 @@
 import Foundation
 import Metal
 
-/// コンパイル済みのフィルター。
+/// A compiled filter.
 public final class CompiledFilter: @unchecked Sendable {
     public let definition: FilterDefinition
     let pipeline: MTLRenderPipelineState
@@ -13,12 +13,12 @@ public final class CompiledFilter: @unchecked Sendable {
 }
 
 public struct FilterError: Error, Equatable, LocalizedError, Sendable {
-    /// 行番号付きの、画面に出す文
+    /// The text to show, with line numbers
     public var message: String
     public var errorDescription: String? { message }
 }
 
-/// フィルターファイルの中身を、描画できる形にする。
+/// Turns the contents of a filter file into something that can be rendered.
 public struct FilterCompiler: Sendable {
     let device: MTLDevice
 
@@ -46,7 +46,7 @@ public struct FilterCompiler: Sendable {
 
     private static let fileName = "filter.metal"
 
-    /// 書いた人のコードを構造体で包む。`@param` の名前を、どの関数からもそのまま使えるようにするため。
+    /// Wraps the author's code in a struct, so that `@param` names can be used directly in any function.
     static func wrap(_ text: String, definition: FilterDefinition) -> String {
         let members = definition.parameters.map { "    float \($0.name);" }.joined(separator: "\n")
         let assignments = definition.parameters.enumerated()
@@ -65,7 +65,7 @@ public struct FilterCompiler: Sendable {
             previousMembers = """
                 texture2d<float> minamo_previous;
                 float minamo_previous_padding;
-                /// 1 つ前に自分が出した色。まだなければ透明
+                /// The color this filter output one frame ago. Transparent if there is none yet
                 float4 previous(float2 uv) const {
                     if (minamo_previous_padding < 0.0) { return float4(0.0); }
                     float2 position = uv * size + minamo_previous_padding;
@@ -85,13 +85,13 @@ public struct FilterCompiler: Sendable {
 
         struct Input {
             texture2d<float> minamo_texture;
-            /// ソースの大きさ（ピクセル）
+            /// The size of the source, in pixels
             float2 size;
-            /// 経過時間（秒）
+            /// Elapsed time, in seconds
             float time;
 
-            /// ソースの色。色もアルファも 0〜1 で、色にアルファは掛かっていない。
-            /// 範囲の外は透明になる。
+            /// The color of the source. Color and alpha are 0 to 1, and the color is not premultiplied.
+            /// Transparent outside the source.
             float4 source(float2 uv) const { return minamo_sample(minamo_texture, uv); }
         \(inputMembers)
         \(previousMembers)
@@ -118,13 +118,13 @@ public struct FilterCompiler: Sendable {
             if (any(isnan(c)) || any(isinf(c))) { return float4(0.0); }
             \(definition.drawsBehind ? overlay : "")
             float a = saturate(c.a);
-            // 16 ビット小数に切り捨てられても、色を変えないフィルターなら元の値に戻るように、最小の桁の半分より小さく足しておく
+            // Add less than half of the smallest digit, so that truncation to 16-bit floats still gives back the original value for filters that don't change colors
             return float4(minamo_decode(saturate(c.rgb)) * a, a) * (1.0 + 1.0 / 8192.0);
         }
         """
     }
 
-    /// `@behind` のフィルターが返したものの上に、元の絵を重ねる
+    /// Draws the original over what a `@behind` filter returned
     private static let overlay = """
         if (uniforms.overlaysOriginal > 0.0) {
                 c = saturate(c);
@@ -135,7 +135,7 @@ public struct FilterCompiler: Sendable {
             }
         """
 
-    /// Metal のエラー文から、書いた人のファイルの行だけを読みやすく取り出す。
+    /// Extracts only the lines about the author's file from a Metal error, in readable form.
     static func readable(_ description: String) -> String {
         var lines: [String] = []
         for match in description.matches(of: /filter\.metal:(\d+):\d+: (error|warning): ([^\n]+)/)
@@ -147,7 +147,7 @@ public struct FilterCompiler: Sendable {
         if description.contains("no member named 'filter'") || description.contains("no matching member function") {
             return "float4 filter(float2 uv, Input in) が見つかりません"
         }
-        // 閉じ忘れると、包んでいる側のコードでエラーになる
+        // A missing brace causes an error in the wrapping code instead
         if description.contains("minamo:") { return "{ } の対応が取れていません。閉じ忘れや余分な } がないか確かめてください" }
         return description
     }

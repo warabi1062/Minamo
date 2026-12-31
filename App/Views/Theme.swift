@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// ライトとダークで変える色。ダークではノードを背景より明るくして、影に頼らず見分けられるようにする。
+/// Colors that differ between light and dark. In dark mode, nodes are lighter than the background so that they stand out without shadows.
 enum Theme {
     static let canvas = dynamic(light: .underPageBackgroundColor, dark: NSColor(white: 0.12, alpha: 1))
     static let node = dynamic(light: .controlBackgroundColor, dark: NSColor(white: 0.21, alpha: 1))

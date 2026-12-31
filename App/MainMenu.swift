@@ -1,6 +1,6 @@
 import AppKit
 
-/// シーンの操作と、文字入力でコピーや取り消しを使えるようにするための、最小限のメニュー。
+/// A minimal menu bar: scene commands, plus what text fields need for copy and undo.
 @MainActor
 enum MainMenu {
     static func make(edit: NSMenu, view: NSMenu, scene: NSMenu) -> NSMenu {

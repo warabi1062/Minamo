@@ -1,13 +1,13 @@
 import AppKit
 import MinamoCore
 
-/// 画面の外観。会議アプリに出る映像には影響しない。
+/// The appearance of the UI. Doesn't affect the video sent to meeting apps.
 enum AppAppearance: String, CaseIterable {
     case system, light, dark
 
     private static let key = "appearance"
 
-    /// 選んだものは、次に起動したときも使う。
+    /// Remembered across launches.
     @MainActor static var current: Self {
         get { UserDefaults.standard.string(forKey: key).flatMap(Self.init) ?? .system }
         set {
@@ -26,7 +26,7 @@ enum AppAppearance: String, CaseIterable {
         }
     }
 
-    /// nil なら Mac の設定に従う
+    /// nil follows the Mac's setting
     private var name: NSAppearance.Name? {
         switch self {
         case .system: nil
@@ -36,7 +36,7 @@ enum AppAppearance: String, CaseIterable {
     }
 }
 
-/// メニューバーの「表示」。
+/// The View menu.
 @MainActor
 final class ViewMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     let menu = NSMenu(title: "表示")
@@ -67,7 +67,7 @@ final class ViewMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     @objc private func arrangeNodes() { studio.arrangeNodes() }
 
-    /// ノードが見えないときに、知らないうちに並べ替えないようにする。
+    /// Prevents rearranging the nodes unnoticed while they are hidden.
     func validateMenuItem(_ item: NSMenuItem) -> Bool { layout.arrangement != .previewOnly }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

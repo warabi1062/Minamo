@@ -2,10 +2,10 @@
 // @about "映像を、記号の並びで描く"
 // @category "色と質感"
 //
-// 絵をマス目に分け、明るいところほど線の多い記号を置く。
+// Divides the image into cells, and puts denser symbols in brighter ones.
 //
-// ■ 記号
-//   5×5 の点を、25 桁の 2 進数にして 1 つの数で表している。左上から順に、1 桁が 1 つの点。
+// Symbols:
+//   Each symbol is 5×5 dots, packed into one number as 25 binary digits. One digit is one dot, starting from the top left.
 
 // @param strength   "強さ"         0.0 1.0  1.0
 // @param size       "文字の大きさ" 6.0 40.0 18.0
@@ -17,7 +17,7 @@ float brightness(float3 rgb) {
     return dot(rgb, float3(0.299, 0.587, 0.114));
 }
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む
+// Premultiply so that colors of transparent areas don't bleed in
 float4 read(float2 uv, Input in) {
     float4 c = in.source(uv);
     return float4(c.rgb * c.a, c.a);
@@ -36,11 +36,11 @@ float4 filter(float2 uv, Input in) {
     sum /= 9.0;
     float3 base = sum.a > 0.0 ? sum.rgb / sum.a : c.rgb;
 
-    // . : - + = o % 8 @ の順に濃くなる
+    // Gets denser in the order . : - + = o % 8 @
     const uint marks[9] = { 131072u, 131200u, 14336u, 145536u, 1016800u, 15254976u, 27070835u, 15252014u, 7264174u };
     float light = saturate(brightness(base));
     uint mark = marks[min(int(light * 9.0), 8)];
-    // 記号の間に、点 1 つ分のすき間をあける
+    // Leave a gap of one dot between symbols
     int2 dot = int2(floor(fract(position) * 6.0));
     float ink = all(dot < 5) ? float((mark >> uint(dot.x + dot.y * 5)) & 1u) : 0.0;
 

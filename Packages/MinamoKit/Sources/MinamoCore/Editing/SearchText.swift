@@ -1,8 +1,8 @@
 import Foundation
 
-/// 追加メニューの絞り込み。
+/// Filtering for the add menu.
 public enum SearchText {
-    /// 空白で区切った言葉が、`texts` のどれかにすべて含まれるか。大文字・小文字、全角・半角、ひらがな・カタカナは区別しない。
+    /// Whether every word of the query, split at spaces, appears in one of `texts`. Ignores case, full-width and half-width, and hiragana and katakana.
     public static func matches(_ query: String, in texts: [String]) -> Bool {
         let texts = texts.map(normalize)
         return normalize(query).split(whereSeparator: \.isWhitespace).allSatisfy { word in texts.contains { $0.contains(word) } }

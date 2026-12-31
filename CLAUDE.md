@@ -1,34 +1,34 @@
 # CLAUDE.md
 
-## プロジェクト
+A virtual camera app for Mac, made of a Swift app and a camera extension (CoreMediaIO).
 
-Mac 用の仮想カメラアプリ。Swift のアプリと Camera Extension（CoreMediaIO）で構成する。仕様とタスクは Linear のプロジェクト「Minamo」で管理する。
+## Identifiers
 
-## 識別子
-
-| 項目 | 値 |
+| Item | Value |
 |---|---|
-| アプリの Bundle ID | `com.warabi1062.minamo` |
-| 拡張の Bundle ID | `com.warabi1062.minamo.CameraExtension` |
-| App Group | `B2YWFAZNR6.com.warabi1062.minamo` |
+| App bundle ID | `com.warabi1062.minamo` |
+| Extension bundle ID | `com.warabi1062.minamo.CameraExtension` |
+| App group | `B2YWFAZNR6.com.warabi1062.minamo` |
 
-## 方針
+## Principles
 
-- 合成とフィルターはアプリ側に置き、拡張は受け取った映像を出すだけにする（拡張の更新・再承認を減らすため）
-- 開発中も Developer ID で署名して公証する。SIP は無効にしない
-- プロビジョニングプロファイルや証明書はコミットしない
-- 表示名は `Config/Shared.xcconfig` の `MINAMO_DISPLAY_NAME` だけで定義する
-- 操作に迷ったら、プレビューは OBS に、ノード編集は Blender に合わせる。ソースもノードとして扱い、別の一覧は作らない
-- ファイル名に日本語を使わない。アプリが作るファイルも同じ。フィルターの画面上の名前は `@name` で付ける
-- フィルターの書式（`docs/filters.md`）を変えると自作フィルターが壊れるので、互換性に注意する
+- Write docs, comments and test names in English. Text shown in the app is Japanese
+- Keep compositing and filters in the app. The extension only outputs the video it receives, so that it rarely needs updating and approving again
+- Sign with a Developer ID and notarize during development too. Never disable SIP
+- Never commit provisioning profiles or certificates
+- Define the display name only as `MINAMO_DISPLAY_NAME` in `Config/Shared.xcconfig`
+- When unsure how something should behave, follow OBS for the preview and Blender for the node editor. Sources are nodes too, so don't add a separate list for them
+- Never use Japanese in file names, including files that the app creates. Filters get their display name from `@name`
+- Changing the filter format (`docs/filters.md`) breaks people's own filters, so keep it compatible
 
-## コマンド
+## Commands
 
-- テスト: `cd Packages/MinamoKit && swift test`
-- 署名・公証して `/Applications` に入れる: `Scripts/build.sh --install`
-- 拡張に変更がないとき、公証を省いて試す: `Scripts/build.sh --install --skip-notarize`
+- Test: `swift test --package-path Packages/MinamoKit`
+- Sign, notarize and install in `/Applications`: `Scripts/build.sh --install`
+- Try changes without notarizing, when the extension hasn't changed: `Scripts/build.sh --install --skip-notarize`
 
-## 注意
+## Notes
 
-- Metal ツールチェーンを入れなくてもビルドできるように、シェーダーはすべて実行時にコンパイルする（`.metal` は Resources として同梱する）
-- `Packages/MinamoKit/Sources/Syphon/` は取り込んだ外部コードなので書き換えない
+- All shaders are compiled at run time, so that building doesn't need the Metal toolchain. `.metal` files are bundled as resources
+- `Packages/MinamoKit/Sources/Syphon/` is third-party code. Don't modify it
+- In filter comments, don't start a line with `@` unless it is a directive

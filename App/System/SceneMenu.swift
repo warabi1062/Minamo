@@ -1,7 +1,7 @@
 import AppKit
 import MinamoCore
 
-/// メニューバーの「シーン」。開くたびに今の状態から作り直す。
+/// The Scene menu. Rebuilt from the current state every time it opens.
 @MainActor
 final class SceneMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "シーン")
@@ -63,7 +63,7 @@ final class SceneMenu: NSObject, NSMenuDelegate {
 }
 
 extension NSAlert {
-    /// 「削除」と「キャンセル」を付けて出す。Return で消してしまわないようにする。
+    /// Shows the alert with Delete and Cancel buttons, such that Return doesn't delete.
     func confirmsRemoval() -> Bool {
         let remove = addButton(withTitle: "削除")
         remove.hasDestructiveAction = true

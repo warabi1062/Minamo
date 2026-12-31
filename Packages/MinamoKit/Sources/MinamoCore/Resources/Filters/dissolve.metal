@@ -2,10 +2,10 @@
 // @about "縁が燃えるように、まだらに消えていく"
 // @category "動きと変形"
 //
-// 「進み具合」を 0 から 1 へ動かすと、まだらに消える。「値」や「数値の周期」をつないで動かせる。
+// Moving `progress` from 0 to 1 makes the image disappear in patches. Connect a value or a number cycle to animate it.
 //
-// ■ しくみ
-//   雲のような模様を重ね、進み具合より値が低いところから消す。消える境目の近くだけを光らせる。
+// How it works:
+//   Layers cloud patterns and removes the areas below `progress` first. Only the area near the border glows.
 
 // @param progress "進み具合"   0.0 1.0   0.4
 // @param size     "まだらの大きさ" 10.0 300.0 90.0
@@ -16,7 +16,7 @@
 // @sample progress 0.5
 // @sample size     60
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -28,7 +28,7 @@ float random(float a, float b) {
     return float(v.x >> 8u) / 16777216.0;
 }
 
-// でたらめな数の間をなめらかにつないだ、雲のような模様
+// A cloud-like pattern that smoothly connects random numbers
 float noise(float2 p) {
     float2 cell = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
@@ -43,7 +43,7 @@ float4 filter(float2 uv, Input in) {
 
     float2 p = uv * in.size / size;
     float pattern = noise(p) * 0.55 + noise(p * 2.3 + 17.0) * 0.28 + noise(p * 5.1 + 31.0) * 0.17;
-    // 雲の値は真ん中に集まるので、広げてから使うと、進み具合どおりに消える
+    // Cloud values gather around the middle, so spread them out to make the amount removed follow `progress`
     pattern = smoothstep(0.2, 0.8, pattern);
 
     float width = edge * 0.15;
@@ -51,7 +51,7 @@ float4 filter(float2 uv, Input in) {
     if (left <= 0.0 || progress >= 1.0) { return float4(0.0); }
     if (left < width) {
         float heat = 1.0 - left / width;
-        // 始めたばかりのころは、縁も細くする
+        // Keep the edge thin at the beginning
         heat *= saturate(progress * 10.0);
         c.rgb = mix(c.rgb, mix(float3(red, green, blue), float3(1.0, 1.0, 0.8), heat * heat), saturate(heat * 2.0));
     }

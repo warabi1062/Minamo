@@ -3,13 +3,13 @@ import Foundation
 import Metal
 import MinamoShared
 
-/// 決まったコマ数の描画ループ。画面の更新に頼らないので、ウィンドウを閉じても映像が出続ける。
+/// A render loop with a fixed frame rate. It doesn't depend on screen updates, so video keeps coming with the window closed.
 public final class RenderEngine: @unchecked Sendable {
     public struct FrameInfo: Sendable {
-        /// ソースの元の大きさ。映像がまだないソースは含まない
+        /// The original sizes of the sources. Excludes those with no video yet
         public var sourceSizes: [UUID: CGSize] = [:]
         public var statuses: [UUID: SourceStatus] = [:]
-        /// 「周期」ノードの今の様子
+        /// The current state of the cycle nodes
         public var cycles: [UUID: CycleReading] = [:]
 
         public init() {}
@@ -30,7 +30,7 @@ public final class RenderEngine: @unchecked Sendable {
     private let startTime = ProcessInfo.processInfo.systemUptime
     private var clock = CycleClock()
     private var frames: FramePool
-    /// `frames` と `timer` を合わせてある形式
+    /// The format that `frames` and `timer` are set up for
     private var activeFormat = OutputFormat.standard
 
     private let lock = NSLock()
@@ -51,19 +51,19 @@ public final class RenderEngine: @unchecked Sendable {
         compositor = try Compositor(device: device, filters: filters)
     }
 
-    /// フィルターの見本を描くもの。映像の出力とは別に動く
+    /// Creates a renderer for filter samples. It runs separately from the video output
     public func makeSampler() throws -> FilterSampler { try FilterSampler(device: device, filters: filters) }
 
     public func setDocument(_ document: Document) { lock.withLock { self.document = document } }
-    /// 次のフレームから、大きさとコマ数を変える。
+    /// Changes the size and frame rate from the next frame on.
     public func setFormat(_ format: OutputFormat) { lock.withLock { self.format = format } }
-    /// 「周期」ノードを、次のフレームで 1 回起こす。
+    /// Starts the next turn of a cycle node in the next frame.
     public func fireCycle(_ id: UUID) { lock.withLock { _ = firedCycles.insert(id) } }
 
-    /// 最後に出した 1 枚。プレビューはこれをそのまま表示するので、仮想カメラの映像と必ず一致する。
+    /// The last frame output. The preview shows this as is, so it always matches the virtual camera.
     public var latestFrame: (buffer: CVPixelBuffer, info: FrameInfo)? { lock.withLock { latest } }
 
-    /// フレームができるたびに描画キューから呼ばれる。
+    /// `onFrame` is called on the rendering queue for every frame.
     public func start(onFrame: @escaping @Sendable (CVPixelBuffer, OutputFormat) -> Void) {
         lock.withLock { frameHandler = onFrame }
         queue.async { [self] in
@@ -89,7 +89,7 @@ public final class RenderEngine: @unchecked Sendable {
         if changesRate, let timer { schedule(timer) }
     }
 
-    /// 描き終えてから止める。
+    /// Stops after the current frame is done.
     public func stop() {
         queue.sync {
             timer?.cancel()

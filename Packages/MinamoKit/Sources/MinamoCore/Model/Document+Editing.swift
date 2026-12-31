@@ -1,14 +1,14 @@
 import CoreGraphics
 import Foundation
 
-/// 画面からの操作。画面に依存しない形で持ち、テストできるようにする。
+/// Actions from the UI, kept independent of it so that they can be tested.
 extension Document {
-    // MARK: ソース
+    // MARK: Sources
 
-    /// 今のシーンにソースを足す。
+    /// Adds a source to the current scene.
     /// - Parameters:
-    ///   - point: ノードを置く場所。nil なら、つなぎ先の左に置く
-    ///   - socket: つなぐところ。nil なら、最前面に重ねる
+    ///     - point: Where to put the node. To the left of what it connects to if nil
+    ///     - socket: What to connect to. Placed in front of everything if nil
     @discardableResult
     public mutating func addSource(
         name: String, kind: SourceKind, placement: Placement = Placement(), at point: CGPoint? = nil, to socket: InputSocket? = nil
@@ -18,7 +18,7 @@ extension Document {
         return place(source.id, placement: placement, at: point, to: socket)
     }
 
-    /// 既存のソースを今のシーンにも置く。中身は共有される。
+    /// Puts an existing source in the current scene as well. Its contents are shared.
     @discardableResult
     public mutating func place(
         _ sourceID: UUID, placement: Placement = Placement(), at point: CGPoint? = nil, to socket: InputSocket? = nil
@@ -29,7 +29,7 @@ extension Document {
             let socket = socket ?? InputSocket(node: graph.mainMerge(), index: 0)
             let target = graph[socket.node]
             let x = point.map { Double($0.x) } ?? (target?.x ?? 0) - Graph.columnWidth
-            // 手前のものほど上に並び、線が交差しないように、同じ列のいちばん上に置く
+            // Put it at the top of its column. The frontmost source is then on top, and the links don't cross
             let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
             graph.add(Node(item: item, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - 160 }.min() ?? target?.y ?? 0))
             graph.connect(item.id, to: socket)
@@ -37,18 +37,18 @@ extension Document {
         return item
     }
 
-    /// 今のシーンから、そのソースだけにかけたエフェクトごと外す。どのシーンからも使われなくなったソースは消える。
+    /// Removes the source from the current scene, along with effects applied only to it. Sources no longer used in any scene are deleted.
     public mutating func removeItem(_ itemID: UUID) {
         guard currentScene.graph[itemID]?.item != nil else { return }
         let graph = currentScene.graph
         let chain = Set(graph.chain(from: itemID).nodes)
-        // ほかの映像にもかけているエフェクトは残す
+        // Keep effects that are applied to other videos too
         removeNodes(chain.union(chain.flatMap { graph[$0]?.effects ?? [] }.filter { effect in
             graph.links.allSatisfy { $0.from != effect || chain.contains($0.to.node) }
         }))
     }
 
-    /// 重なりの順を変える。
+    /// Changes the stacking order.
     public mutating func moveItem(_ itemID: UUID, _ move: LayerMove) {
         guard let layer = currentScene.graph.layer(of: itemID) else { return }
         updateGraph { $0.moveInput(of: layer.merge, from: layer.index, to: move.target(from: layer.index, count: layer.count)) }
@@ -73,16 +73,16 @@ extension Document {
         Self.uniqueName(base, among: sources.map(\.name))
     }
 
-    // MARK: ノード
+    // MARK: Nodes
 
     public mutating func updateGraph(_ change: (inout Graph) -> Void) {
         change(&scenes[currentSceneIndex].graph)
     }
 
-    /// エフェクトのノードを足す。
+    /// Adds an effect node.
     /// - Parameters:
-    ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
-    ///   - socket: つなぐ「エフェクト合成」の入口
+    ///     - point: Where to put it. If nil, at the top of the column to the left of what it connects to, or of the output
+    ///     - socket: The input of a stack node to connect to
     @discardableResult
     public mutating func addEffect(_ file: String, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> Node {
         let filter = FilterInstance(file: file)
@@ -90,14 +90,14 @@ extension Document {
         return addControl(.effect(Effect(filterID: filter.id)), at: point, to: socket)
     }
 
-    /// `previous` の映像に、エフェクトを 1 つかける。
+    /// Applies one effect to the video coming out of `previous`.
     ///
-    /// 同じ見た目になるなら、隣の「エフェクト合成」に加え、なければ作る。
-    /// - Parameter previous: 「エフェクト合成」なら、その最後にかける。「エフェクト合成」につないだエフェクトなら、そのすぐ後にかける。出力なら、その直前にかける
+    /// Joins a neighboring stack node if the result looks the same, or creates one.
+    /// - Parameter previous: For a stack node, the effect goes at its end. For an effect in a stack node, right after it. For the output, right before it
     @discardableResult
     public mutating func applyFilter(_ file: String, after previous: UUID) -> (stack: UUID, effect: UUID) {
         let graph = currentScene.graph
-        /// いつもかかっている「エフェクト合成」か
+        /// Whether this is a stack node that is always on
         func isPlain(_ id: UUID?) -> Bool {
             id.flatMap { graph[$0] }.map { $0.isStack && $0.switchInput == nil && $0.isSwitchedOn } ?? false
         }
@@ -119,8 +119,8 @@ extension Document {
         return (socket.node, addEffect(file, to: socket).id)
     }
 
-    /// 「エフェクト合成」を足す。
-    /// - Parameter previous: このノードのすぐ後に挟む。出力なら、その直前に挟む。nil ならつながずに置く
+    /// Adds a stack node.
+    /// - Parameter previous: Inserts right after this node, or right before it if it is the output. Left unconnected if nil
     @discardableResult
     public mutating func addStack(after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
         add(.stack([]), after: previous, x: x, y: y)
@@ -150,16 +150,16 @@ extension Document {
         addControl(.switchCycle(settings), at: point, to: socket)
     }
 
-    /// 映像の線の途中に入らない、数やオン・オフ、エフェクトのノードを足す。
+    /// Adds a node that isn't part of a video link: a number, an on/off or an effect.
     /// - Parameters:
-    ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
-    ///   - socket: つなぐところ
+    ///     - point: Where to put it. If nil, at the top of the column to the left of what it connects to, or of the output
+    ///     - socket: What to connect to
     private mutating func addControl(_ kind: Node.Kind, at point: CGPoint?, to socket: InputSocket?) -> Node {
         let graph = currentScene.graph
         let target = socket.flatMap { graph[$0.node] } ?? graph.output
         let x = point.map { Double($0.x) } ?? (target?.x ?? 0) - Graph.columnWidth
         let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
-        // 上のノードと重ならないだけ空ける
+        // Leave enough space not to overlap the node above
         let height: Double = switch kind {
         case .cycle, .switchCycle, .effect: 160
         default: 110
@@ -172,7 +172,7 @@ extension Document {
         return node
     }
 
-    /// ノードに名前を付ける。空にすると、種類の名前に戻る。
+    /// Names a node. An empty name brings back the name of its kind.
     public mutating func renameNode(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         updateGraph { graph in
@@ -208,7 +208,7 @@ extension Document {
                 node.x = place.x + Graph.columnWidth
                 node.y = place.y
             }
-            // 挟む場所を空けるため、その右側をずらす
+            // Shift what is on the right to make room
             for other in graph.nodes where other.x >= node.x - 1 {
                 graph.update(other.id) { $0.x += Graph.columnWidth }
             }
@@ -228,10 +228,10 @@ extension Document {
         removeUnused()
     }
 
-    /// ノードをまとめて複製する。
-    /// - Parameter linked: フィルターの設定とソースの中身を元と共有し、周期・値・エフェクトの線もつないだままにする。
-    ///   false なら、いっしょに複製したものどうしの線だけを残す
-    /// - Returns: 複製したノード
+    /// Duplicates several nodes together.
+    /// - Parameter linked: Shares filter settings and source contents with the originals, and keeps links from cycles, values and effects.
+    ///     If false, only links among the duplicated nodes are kept
+    /// - Returns: The duplicated nodes
     @discardableResult
     public mutating func duplicateNodes(
         _ ids: Set<UUID>, linked: Bool, offset: (x: Double, y: Double) = (40, 40)
@@ -239,7 +239,7 @@ extension Document {
         clip(ids).map { paste($0, linked: linked, offset: offset) } ?? []
     }
 
-    /// 中身を別々に変えられるコピーを、元のすぐ手前に重ねる。エフェクトや、つないだ周期と値も複製する。
+    /// Puts an independent copy right in front of the original. Its effects, and the cycles and values connected to it, are duplicated too.
     @discardableResult
     public mutating func duplicateItem(_ itemID: UUID) -> SceneItem? {
         guard currentScene.graph[itemID]?.item != nil else { return nil }
@@ -253,7 +253,7 @@ extension Document {
         let copied = currentScene.graph.nodes.filter { !before.contains($0.id) }
         guard let item = copied.compactMap(\.item).first else { return nil }
         updateGraph { graph in
-            // ほかのノードに使われていないものが、複製した道の終わり
+            // The end of the duplicated chain is the one that no other node uses
             guard let end = copied.first(where: { node in
                 node.hasImageOutput && !copied.contains { $0.contentInputs.contains(node.id) }
             }) else { return }
@@ -263,25 +263,25 @@ extension Document {
         return item
     }
 
-    // MARK: フィルターの設定
+    // MARK: Filter settings
 
     public mutating func updateFilter(_ id: UUID, _ change: (inout FilterInstance) -> Void) {
         guard let index = filters.firstIndex(where: { $0.id == id }) else { return }
         change(&filters[index])
     }
 
-    /// 同じフィルターの設定の中で何番目か（1 から）。画面で見分けるのに使う。
+    /// The position among settings of the same filter, starting at 1. Tells them apart on screen.
     public func number(ofFilter id: UUID) -> Int {
         guard let filter = filter(id) else { return 1 }
         return (filters.filter { $0.file == filter.file }.firstIndex { $0.id == id } ?? 0) + 1
     }
 
-    /// 同じ設定を使っているエフェクトのノードの数（全シーン）。
+    /// The number of effect nodes using the same settings, in all scenes.
     public func users(ofFilter id: UUID) -> Int {
         scenes.flatMap(\.graph.nodes).count { $0.effect?.filterID == id }
     }
 
-    /// 共有をやめ、このエフェクトだけの設定にする。
+    /// Stops sharing, and gives this effect settings of its own.
     public mutating func makeFilterIndependent(_ node: UUID) {
         guard let id = currentScene.graph[node]?.effect?.filterID, users(ofFilter: id) > 1, let copy = copyFilter(id) else { return }
         updateGraph { $0.updateEffect(node) { $0.filterID = copy } }
@@ -294,7 +294,7 @@ extension Document {
         return filter.id
     }
 
-    // MARK: シーン
+    // MARK: Scenes
 
     @discardableResult
     public mutating func addScene() -> Scene {
@@ -304,7 +304,7 @@ extension Document {
         return scene
     }
 
-    /// 配置とつなぎ方をコピーする。ソースの中身とフィルターの設定は、元のシーンと共有する。
+    /// Copies the placement and the links. Source contents and filter settings are shared with the original scene.
     @discardableResult
     public mutating func duplicateScene(_ id: UUID) -> Scene? {
         guard let index = scenes.firstIndex(where: { $0.id == id }) else { return nil }
@@ -317,20 +317,20 @@ extension Document {
         return scene
     }
 
-    /// 空の名前にはしない。
+    /// Never leaves the name empty.
     public mutating func renameScene(_ id: UUID, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let index = scenes.firstIndex(where: { $0.id == id }) else { return }
         scenes[index].name = name
     }
 
-    /// 一覧の中で上下に動かす。端より先には動かない。
+    /// Moves up or down in the list, stopping at the ends.
     public mutating func moveScene(_ id: UUID, by offset: Int) {
         guard let index = scenes.firstIndex(where: { $0.id == id }), scenes.indices.contains(index + offset) else { return }
         scenes.insert(scenes.remove(at: index), at: index + offset)
     }
 
-    /// 最後の 1 つは消せない。
+    /// The last scene can't be removed.
     public mutating func removeScene(_ id: UUID) {
         guard scenes.count > 1, let index = scenes.firstIndex(where: { $0.id == id }) else { return }
         scenes.remove(at: index)
@@ -340,7 +340,7 @@ extension Document {
 
     static func uniqueName(_ base: String, among names: [String]) -> String {
         guard names.contains(base) else { return base }
-        // 「名前 2」を複製したときは「名前 2 2」ではなく「名前 3」にする
+        // Duplicating "Name 2" gives "Name 3", not "Name 2 2"
         var stem = base
         if let match = base.range(of: #" \d+$"#, options: .regularExpression) { stem.removeSubrange(match) }
         var number = 2

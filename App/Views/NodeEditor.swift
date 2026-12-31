@@ -1,14 +1,14 @@
 import MinamoCore
 import SwiftUI
 
-/// Blender と同じ考え方のノード編集。左から右へ映像が流れる。
+/// A node editor that works like Blender's. Video flows from left to right.
 ///
-/// ここでは描くだけで、マウスとキーの操作は `NodeCanvas` がまとめて受け取る。
+/// This only draws. `NodeCanvas` handles all mouse and keyboard input.
 struct NodeEditor: View {
     let studio: Studio
     let arrangement: PaneArrangement
     @State private var state = NodeEditorState()
-    /// 最後に表示した並べ方
+    /// The layout shown last
     @State private var shownArrangement: PaneArrangement?
 
     private struct Shape: Equatable {
@@ -26,7 +26,7 @@ struct NodeEditor: View {
         }
     }
 
-    // MARK: 上の並び
+    // MARK: Toolbar
 
     private var toolbar: some View {
         HStack(spacing: 4) {
@@ -59,7 +59,7 @@ struct NodeEditor: View {
         .padding(.horizontal, 10).frame(height: 32)
     }
 
-    /// 「追加」ボタンの下から、画面の下端まで
+    /// From below the Add button to the bottom of the view
     private var addMenuHeight: CGFloat {
         guard let window = NSApp.keyWindow, let screen = window.screen else { return 600 }
         return window.frame.maxY - screen.visibleFrame.minY - 90
@@ -89,7 +89,7 @@ struct NodeEditor: View {
         state.reveal(studio.selectedNodeIDs.first, in: studio.nodeLayouts)
     }
 
-    // MARK: ノードと線
+    // MARK: Nodes and links
 
     private var canvas: some View {
         let layouts = studio.nodeLayouts
@@ -119,7 +119,7 @@ struct NodeEditor: View {
         .overlay { NodeCanvas(studio: studio, state: state) }
         .overlay(alignment: .bottomTrailing) { ZoomControl(state: state).padding(10) }
         .onGeometryChange(for: Shape.self) { [arrangement] in Shape(size: $0.size, arrangement: arrangement) } action: { shape in
-            // 並べ方を変えて形が変わると、ノードが見えないところに行ってしまうことがある
+            // A new layout changes the shape of the view, which can leave the nodes out of sight
             let needsFit = shownArrangement != shape.arrangement && state.size != shape.size
             shownArrangement = shape.arrangement
             state.size = shape.size
@@ -127,7 +127,7 @@ struct NodeEditor: View {
         }
         .onChange(of: studio.document.currentSceneID) { state.fit(studio.nodeLayouts) }
         .onChange(of: studio.arrangeCount) { state.fit(studio.nodeLayouts) }
-        // フィルターの読み込みが終わるとノードの高さが決まる
+        // Node heights are known only after the filters finish loading
         .onChange(of: studio.filterEntries.isEmpty) { state.fit(studio.nodeLayouts) }
     }
 
@@ -145,7 +145,7 @@ struct NodeEditor: View {
     private func drawLinks(_ context: GraphicsContext, _ layouts: [NodeLayout], _ graph: Graph, _ used: Set<UUID>) {
         let layouts = Dictionary(uniqueKeysWithValues: layouts.map { ($0.node.id, $0) })
         for link in graph.links {
-            // 引き直している線は、マウスの先に描く
+            // A link being reconnected is drawn at the mouse instead
             if let pending = state.pending, pending.from != nil, pending.socket == link.to { continue }
             guard let start = layouts[link.from]?.point(of: link.to.signal), let end = layouts[link.to.node]?.point(of: link.to)
             else { continue }
@@ -175,7 +175,7 @@ struct NodeEditor: View {
     }
 }
 
-/// 今の拡大率と、それを変えるボタン。
+/// The current zoom level, with buttons to change it.
 private struct ZoomControl: View {
     let state: NodeEditorState
 
@@ -199,7 +199,7 @@ private struct ZoomControl: View {
     }
 }
 
-/// ノード 1 つの見た目。
+/// How a single node looks.
 private struct NodeView: View {
     let studio: Studio
     let layout: NodeLayout
@@ -209,7 +209,7 @@ private struct NodeView: View {
 
     private var node: Node { layout.node }
     private var isSelected: Bool { studio.selectedNodeIDs.contains(node.id) }
-    /// 周期で切り替わるノードは、点滅して読みにくくならないように、オフの間も薄くしない
+    /// Nodes switched by a cycle aren't dimmed while off, because blinking makes them hard to read
     private var isOff: Bool { node.hasSwitch && node.switchInput == nil && !node.isSwitchedOn }
 
     var body: some View {
@@ -221,7 +221,7 @@ private struct NodeView: View {
         .font(.system(size: 11 * zoom))
         .frame(width: NodeLayout.width * zoom, height: layout.height * zoom)
         .background(Color(nsColor: Theme.node))
-        // 下のノードが透けて読みにくくならないように、透明にはせず色を薄くする
+        // Fade the colors instead of using transparency, so that nodes underneath don't show through
         .overlay { Color(nsColor: Theme.node).opacity(isUsed && !isOff ? 0 : 0.5) }
         .clipShape(.rect(cornerRadius: 7 * zoom))
         .overlay {
@@ -331,7 +331,7 @@ private struct NodeView: View {
             .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12 * zoom)
     }
 
-    /// 入口の名前。上下に動かして順を変えられるものには、右端に印を付ける
+    /// The name of an input. Reorderable inputs have a grip at the right end
     private func entryRow(_ label: String, isMovable: Bool, isMoving: Bool) -> some View {
         HStack(spacing: 4 * zoom) {
             Text(label).lineLimit(1).truncationMode(.middle)
@@ -393,7 +393,7 @@ private struct NodeView: View {
         .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
     }
 
-    /// 周期をつないだスイッチは、ここでは変えられないので、枠をなくして今の様子だけを見せる。
+    /// A switch driven by a cycle can't be changed here, so drop the frame and show only its state.
     private func switchBar(_ label: String, isOn: Bool, isLinked: Bool = false) -> some View {
         HStack(spacing: 5 * zoom) {
             Text(label).lineLimit(1)
@@ -413,7 +413,7 @@ private struct NodeView: View {
             .overlay(alignment: isOn ? .trailing : .leading) { Circle().fill(.white).padding(2 * zoom) }
     }
 
-    /// 「値」や「周期」をつないだ設定は、ここでは変えられないので、枠をなくして数だけを見せる。
+    /// A parameter connected to a value or cycle node can't be changed here, so drop the frame and show only the number.
     @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter) -> some View {
         let graph = studio.document.currentScene.graph
         let values = node.effect.flatMap { effect in
@@ -433,7 +433,7 @@ private struct NodeView: View {
         }
     }
 
-    /// Blender と同じ、横にドラッグして変える値。
+    /// A value changed by dragging sideways, as in Blender.
     private func valueBar(_ label: String, _ text: String, ratio: Double) -> some View {
         HStack(spacing: 4 * zoom) {
             Text(label).lineLimit(1)
@@ -463,7 +463,7 @@ private struct NodeView: View {
         }
     }
 
-    /// 塞がっていて、つなげない●
+    /// A socket that is blocked and can't be connected
     private func plug(_ point: CGPoint) -> some View {
         let size = 11 * zoom
         return Circle().fill(Color(white: 0.45))
@@ -473,7 +473,7 @@ private struct NodeView: View {
             .offset(x: (point.x - node.x) * zoom - size / 2, y: (point.y - node.y) * zoom - size / 2)
     }
 
-    /// 同じ色の●どうしをつなげる。色は Blender に合わせ、映像は黄色、エフェクトは紫、数は灰色、オン・オフは桃色
+    /// Sockets of the same color connect to each other. As in Blender, video is yellow and numbers are gray. Effects are purple, and on/off is pink
     private func dot(_ point: CGPoint, _ signal: Signal, isFilled: Bool) -> some View {
         let size = 11 * zoom
         let color: Color = switch signal {
@@ -489,7 +489,7 @@ private struct NodeView: View {
     }
 }
 
-/// ノードの操作の一覧。
+/// The list of node editor controls.
 private struct NodeHelp: View {
     private let rows = [
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
@@ -515,7 +515,7 @@ private struct NodeHelp: View {
 extension FilterDefinition.Parameter {
     static let coarseSpan: Double = 20
 
-    /// 範囲が広い項目は、小数を出さない
+    /// Parameters with a wide range are shown without decimals
     var format: FloatingPointFormatStyle<Double> {
         .number.precision(.fractionLength(maximum - minimum > Self.coarseSpan ? 0 : 2))
     }

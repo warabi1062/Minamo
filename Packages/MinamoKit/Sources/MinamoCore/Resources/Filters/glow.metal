@@ -2,7 +2,7 @@
 // @about "切り抜かれた絵の外側が、ふわっと光る"
 // @category "光"
 //
-// 影と同じしくみで、ずらさずに明るい色を敷く。「絵の色を使う」を上げると、近くの絵の色で光る。
+// Works like the shadow filter, but puts a bright color behind without an offset. Raising `tint` makes it glow in the colors of the image nearby.
 
 // @behind
 // @param opacity "強さ"         0.0 1.0  0.8
@@ -17,7 +17,7 @@
 // @sample green 1.0
 // @sample blue  0.6
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -29,7 +29,7 @@ float random(float a, float b) {
     return float(v.x >> 8u) / 16777216.0;
 }
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む
+// Premultiply so that colors of transparent areas don't bleed in
 float4 read(float2 uv, Input in) {
     float4 c = in.source(uv);
     return float4(c.rgb * c.a, c.a);
@@ -51,7 +51,7 @@ float4 filter(float2 uv, Input in) {
     sum /= total;
     float3 color = float3(red, green, blue);
     if (sum.a > 0.0) {
-        // 絵の色は、いちばん明るい成分が 1 になるまで持ち上げて、光らしくする
+        // Brighten the image's color until its largest component is 1, so that it looks like light
         float3 near = sum.rgb / sum.a;
         color = mix(color, near / max(max(near.r, max(near.g, near.b)), 0.2), tint);
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// 設定ファイルの読み書き。
+/// Reads and writes the settings file.
 public struct DocumentStore: Sendable {
     public let url: URL
 
@@ -17,9 +17,9 @@ public struct DocumentStore: Sendable {
     public enum LoadResult: Equatable {
         case loaded(Document)
         case missing
-        /// 読めなかった。元のファイルは `backup` に退避してある。
+        /// The file couldn't be read. The original was moved to `backup`.
         case broken(backup: URL)
-        /// 読めず、退避もできなかった。上書きすると元の設定が失われるので、保存してはいけない。
+        /// The file could be neither read nor backed up. Saving would lose the original settings, so it must not be done.
         case locked
     }
 
@@ -30,7 +30,7 @@ public struct DocumentStore: Sendable {
             document.repair()
             return .loaded(document)
         } catch {
-            // 上書き保存で元の設定を失わないように退避する
+            // Back up the original settings, so that saving doesn't overwrite them
             let backup = url.deletingPathExtension()
                 .appendingPathExtension("broken-\(Int(Date().timeIntervalSince1970)).json")
             do {

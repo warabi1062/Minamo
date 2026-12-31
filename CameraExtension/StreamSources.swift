@@ -3,7 +3,7 @@ import Foundation
 import MinamoShared
 import os
 
-/// 会議アプリが読む側のストリーム。形式は後から変えられないので、変えるときは作り直す。
+/// The stream that meeting apps read. Its format can't change later, so a new format needs a new stream.
 final class OutputStreamSource: NSObject, CMIOExtensionStreamSource {
     private(set) var stream: CMIOExtensionStream!
     private weak var camera: CameraDeviceSource?
@@ -15,7 +15,7 @@ final class OutputStreamSource: NSObject, CMIOExtensionStreamSource {
         self.format = format
         self.camera = camera
         super.init()
-        // 作り直したことが伝わるように、番号は毎回変える
+        // Use a new ID each time, so that the recreation is noticed
         stream = CMIOExtensionStream(localizedName: name, streamID: UUID(), direction: .source, clockType: .hostTime, source: self)
     }
 
@@ -25,7 +25,7 @@ final class OutputStreamSource: NSObject, CMIOExtensionStreamSource {
         format.streamProperties(properties)
     }
 
-    // 大きさもコマ数もアプリで選んだ 1 種類だけなので、変更の要求には何もしない
+    // The only size and frame rate are the ones chosen in the app, so requests to change them are ignored
     func setStreamProperties(_ streamProperties: CMIOExtensionStreamProperties) throws {}
 
     func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool { true }
@@ -33,7 +33,7 @@ final class OutputStreamSource: NSObject, CMIOExtensionStreamSource {
     func stopStream() throws { camera?.stopOutput(self) }
 }
 
-/// Minamo アプリが書き込む側のストリーム。形式は名目だけで、実際に届いた映像の大きさとコマ数を使う。
+/// The stream that Minamo writes to. Its format is nominal. The actual size and frame rate come from the video received.
 final class InputStreamSource: NSObject, CMIOExtensionStreamSource {
     private let log = Logger(subsystem: CameraIdentity.extensionBundleID, category: "input")
     private(set) var stream: CMIOExtensionStream!
@@ -55,7 +55,7 @@ final class InputStreamSource: NSObject, CMIOExtensionStreamSource {
 
     func streamProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionStreamProperties {
         let state = OutputFormat.standard.streamProperties(properties)
-        // 遅れをためないように、待ち行列は短くする
+        // Keep the queue short to avoid building up latency
         if properties.contains(.streamSinkBufferQueueSize) { state.sinkBufferQueueSize = 2 }
         if properties.contains(.streamSinkBuffersRequiredForStartup) { state.sinkBuffersRequiredForStartup = 1 }
         return state
@@ -63,10 +63,10 @@ final class InputStreamSource: NSObject, CMIOExtensionStreamSource {
 
     func setStreamProperties(_ streamProperties: CMIOExtensionStreamProperties) throws {}
 
-    /// ほかのアプリが映像を差し込めないように、Minamo だけを受け付ける。
+    /// Accepts only Minamo, so that other apps can't inject video.
     func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
         guard ClientVerifier.isMinamo(pid: client.pid) else {
-            log.error("Minamo 以外からの送信を断りました (pid \(client.pid))")
+            log.error("Refused video from an app other than Minamo (pid \(client.pid))")
             return false
         }
         camera?.setInputClient(client)

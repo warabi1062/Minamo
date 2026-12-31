@@ -1,43 +1,43 @@
 import MinamoCore
 import SwiftUI
 
-/// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
+/// The layout inside a node. Drawing and hit testing both use it, so they always agree.
 ///
-/// 上から、見出し → 映像の入口 → 出口 → スイッチ → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
-/// エフェクトの出口は、かけた後の映像と、「エフェクト合成」につなぐものの 2 つで、
-/// 片方をつなぐと、もう片方は塞がる。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
+/// From top to bottom: header, video inputs, outputs, switch, parameters. Inputs sit above outputs, so straight links flow from the top left to the bottom right.
+/// An effect has two outputs, the processed video and the one that goes to a stack node.
+/// Connecting either one blocks the other. The switch and the parameters double as inputs for value and cycle nodes.
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
         case output(String)
-        /// エフェクトの、かける映像の入口と、かけた後の映像の出口
+        /// An effect's input for the video to process, and output for the result
         case through
-        /// エフェクトの、「エフェクト合成」につなぐ出口
+        /// An effect's output that connects to a stack node
         case effectOutput
-        /// 知らせ。押すと全文が出る
+        /// A message. Click to see all of it
         case message(String)
         case setting(SourceSetting)
-        /// ノードのスイッチ
+        /// The node's switch
         case toggle
-        /// 後ろに敷くエフェクトの、元の絵も重ねるかのスイッチ
+        /// For effects drawn behind the original: whether to overlay the original
         case original
         case parameter(FilterDefinition.Parameter)
-        /// 「エフェクト合成」につないだエフェクト。上下に動かすと順が変わる
+        /// An effect connected to a stack node. Drag up and down to reorder
         case effect(Int, String)
-        /// 「エフェクト合成」の、最後につなぐ入口。押すと、足すエフェクトを選べる
+        /// The last input of a stack node. Click to choose an effect to add
         case addEffect
-        /// 「値」ノードの数。出口も兼ねる
+        /// The number on a value node. Also its output
         case value(String)
-        /// 「周期」ノードの、最小と最大がある設定
+        /// A setting of a cycle node with a minimum and a maximum
         case range(String, CycleSettings.Field, CycleSettings.Field)
-        /// 「周期」ノードの次の回を、今すぐ始めるボタン
+        /// The button that starts the next turn of a cycle node right away
         case fire(String, symbol: String)
         case input(Int, String)
     }
 
-    /// ソースの設定項目
+    /// A setting of a source
     enum SourceSetting: Equatable {
-        /// 押すと候補から選べる
+        /// Click to choose from a list
         case choice(Choice, label: String, value: String)
         case flip(Bool)
         case image(path: String)
@@ -50,16 +50,16 @@ struct NodeLayout {
     static let header: CGFloat = 28
     static let row: CGFloat = 24
     static let bottom: CGFloat = 6
-    /// エフェクトの見出しの、左端の開け閉めのボタンと、右端の設定を共有している数
+    /// In an effect's header: the fold button on the left, and the number of nodes sharing its settings on the right
     static let foldWidth: CGFloat = 24
     static let sharedWidth: CGFloat = 34
-    /// ソースの見出しの右端の、ロックのボタン
+    /// The lock button at the right end of a source's header
     static let lockWidth: CGFloat = 30
 
     let node: Node
     let rows: [Row]
     private let isShared: Bool
-    /// 今つなげる出口。エフェクトの、残りの出口（映像なら入口も）は塞がっている
+    /// The outputs that can be connected now. An effect's other output (and for video, its input) is blocked
     private let availableOutputs: [Signal]
 
     init(_ node: Node, studio: Studio) {
@@ -117,7 +117,7 @@ struct NodeLayout {
             rows.append(.message("\(file) が見つかりません。ファイルを戻すと、また使えます。"))
         }
         guard effect.isExpanded else { return rows }
-        // 定義が読めない間も、つながっている線は見えるようにする
+        // Keep existing links visible even while the definition can't be read
         let labels = definition?.inputs.map(\.label) ?? []
         let count = max(labels.count, (inputs.lastIndex { $0 != nil } ?? -1) + 1)
         rows += (0..<count).map { .input($0 + 1, labels.indices.contains($0) ? labels[$0] : "入力 \($0 + 2)") }
@@ -154,18 +154,18 @@ struct NodeLayout {
     static let rangeWidth: CGFloat = 40
     static let rangeGap: CGFloat = 14
 
-    /// 最小と最大の、つかめる場所。`row` は左右の余白を除いた行
+    /// Where the minimum and maximum can be grabbed. `row` excludes the side margins
     static func rangeFrames(in row: CGRect) -> (minimum: CGRect, maximum: CGRect) {
         let maximum = CGRect(x: row.maxX - rangeWidth, y: row.minY, width: rangeWidth, height: row.height)
         return (maximum.offsetBy(dx: -rangeWidth - rangeGap, dy: 0), maximum)
     }
 
-    /// エフェクトの設定項目を開け閉めするところ
+    /// Where the effect's parameters are folded and unfolded
     var foldFrame: CGRect? {
         node.isEffect ? CGRect(x: node.x, y: node.y, width: Self.foldWidth, height: Self.header) : nil
     }
 
-    /// エフェクトの設定をほかでも使っているときの、その数
+    /// The number of nodes sharing the effect's settings, if it is shared
     var sharedFrame: CGRect? {
         isShared ? CGRect(x: frame.maxX - Self.sharedWidth, y: node.y, width: Self.sharedWidth, height: Self.header) : nil
     }
@@ -175,14 +175,14 @@ struct NodeLayout {
         return CGRect(x: frame.maxX - Self.lockWidth, y: node.y, width: Self.lockWidth, height: Self.header)
     }
 
-    /// ノードの名前。ダブルクリックで変えられる
+    /// The node's name. Double-click to change it
     var nameFrame: CGRect? {
         if node.kind == .output { return nil }
         let end = (lockFrame ?? sharedFrame)?.minX ?? frame.maxX - 8
         return CGRect(x: node.x + 24, y: node.y, width: end - node.x - 24, height: Self.header)
     }
 
-    /// 「レイヤー合成」の映像か、「エフェクト合成」のエフェクトの、その高さにあるものの番号。
+    /// The index of the video of a merge node, or the effect of a stack node, at that height.
     func inputIndex(atY y: CGFloat) -> Int {
         let first = rows.firstIndex { row in
             switch row {
@@ -210,7 +210,7 @@ struct NodeLayout {
 
     func isBlocked(_ signal: Signal) -> Bool { !availableOutputs.contains(signal) }
 
-    /// 塞がっている●。つかめず、線もつなげない
+    /// Blocked sockets. They can't be grabbed or connected
     var blockedSockets: [(signal: Signal, point: CGPoint)] {
         rows.enumerated().flatMap { index, row -> [(signal: Signal, point: CGPoint)] in
             let y = frame(ofRow: index).midY
@@ -224,7 +224,7 @@ struct NodeLayout {
 
     func point(of signal: Signal) -> CGPoint? { outputSockets.first { $0.signal == signal }?.point }
 
-    /// 整列に使う寸法
+    /// The dimensions used to arrange nodes
     var shape: NodeShape {
         NodeShape(
             height: height, outputs: Dictionary(uniqueKeysWithValues: outputSockets.map { ($0.signal, Double($0.point.y) - node.y) }),
@@ -250,7 +250,7 @@ struct NodeLayout {
         }
     }
 
-    /// 設定項目を閉じたエフェクトの、つないである入口。線が見えなくならないように、見出しに集める。開くまでつかめない
+    /// The connected inputs of an effect whose parameters are folded. Gathered in the header to keep the links visible, and not grabbable until unfolded
     var foldedSockets: [(socket: InputSocket, point: CGPoint)] {
         guard let effect = node.effect, !effect.isExpanded else { return [] }
         let sockets = node.inputs.indices.dropFirst().filter { node.inputs[$0] != nil }.map { InputSocket(node: node.id, index: $0) }
@@ -262,7 +262,7 @@ struct NodeLayout {
 extension Studio {
     func title(of node: Node) -> String { node.name ?? defaultTitle(of: node) }
 
-    /// 名前を付けていないときに出す名前
+    /// The name shown when the node has none of its own
     func defaultTitle(of node: Node) -> String {
         switch node.kind {
         case .source(let item): document.source(item.sourceID)?.name ?? ""
@@ -276,7 +276,7 @@ extension Studio {
         }
     }
 
-    /// 「周期」ノードの上に出す数
+    /// A number shown on a cycle node
     func text(of field: CycleSettings.Field, in settings: CycleSettings, node: UUID) -> String {
         let digits = switch field {
         case .intervalMinimum, .intervalMaximum: 0...1
@@ -286,7 +286,7 @@ extension Studio {
         return settings[field].formatted(.number.precision(.fractionLength(digits)).grouping(.never))
     }
 
-    /// 「周期」ノードの数を、端から端までドラッグしたときに変わる量と、止める細かさ
+    /// How much a cycle node's number changes for a drag across the full width, and the step it snaps to
     func dragScale(of field: CycleSettings.Field, node: UUID, from value: Double) -> (span: Double, step: Double) {
         switch field {
         case .intervalMinimum, .intervalMaximum: value < 10 ? (20, 0.1) : (200, 1)
@@ -295,37 +295,37 @@ extension Studio {
         }
     }
 
-    /// 「値」や「周期」の数を端から端までドラッグしたときに変わる量。つないだ設定のうち、いちばん細かいものに合わせる。
+    /// How much a value or cycle number changes for a drag across the full width. Follows the finest of the connected parameters.
     func valueSpan(_ id: UUID) -> Double {
         let graph = document.currentScene.graph
         return graph.links.filter { $0.from == id }.compactMap { parameter(at: $0.to) }.map { $0.maximum - $0.minimum }.min() ?? 1
     }
 
-    /// 小数がいらないくらい、範囲の広い設定につないでいるか
+    /// Whether the connected parameters have such a wide range that decimals aren't needed
     func isCoarseValue(_ id: UUID) -> Bool { valueSpan(id) > FilterDefinition.Parameter.coarseSpan }
 
-    /// `socket` が受け取る設定
+    /// The parameter that `socket` feeds
     func parameter(at socket: InputSocket) -> FilterDefinition.Parameter? {
         guard case .value(let name) = socket.port, let effect = document.currentScene.graph[socket.node]?.effect,
               let file = document.filter(effect.filterID)?.file else { return nil }
         return filterEntry(file)?.definition?.parameters.first { $0.name == name }
     }
 
-    /// 「赤い札 › 影」のように、元のソースから書いた名前。
+    /// A name that starts from the original source, such as "Red card › Shadow".
     func pathTitle(of node: Node, in graph: Graph) -> String {
         var origin = node
         while origin.isStack || origin.isEffect, let previous = origin.mainInput.flatMap({ graph[$0] }) { origin = previous }
         return origin.id == node.id ? title(of: node) : "\(title(of: origin)) › \(title(of: node))"
     }
 
-    /// 今のシーンのノード。後ろにあるものほど手前に描く
+    /// The nodes of the current scene. Later ones are drawn in front
     var nodeLayouts: [NodeLayout] {
         let layouts = document.currentScene.graph.nodes.map { NodeLayout($0, studio: self) }
         return layouts.filter { !selectedNodeIDs.contains($0.node.id) } + layouts.filter { selectedNodeIDs.contains($0.node.id) }
     }
 }
 
-/// ノード編集の見ている場所と、ドラッグの途中の状態。
+/// The visible area of the node editor, and the state of ongoing drags.
 @MainActor
 @Observable
 final class NodeEditorState {
@@ -334,26 +334,26 @@ final class NodeEditorState {
 
     enum ZoomDirection { case `in`, out }
 
-    /// ノードの上に出している入力欄を閉じる。見ている場所を変えると、欄だけが元の場所に残ってしまうため。
+    /// Closes the text field on top of a node. Otherwise it would stay behind when the view moves.
     @ObservationIgnored var finishEditing: () -> Void = {}
 
     var zoom: CGFloat = 1
     var offset = CGPoint.zero
     var size = CGSize.zero
-    /// 引いている途中の線
+    /// The link being dragged
     var pending: PendingLink?
-    /// 範囲選択の枠（ノードの座標）
+    /// The selection box, in node coordinates
     var selectionBox: CGRect?
-    /// 離すと挟まる線
+    /// The link that the node will be inserted into when released
     var insertionTarget: NodeLink?
-    /// 上下に動かしている、「レイヤー合成」の映像か「エフェクト合成」のエフェクト
+    /// The video of a merge node, or the effect of a stack node, being dragged up or down
     var movingInput: InputSocket?
 
     struct PendingLink {
-        /// nil なら、入口から逆向きに引いている
+        /// nil when dragging backward from an input
         var from: UUID?
         var signal: Signal
-        /// もともとつながっていたところ、または逆向きに引き始めた入口
+        /// Where the link was connected, or the input where a backward drag started
         var socket: InputSocket?
         var end: CGPoint
     }
@@ -364,16 +364,16 @@ final class NodeEditorState {
         CGRect(origin: toView(rect.origin), size: CGSize(width: rect.width * zoom, height: rect.height * zoom))
     }
 
-    /// `point`（画面の座標）の下にあるものを動かさずに拡大縮小する。
+    /// Zooms while keeping what is under `point` (in view coordinates) in place.
     func zoom(by factor: CGFloat, at point: CGPoint) {
         let anchor = toModel(point)
         zoom = min(max(zoom * factor, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
         offset = CGPoint(x: point.x - anchor.x * zoom, y: point.y - anchor.y * zoom)
     }
 
-    /// 画面の中央を動かさずに、決まった刻みで 1 段拡大・縮小する。
+    /// Zooms one step in or out while keeping the center of the view in place.
     func stepZoom(_ direction: ZoomDirection) {
-        // 全体表示などで刻みとほぼ同じ率になっているときに、見た目の変わらない段を踏まない
+        // After zooming to fit, the level may be almost equal to a step. Skip steps that make no visible difference
         let next = switch direction {
         case .in: Self.zoomSteps.first { $0 > zoom + 0.01 }
         case .out: Self.zoomSteps.last { $0 < zoom - 0.01 }
@@ -388,13 +388,13 @@ final class NodeEditorState {
         zoom(by: value / zoom, at: CGPoint(x: size.width / 2, y: size.height / 2))
     }
 
-    /// 足したノードが見えていなければ、全体を表示する。
+    /// Zooms to fit if the new node is out of sight.
     func reveal(_ id: UUID?, in layouts: [NodeLayout]) {
         guard let frame = layouts.first(where: { $0.node.id == id })?.frame else { return }
         if !CGRect(origin: .zero, size: size).contains(toView(frame)) { fit(layouts) }
     }
 
-    /// すべてのノードが見えるようにする。
+    /// Makes all nodes visible.
     func fit(_ layouts: [NodeLayout]) {
         guard let first = layouts.first, size.width > 0, size.height > 0 else { return }
         finishEditing()
@@ -405,7 +405,7 @@ final class NodeEditorState {
     }
 }
 
-/// ソケットの間の線。
+/// A link between two sockets.
 struct LinkCurve {
     var start: CGPoint
     var end: CGPoint
@@ -431,7 +431,7 @@ struct LinkCurve {
         }
     }
 
-    /// `rect` の中を通っているときの、中心からの近さ。通っていなければ nil
+    /// How close the link passes to the center of `rect`, or nil if it doesn't pass through
     func distance(through rect: CGRect) -> CGFloat? {
         points.compactMap { rect.contains($0) ? hypot($0.x - rect.midX, $0.y - rect.midY) : nil }.min()
     }

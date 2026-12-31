@@ -2,11 +2,11 @@
 // @about "横や後ろから照らされたように、輪郭の内側が光る"
 // @category "光"
 //
-// 切り抜かれた絵の、光が来る側の輪郭を明るくする。背景の明るいほうに向きを合わせると、なじんで見える。
+// Brightens the edges of a cutout on the side the light comes from. Matching the angle to the bright side of the background makes it blend in.
 //
-// ■ しくみ
-//   光の来る方向へ少し進んだところが透明なら、そこは光が当たる輪郭。
-//   「にじみ」は、光が輪郭の外へこぼれる幅。
+// How it works:
+//   If a point slightly toward the light is transparent, this is an edge that the light hits.
+//   `spill` is how far the light leaks outside the edge.
 
 // @param strength "強さ"       0.0    1.0   0.8
 // @param angle    "光の向き"   -180.0 180.0 -45.0
@@ -19,13 +19,13 @@
 // @sample strength 1.0
 // @sample width    12.0
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む。絵の端の外は、端の色を使う
+// Premultiply so that colors of transparent areas don't bleed in. Outside the image, use the color at its edge
 float4 read(float2 uv, Input in) {
     float4 c = in.source(clamp(uv, 0.5 / in.size, 1.0 - 0.5 / in.size));
     return float4(c.rgb * c.a, c.a);
 }
 
-// 光が当たる輪郭なら 1 に近い数
+// Close to 1 on edges that the light hits
 float rim(float2 uv, Input in) {
     if (any(uv < 0.0) || any(uv > 1.0)) { return 0.0; }
     float here = in.source(uv).a;

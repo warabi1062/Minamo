@@ -1,11 +1,11 @@
 import Foundation
 
-/// 保存される設定のすべて。
+/// Everything that is saved.
 ///
-/// ソースの中身とフィルターの設定は全シーンで共有できる。配置とつなぎ方（`Graph`）はシーンごとに持つ。
+/// Source contents and filter settings can be shared by all scenes. Each scene has its own placement and links (`Graph`).
 public struct Document: Codable, Equatable, Sendable {
-    /// 読み込み時には、まだ見ていない。Optional でない項目を足すと今までの設定が読めなくなるので、
-    /// 形を変えるときは、この番号を上げて古い版からの移行を用意する。
+    /// Not checked when loading yet. Adding a non-optional property makes existing files unreadable,
+    /// so when the structure changes, raise this number and migrate from the older versions.
     public static let currentVersion = 3
 
     public var version = Document.currentVersion
@@ -29,7 +29,7 @@ public struct Document: Codable, Equatable, Sendable {
     public func source(_ id: UUID) -> Source? { sources.first { $0.id == id } }
     public func filter(_ id: UUID) -> FilterInstance? { filters.first { $0.id == id } }
 
-    /// 読み込んだ設定の参照切れを直す。シーンが 1 つもなければ初期状態に戻す。
+    /// Repairs dangling references in loaded settings. Goes back to the initial state if there are no scenes.
     public mutating func repair() {
         version = Self.currentVersion
         if scenes.isEmpty { self = Document() }
@@ -49,7 +49,7 @@ public struct Document: Codable, Equatable, Sendable {
         removeUnused()
     }
 
-    /// どのシーンにも置かれていないソースと、フィルターの設定を消す。
+    /// Deletes sources and filter settings that no scene uses.
     public mutating func removeUnused() {
         let nodes = scenes.flatMap(\.graph.nodes)
         let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID })
@@ -70,7 +70,7 @@ public struct Source: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// ソースの種類。種類を増やすときは case と、対応する `SourceProvider` を足す。
+/// The kind of a source. To add one, add a case and its `SourceProvider`.
 public enum SourceKind: Codable, Equatable, Sendable {
     case syphon(SyphonSettings)
     case image(ImageSettings)
@@ -94,7 +94,7 @@ public enum SourceKind: Codable, Equatable, Sendable {
 }
 
 public struct SyphonSettings: Codable, Equatable, Sendable {
-    /// 出力元のアプリ名とサーバー名。サーバーの ID は起動のたびに変わるため、名前で覚える。
+    /// The names of the sending app and its server. Server IDs change at every launch, so names are used instead.
     public var appName: String
     public var serverName: String
     public var alpha: AlphaMode = .premultiplied
@@ -109,11 +109,11 @@ public struct SyphonSettings: Codable, Equatable, Sendable {
 }
 
 public enum AlphaMode: String, Codable, CaseIterable, Sendable {
-    /// 色にアルファが掛かっている（Glemir など、透明な背景に描いた映像）
+    /// The color is premultiplied, as in video rendered on a transparent background
     case premultiplied
-    /// 色にアルファが掛かっていない
+    /// The color is not premultiplied
     case straight
-    /// 透過を無視する
+    /// Transparency is ignored
     case opaque
 
     public var label: String {
@@ -131,7 +131,7 @@ public struct ImageSettings: Codable, Equatable, Sendable {
 }
 
 public struct ColorSettings: Codable, Equatable, Sendable {
-    /// sRGB の 0〜1
+    /// 0 to 1 in sRGB
     public var red: Double
     public var green: Double
     public var blue: Double
@@ -149,12 +149,12 @@ public struct ColorSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// フィルターの設定。複数のところから使うと、値が連動する。
+/// The settings of a filter. When used in several places, their values stay in sync.
 public struct FilterInstance: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
-    /// フィルターのファイル名（拡張子を含む）
+    /// The filter's file name, including the extension
     public var file: String
-    /// 動かした設定値。項目が一時的に消えても値は残し、同じ名前の項目が戻れば引き継ぐ。
+    /// The values that were changed. They stay even if a parameter disappears for a while, and apply again when one with the same name comes back.
     public var values: [String: Double] = [:]
 
     public init(file: String) { self.file = file }
@@ -167,7 +167,7 @@ public struct Scene: Codable, Equatable, Identifiable, Sendable {
 
     public init(name: String) { self.name = name }
 
-    /// 先頭が最前面（一覧の上が手前）
+    /// The first is frontmost, as in the list
     public var items: [SceneItem] { graph.items }
 }
 
@@ -176,9 +176,9 @@ public struct SceneItem: Codable, Equatable, Identifiable, Sendable {
     public var sourceID: UUID
     public var isVisible = true
     public var isLocked = false
-    /// 切り抜いたあとの映像を置く場所
+    /// Where the video goes after cropping
     public var placement = Placement()
-    /// 前の版で保存した設定にはないので、Optional で持つ
+    /// Optional, because settings saved by earlier versions don't have it
     private var cropping: Crop?
     public var crop: Crop {
         get { cropping ?? Crop() }
@@ -188,7 +188,7 @@ public struct SceneItem: Codable, Equatable, Identifiable, Sendable {
     public init(sourceID: UUID) { self.sourceID = sourceID }
 }
 
-/// ソースの端から切り落とす量。元の映像の画素で数える。
+/// How much to cut off each edge, in pixels of the original video.
 public struct Crop: Codable, Equatable, Sendable {
     public var left: Int
     public var top: Int
@@ -202,7 +202,7 @@ public struct Crop: Codable, Equatable, Sendable {
         self.bottom = bottom
     }
 
-    /// 元の映像が小さくなっても、1 画素は残るようにする。
+    /// Leaves at least 1 pixel even if the original video gets smaller.
     public func clamped(to size: CGSize) -> Crop {
         func clamp(_ first: Int, _ second: Int, _ length: Int) -> (Int, Int) {
             let first = min(max(first, 0), max(length - 1, 0))
@@ -212,14 +212,14 @@ public struct Crop: Codable, Equatable, Sendable {
         return Crop(left: left, top: top, right: right, bottom: bottom)
     }
 
-    /// 切り抜いて残る大きさ
+    /// The size left after cropping
     public func size(of size: CGSize) -> CGSize {
         let crop = clamped(to: size)
         return CGSize(width: size.width - CGFloat(crop.left + crop.right), height: size.height - CGFloat(crop.top + crop.bottom))
     }
 }
 
-/// 画面（1920×1080、左上原点）の上での位置と拡大率。
+/// Position and scale on the canvas (1920×1080, origin at the top left).
 public struct Placement: Codable, Equatable, Sendable {
     public var x: Double
     public var y: Double

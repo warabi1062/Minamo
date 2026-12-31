@@ -5,7 +5,7 @@ import Testing
 struct GraphTests {
     private let red = SourceKind.color(ColorSettings(red: 1, green: 0, blue: 0))
 
-    /// 手前から a, b, c の順に置いたシーン
+    /// A scene with a, b and c from front to back
     private func document() -> (Document, a: UUID, b: UUID, c: UUID) {
         var document = Document()
         let c = document.addSource(name: "c", kind: red).id
@@ -17,10 +17,10 @@ struct GraphTests {
     private func socket(_ id: UUID, _ index: Int = 0) -> InputSocket { InputSocket(node: id, index: index) }
     private func order(_ document: Document) -> [UUID] { document.currentScene.items.map(\.id) }
 
-    /// `#expect` の中では mutating メソッドを呼べないため
+    /// Mutating methods can't be called inside `#expect`
     private func expectRefused(_ connected: Bool) { #expect(!connected) }
 
-    @Test func 輪になるつなぎ方はできない() {
+    @Test func loopsAreRefused() {
         var (document, a, _, _) = document()
         let first = document.addFilter("1.metal", after: a), second = document.addFilter("2.metal", after: first.id)
         let before = document
@@ -33,7 +33,7 @@ struct GraphTests {
         #expect(document == before)
     }
 
-    @Test func 重なりの順番を動かせる() {
+    @Test func layersCanBeReordered() {
         var (document, a, b, c) = document()
         let merge = document.currentScene.graph.output!.mainInput!
         #expect(order(document) == [a, b, c])
@@ -45,7 +45,7 @@ struct GraphTests {
         #expect(order(document) == [a, b, c])
     }
 
-    @Test func 場所とつなぎ先を決めてソースを足せる() {
+    @Test func sourcesCanBeAddedAtAPlaceAndSocket() {
         var (document, a, b, c) = document()
         let merge = document.currentScene.graph.output!.mainInput!
         let back = document.addSource(name: "d", kind: red, at: CGPoint(x: -500, y: 90), to: socket(merge, 3)).id
@@ -55,7 +55,7 @@ struct GraphTests {
         #expect(order(document) == [front, a, b, c, back])
     }
 
-    @Test func 線を同じレイヤー合成の中で動かすと順番が変わる() {
+    @Test func movingALinkWithinAMergeReorders() {
         var (document, a, b, c) = document()
         let merge = document.currentScene.graph.output!.mainInput!
         document.updateGraph { $0.moveLink(from: a, at: socket(merge, 0), to: socket(merge, 3)) }
@@ -68,7 +68,7 @@ struct GraphTests {
         #expect(order(document) == [b, c, a])
     }
 
-    @Test func 途中のノードを消すと前後がつながる() {
+    @Test func removingANodeReconnectsItsSides() {
         var (document, a, b, c) = document()
         let filter = document.addFilter("1.metal", after: a)
         let last = document.addFilter("2.metal", after: document.currentScene.graph.output!.id)
@@ -80,7 +80,7 @@ struct GraphTests {
         #expect(document.currentScene.graph.output != nil)
     }
 
-    @Test func ノードを線から外すと前後がつながる() {
+    @Test func detachingANodeReconnectsItsSides() {
         var document = Document()
         let item = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0)))
         let first = document.addFilter("a.metal", after: item.id).id
@@ -94,7 +94,7 @@ struct GraphTests {
         #expect(!graph.usedNodes.contains(second))
     }
 
-    @Test func レイヤー合成を線から外しても映像は残る() throws {
+    @Test func detachingAMergeKeepsTheVideo() throws {
         var document = Document()
         let a = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0))).id
         let b = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0))).id
@@ -106,7 +106,7 @@ struct GraphTests {
         #expect(document.currentScene.graph[merge]?.inputs == [])
     }
 
-    @Test func 出口の線をすべて外せる() throws {
+    @Test func allOutputLinksCanBeRemoved() throws {
         var document = Document()
         let a = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0))).id
         let filter = document.addFilter("a.metal").id
@@ -119,7 +119,7 @@ struct GraphTests {
         #expect(document.currentScene.graph[filter]?.inputs == [nil])
     }
 
-    @Test func 線の途中に挟める() {
+    @Test func nodesCanBeInsertedIntoLinks() {
         var (document, a, _, _) = document()
         let filter = document.addMerge()
         let link = document.currentScene.graph.links.first { $0.from == a }!
@@ -129,7 +129,7 @@ struct GraphTests {
         #expect(document.currentScene.graph.links.count == 5)
     }
 
-    @Test func 出力の直前に挟んだフィルターは順につながる() {
+    @Test func filtersBeforeTheOutputConnectInOrder() {
         var (document, _, _, _) = document()
         let output = document.currentScene.graph.output!.id
         let first = document.addFilter("1.metal", after: output), second = document.addFilter("2.metal", after: output)
@@ -137,7 +137,7 @@ struct GraphTests {
         #expect(document.currentScene.graph[second.id]?.inputs == [first.id])
     }
 
-    @Test func シーンを複製するとつなぎ方は別でフィルターの設定は共有() throws {
+    @Test func duplicatedScenesShareFilterSettingsButNotLinks() throws {
         var (document, a, _, _) = document()
         let filter = document.addFilter("1.metal", after: a)
         document.duplicateScene(document.currentSceneID)
@@ -148,7 +148,7 @@ struct GraphTests {
         #expect(document.currentScene.graph.nodes.allSatisfy { $0.item == nil || $0.item?.id == $0.id })
     }
 
-    @Test func 壊れたつなぎ方を直して読み込む() {
+    @Test func repairsBrokenLinksWhenLoading() {
         var (document, a, b, _) = document()
         let filter = document.addFilter("1.metal", after: a)
         document.updateGraph { graph in

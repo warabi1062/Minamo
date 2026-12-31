@@ -2,7 +2,7 @@
 // @about "暗いところと明るいところを、選んだ2色に置き換える"
 // @category "色と質感"
 //
-// 明るさだけを取り出し、暗い色から明るい色へのグラデーションに置き換える。
+// Takes only the brightness, and maps it to a gradient from the dark color to the light one.
 
 // @param strength   "強さ"         0.0 1.0 1.0
 // @param contrast   "メリハリ"     0.0 1.0 0.4

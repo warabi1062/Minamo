@@ -2,7 +2,7 @@ import AppKit
 import MinamoCore
 import SwiftUI
 
-/// ノード編集のマウスとキーの操作。キーは Blender に合わせる。
+/// Mouse and keyboard handling for the node editor. Keys follow Blender.
 struct NodeCanvas: NSViewRepresentable {
     let studio: Studio
     let state: NodeEditorState
@@ -15,7 +15,7 @@ struct NodeCanvas: NSViewRepresentable {
 final class NodeCanvasView: NSView, NSMenuItemValidation {
     private static let socketReach: CGFloat = 13
     private static let linkReach: CGFloat = 7
-    /// クリックの手ぶれで、線から外したり順を変えたりしてしまわない距離
+    /// How far a click may wobble without detaching a link or reordering inputs
     private static let detachThreshold: CGFloat = 4
 
     private let studio: Studio
@@ -29,7 +29,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case pan(last: CGPoint)
         case select(start: CGPoint, original: Set<UUID>)
         case move(start: CGPoint, positions: [UUID: CGPoint], clicked: UUID, moved: Bool)
-        /// Option を押して、ノードを線から外そうとしている
+        /// About to detach a node from its links with Option held down
         case detach(start: CGPoint, clicked: UUID)
         case link
         case reorder(UUID, index: Int)
@@ -47,7 +47,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         setAccessibilityElement(false)
     }
 
-    required init?(coder: NSCoder) { fatalError("使わない") }
+    required init?(coder: NSCoder) { fatalError("Not used") }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -57,27 +57,27 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
     private func location(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
-    // MARK: 当たり判定
+    // MARK: Hit testing
 
     private enum Hit {
         case output(UUID, Signal)
         case input(InputSocket)
-        /// 塞がっている●。つかんでも、線もノードも動かさない
+        /// A blocked socket. Grabbing it moves neither a link nor the node
         case blocked(UUID)
-        /// エフェクトの設定項目を開け閉めするところ
+        /// Folds and unfolds the effect's parameters
         case fold(UUID)
         case shared(UUID)
         case addEffect(UUID, CGRect)
         case lock(UUID)
         case name(UUID, CGRect)
-        /// 「レイヤー合成」と「エフェクト合成」の、上下に動かせる行
+        /// A row of a merge or stack node that can be dragged up and down
         case entry(InputSocket, index: Int)
         case parameter(UUID, FilterDefinition.Parameter, CGRect)
         case toggle(UUID)
         case original(UUID)
-        /// 「値」ノードの数
+        /// The number on a value node
         case value(UUID, Double, CGRect)
-        /// 「周期」ノードの数
+        /// A number on a cycle node
         case cycle(UUID, CycleSettings.Field, CGRect)
         case fire(UUID)
         case setting(UUID, NodeLayout.SourceSetting, CGRect)
@@ -138,7 +138,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return link(at: state.toView(point)).map { .link($0) }
     }
 
-    /// `point`（画面の座標）にある線。
+    /// The link at `point`, in view coordinates.
     private func link(at point: CGPoint) -> NodeLink? {
         let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
         return graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
@@ -150,7 +150,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         .min { $0.distance < $1.distance }?.link
     }
 
-    /// `signal` の出口から引いた線を離せる入口。ノードの上ならどこで離しても、同じ種類のいちばん近い入口につなぐ。
+    /// The input that accepts a link dragged from a `signal` output. Anywhere on a node works: it snaps to the nearest input of the same kind.
     private func dropSocket(_ point: CGPoint, _ signal: Signal) -> InputSocket? {
         let reach = Self.socketReach * 1.5 / max(state.zoom, 0.5)
         for layout in studio.nodeLayouts.reversed() where layout.frame.insetBy(dx: -reach, dy: 0).contains(point) {
@@ -166,7 +166,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         studio.nodeLayouts.last { $0.frame.insetBy(dx: -8, dy: 0).contains(point) }?.node.id
     }
 
-    // MARK: マウス
+    // MARK: Mouse
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
@@ -261,7 +261,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, CGPoint(x: $0.x, y: $0.y)) })
     }
 
-    /// Option を押している間は「外す」操作になる。●なら線をすべて外し、ノードならドラッグで線から抜く。
+    /// While Option is held, actions detach. A socket loses all its links, and dragging a node pulls it out of its link.
     private func beginDetaching(_ hit: Hit?, at point: CGPoint) -> Bool {
         switch hit {
         case .output(let id, _): studio.document.updateGraph { $0.disconnectAll(from: id) }
@@ -302,7 +302,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                     }
                 }
             }
-            // 外したばかりの線に、また挟まないようにする
+            // Don't insert the node back into the link it was just pulled out of
             let isDetaching = event.modifierFlags.contains(.option)
             state.insertionTarget = positions.count == 1 && !isDetaching ? linkUnder(clicked) : nil
             drag = .move(start: start, positions: positions, clicked: clicked, moved: true)
@@ -319,7 +319,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             }
         case .value(let id, let start, let value):
             let new = value + change(from: start, to: view, span: studio.valueSpan(id), event)
-            // 画面に出る桁で止める
+            // Snap to the digits shown on screen
             let scale: Double = (studio.isCoarseValue(id) ? 1 : 100) * (event.modifierFlags.contains(.shift) ? 10 : 1)
             studio.document.updateValue(id, to: (new * scale).rounded() / scale)
         case .cycle(let id, let field, let start, let value):
@@ -331,7 +331,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
     }
 
-    /// 横にドラッグしたぶんの、数の変化。端から端までで `span` だけ動く。Shift を押している間は細かく動く。
+    /// The change for a horizontal drag. The full width covers `span`. Holding Shift makes it finer.
     private func change(from start: CGPoint, to end: CGPoint, span: Double, _ event: NSEvent) -> Double {
         (end.x - start.x) / ((NodeLayout.width - 20) * state.zoom) * span * (event.modifierFlags.contains(.shift) ? 0.1 : 1)
     }
@@ -357,7 +357,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     private func finishLink(at point: CGPoint, event: NSEvent) {
         guard let pending = state.pending else { return }
         guard let from = pending.from else {
-            // 入口から逆向きに引いた線
+            // A link dragged backward from an input
             guard let socket = pending.socket else { return }
             if let source = node(at: point) {
                 if source != socket.node { studio.document.updateGraph { $0.moveLink(from: source, at: nil, to: socket) } }
@@ -372,13 +372,13 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             if let old = pending.socket {
                 studio.document.updateGraph { $0.moveLink(from: from, at: old, to: nil) }
             } else {
-                // 何もないところで離したら、その先につなぐノードを選べるようにする
+                // When dropped on empty space, offer nodes to connect there
                 popUpAddMenu(addEntries(at: point, connecting: from, pending.signal), at: point)
             }
         }
     }
 
-    /// 動かしているノードの下を通っていて、間に挟める線。
+    /// The link passing under the node being moved, if the node can be inserted into it.
     private func linkUnder(_ id: UUID) -> NodeLink? {
         guard let node = graph[id], let frame = studio.nodeLayouts.first(where: { $0.node.id == id })?.frame,
               !graph.links.contains(where: { $0.from == id }) else { return nil }
@@ -398,7 +398,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
     override func scrollWheel(with event: NSEvent) {
         inlineField?.finish()
-        // トラックパッドは移動、マウスのホイールは Blender と同じく拡大縮小
+        // Trackpads scroll. Mouse wheels zoom, as in Blender
         if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
             let amount = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.01 : event.scrollingDeltaY * 0.1
             state.zoom(by: exp(min(max(amount, -0.5), 0.5)), at: location(event))
@@ -413,7 +413,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         state.zoom(by: 1 + event.magnification, at: location(event))
     }
 
-    // MARK: ノードの上の設定
+    // MARK: Settings on nodes
 
     private func change(_ setting: NodeLayout.SourceSetting, of node: UUID, frame: CGRect) {
         guard let source = graph[node]?.item.flatMap({ studio.document.source($0.sourceID) }) else { return }
@@ -502,7 +502,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     private func editNumber(_ value: Double, label: String, frame: CGRect, onCommit: @escaping (Double) -> Void) {
         let text = value.formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
         edit(text, label: label, frame: frame, isNumber: true) { text in
-            // 全角で打っても読めるようにする
+            // Accept full-width digits as well
             let text = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
             guard let value = Double(text), value.isFinite else { return }
             onCommit(value)
@@ -522,7 +522,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
     }
 
-    /// ノードの上に入力欄を出す。
+    /// Shows a text field on top of the node.
     private func edit(_ text: String, label: String, frame: CGRect, isNumber: Bool, onCommit: @escaping (String) -> Void) {
         inlineField?.finish()
         let field = InlineField(frame: frame.insetBy(dx: 0, dy: 1), text: text, isNumber: isNumber) { [weak self] text in
@@ -537,7 +537,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         window?.makeFirstResponder(field)
     }
 
-    // MARK: キー
+    // MARK: Keyboard
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.shift, .option, .command, .control])
@@ -546,7 +546,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case .home: return state.fit(studio.nodeLayouts)
         default: break
         }
-        // 日本語入力や Option の記号に左右されないように、キーの刻印で判定する
+        // Go by the key itself, so that input methods and Option symbols don't interfere
         switch (event.characters(byApplyingModifiers: [])?.lowercased(), flags) {
         case ("x", []): studio.removeSelection()
         case ("h", []): studio.toggleFolding(studio.selectedNodeIDs)
@@ -569,7 +569,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return super.resignFirstResponder()
     }
 
-    // MARK: 編集メニュー
+    // MARK: Edit menu
 
     override func selectAll(_ sender: Any?) { studio.selectedNodeIDs = Set(graph.nodes.map(\.id)) }
 
@@ -590,7 +590,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
     }
 
-    // MARK: ファイルを落とす
+    // MARK: File drops
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         sender.imageURLs.isEmpty && sender.filterURLs.isEmpty ? [] : .copy
@@ -605,7 +605,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return !images.isEmpty || !filters.isEmpty
     }
 
-    // MARK: メニュー
+    // MARK: Menus
 
     private var mousePoint: CGPoint {
         guard let window else { return .zero }
@@ -613,7 +613,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return state.toModel(bounds.contains(point) ? point : CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
-    /// 名前で絞り込める追加メニューを出す。
+    /// Shows an add menu that filters by name.
     private func popUpAddMenu(_ entries: [AddEntry], at point: CGPoint) {
         addPopover?.close()
         let popover = NSPopover()
@@ -629,7 +629,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         popover.show(relativeTo: CGRect(origin: state.toView(point), size: CGSize(width: 1, height: 1)), of: self, preferredEdge: .maxX)
     }
 
-    /// 「エフェクト合成」の最後にかけられるもの。
+    /// What can be applied at the end of a stack node.
     private func effectEntries(_ stack: UUID) -> [AddEntry] {
         studio.filterEntries.map { entry in
             AddEntry(.filter(entry)) { [studio] in studio.applyFilter(entry.id, after: stack) }
@@ -637,15 +637,15 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     }
 
     /// - Parameters:
-    ///   - from: このノードの `signal` の出口を、足したノードにつなぐ
-    ///   - socket: 足したノードから出るものを、ここにつなぐ
-    ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
-    ///   - link: この線の途中に挟む
+    ///     - from: Connect the `signal` output of this node to the new node
+    ///     - socket: Connect the output of the new node here
+    ///     - previous: Insert right after this node, or right before it if it is the final output
+    ///     - link: Insert into this link
     private func addEntries(
         at point: CGPoint, connecting from: UUID? = nil, _ signal: Signal = .image, feeding socket: InputSocket? = nil,
         after previous: UUID? = nil, into link: NodeLink? = nil
     ) -> [AddEntry] {
-        // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
+        // For a link dragged backward, put the right edge of the node at the mouse
         let place = CGPoint(x: point.x - (socket == nil ? 0 : NodeLayout.width), y: point.y - NodeLayout.header / 2)
         var entries: [AddEntry] = []
         let addsAnywhere = from == nil && previous == nil && link == nil
@@ -675,7 +675,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             ]
         }
         if let from, signal == .number {
-            // どの設定につなぐかまで選べるようにする
+            // Offer each parameter as something to connect to
             for entry in studio.filterEntries {
                 for parameter in entry.definition?.parameters ?? [] {
                     entries.append(AddEntry(.filter(entry, parameter: parameter)) { [studio] in
@@ -686,7 +686,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             }
             return entries
         }
-        // オン・オフを出すノードから引いた線は、足したノードのスイッチにつなぐ
+        // A link from a node that outputs on/off goes to the switch of the new node
         let togglesNew = from != nil && signal == .toggle
         func connect(_ id: UUID) {
             studio.document.updateGraph { graph in
@@ -713,7 +713,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             })
         }
 
-        // ソースには映像の入口がないので、映像の線の先や途中には置けない
+        // Sources have no video input, so they can't go at the end or in the middle of a video link
         if addsAnywhere || togglesNew {
             addSource(.syphon, .syphon)
             addSource(.image, .image)
@@ -726,7 +726,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return entries
     }
 
-    /// 右クリックの「挟む」の中に出す一覧。
+    /// The list inside the Insert submenu of the context menu.
     private func insertItem(_ title: String, _ entries: [AddEntry]) -> NSMenuItem {
         let menu = NSMenu()
         for (section, entries) in AddEntry.grouped(entries) {
@@ -766,7 +766,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             studio.selectedLink = link
             add("線を削除（X）") { [studio] in studio.removeSelection() }
             if link.to.signal == .image {
-                // ノードの中央が線の上に来るようにする
+                // Put the center of the node on the link
                 menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
             }
             return menu
@@ -787,7 +787,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         guard let node = graph[id] else { return nil }
 
         if node.name != nil {
-            // 名前を付けたあとも、何のノードかわかるようにする
+            // Keep the kind of node visible even after it has been renamed
             let kind = NSMenuItem(title: studio.defaultTitle(of: node), action: nil, keyEquivalent: "")
             kind.isEnabled = false
             menu.insertItem(kind, at: 0)
@@ -821,7 +821,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         return menu
     }
 
-    /// エフェクトだけにある操作を足す。
+    /// Adds the commands that only effects have.
     private func addEffectItems(_ effect: Effect, of node: UUID, to menu: NSMenu) {
         func add(_ title: String, _ action: @escaping () -> Void) { menu.addItem(ClosureMenuItem(title: title, action: action)) }
         add(effect.isExpanded ? "設定を閉じる（H）" : "設定を開く（H）") { [studio] in studio.toggleFolding([node]) }
@@ -839,13 +839,13 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     }
 }
 
-/// ダブルクリックしたところに出す入力欄。Return か、ほかを触ると決まり、Escape でやめる。
+/// The text field shown on double-click. Return or clicking elsewhere confirms, and Escape cancels.
 @MainActor
 private final class InlineField: NSTextField, NSTextFieldDelegate {
     private var onEnd: ((String?) -> Void)?
     private let original: String
 
-    /// - Parameter onEnd: 変えなかったときと、やめたときは nil が渡る
+    /// - Parameter onEnd: Receives nil if nothing changed or the edit was canceled
     init(frame: CGRect, text: String, isNumber: Bool, onEnd: @escaping (String?) -> Void) {
         self.onEnd = onEnd
         original = text
@@ -858,7 +858,7 @@ private final class InlineField: NSTextField, NSTextFieldDelegate {
         delegate = self
     }
 
-    required init?(coder: NSCoder) { fatalError("使わない") }
+    required init?(coder: NSCoder) { fatalError("Not used") }
 
     func finish() { end(commits: true) }
 
@@ -882,7 +882,7 @@ private final class InlineField: NSTextField, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ notification: Notification) { end(commits: true) }
 }
 
-/// 単色のソースの色を選ぶ、macOS 標準のパネル。
+/// The standard macOS panel, used to pick the color of a color source.
 @MainActor
 private final class SourceColorPanel: NSObject {
     static let shared = SourceColorPanel()
@@ -891,7 +891,7 @@ private final class SourceColorPanel: NSObject {
 
     func show(_ color: ColorSettings, source: UUID, studio: Studio, near anchor: CGRect?, on screen: NSScreen?) {
         let panel = NSColorPanel.shared
-        // 前に選んでいたソースの色を変えてしまわないように、先に外しておく
+        // Detach first, so that the previously selected source doesn't change color
         panel.setTarget(nil)
         panel.setAction(nil)
         self.source = source
@@ -901,7 +901,7 @@ private final class SourceColorPanel: NSObject {
         panel.setTarget(self)
         panel.setAction(#selector(changed))
         if !panel.isVisible, let anchor, let area = screen?.visibleFrame {
-            // ノードの右に出し、画面からはみ出すときは収める
+            // Show it to the right of the node, moved back onto the screen if it would run off
             let size = panel.frame.size
             panel.setFrameOrigin(CGPoint(
                 x: max(area.minX, min(anchor.maxX + 24, area.maxX - size.width)),

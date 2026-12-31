@@ -2,7 +2,7 @@
 // @about "空中に投影したような、青く透ける絵にする"
 // @category "色と質感"
 //
-// 色を 1 色にそろえ、横線を流し、少し透けさせる。輪郭は明るくして、光の像らしくする。
+// Turns everything into one color, adds moving lines and makes it slightly transparent. Brighter edges make it look like an image made of light.
 
 // @param strength "強さ"       0.0 1.0  1.0
 // @param clear    "透け具合"   0.0 1.0  0.25
@@ -14,7 +14,7 @@
 // @padding 40
 // @sample lines 5
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -34,7 +34,7 @@ float4 filter(float2 uv, Input in) {
     float4 original = in.source(uv);
     if (strength <= 0.0) { return original; }
 
-    // ときどき、横の帯が左右にずれる
+    // Now and then, horizontal bands shift sideways
     float frame = floor(in.time * 10.0), band = floor(uv.y * 24.0);
     float2 position = uv;
     if (random(band, frame) < shake * 0.12) { position.x += (random(band, frame + 90.0) - 0.5) * 60.0 / in.size.x * strength; }
@@ -51,7 +51,7 @@ float4 filter(float2 uv, Input in) {
     float sweep = exp(-abs(fract(uv.y + in.time * 0.25) - 0.5) * 18.0);
 
     float light = brightness(c.rgb);
-    // 明るい服や背景でも目鼻が見えるように、中くらいの明るさの差を広げる
+    // Widen differences in the middle tones, so that the face stays visible even with bright clothes or backgrounds
     light = smoothstep(0.1, 1.0, light);
     float3 color = float3(red, green, blue) * (0.12 + light * 0.8) + pow(light, 4.0) * 0.2;
     color += sweep * 0.25 + saturate(edge) * 0.5;

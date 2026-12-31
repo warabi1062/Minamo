@@ -1,11 +1,11 @@
 import Foundation
 
-/// 整列に使う、ノードの寸法。どれもノードの上端から測る。
+/// The dimensions of a node, used for arranging. All are measured from its top edge.
 public struct NodeShape: Sendable {
     public var height: Double
-    /// 出口の●の高さ
+    /// The heights of the output sockets
     public var outputs: [Signal: Double]
-    /// 入口の●の高さ
+    /// The heights of the input sockets
     public var inputs: [InputSocket.Port: Double]
 
     public init(height: Double, outputs: [Signal: Double], inputs: [InputSocket.Port: Double]) {
@@ -18,10 +18,10 @@ public struct NodeShape: Sendable {
 extension Graph {
     private static let gap: Double = 24
 
-    /// 出力を右端に置き、映像の線ができるだけまっすぐになるように並べる。
+    /// Puts the output at the right end and keeps the video links as straight as possible.
     ///
-    /// ノードと、その入口につながるものをひとまとまりにして、まとまりごと上下にずらす。
-    /// 列ごとに詰めると、離れた枝どうしが押し合って、まっすぐにできる線まで曲がってしまう。
+    /// A node and everything connected to its inputs form a block, and each block moves up or down as a whole.
+    /// Packing each column separately would make distant branches push each other, bending links that could have been straight.
     public mutating func arrange(shape: (Node) -> NodeShape) {
         let columns = columns()
         let shapes = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, shape($0)) })
@@ -31,7 +31,7 @@ extension Graph {
             let shape = shapes[id]!
             var result = Block(id, column: columns.depths[id]!, height: shape.height)
             let feeds = children[id] ?? []
-            // 最初の映像の線をまっすぐにし、ほかはその上下に、入口の順で並べる
+            // Keep the first video link straight, and put the rest above and below it in the order of the inputs
             let main = feeds.firstIndex { $0.to.signal == .image } ?? 0
             var placed = Block()
             func place(_ feed: Feed, above: Bool?) {
@@ -50,7 +50,7 @@ extension Graph {
         var all = Block()
         for root in columns.roots {
             var next = block(root)
-            // つながっていないものは、全体の下に置く
+            // Unconnected nodes go below everything else
             if let bottom = all.bottom, let top = next.top { next.move(by: bottom + Self.gap - top) }
             all.merge(next)
         }
@@ -62,14 +62,14 @@ extension Graph {
         }
     }
 
-    // MARK: 列とつなぎ先
+    // MARK: Columns and connections
 
     private struct Columns {
-        /// 出力から数えた列。つなぎ先より必ず大きい
+        /// The column, counted from the output. Always larger than that of the nodes it connects to
         var depths: [UUID: Int] = [:]
-        /// 出力に続けて、つながっていないものの行き止まり
+        /// The output, followed by the dead ends of the unconnected nodes
         var roots: [UUID] = []
-        /// 出力につながっているもの
+        /// Nodes that lead to the output
         var used: Set<UUID> = []
     }
 
@@ -98,13 +98,13 @@ extension Graph {
     private struct Feed {
         var from: UUID
         var to: InputSocket
-        /// つなぎ先の●の高さ
+        /// The height of the socket it connects to
         var height: Double
     }
 
-    /// ノードごとの、入口につながるもの。上の入口から順に並ぶ。
+    /// What is connected to the inputs of each node, from the top input down.
     ///
-    /// いくつもの入口につながるノードは、そのうちの 1 つだけに入れる。出力につながる先を優先し、その中では近い列を選ぶ。
+    /// A node connected to several inputs is listed under only one of them. Those leading to the output come first, then the nearest column.
     private func children(_ columns: Columns, _ shapes: [UUID: NodeShape]) -> [UUID: [Feed]] {
         var chosen: [UUID: NodeLink] = [:]
         func priority(_ link: NodeLink) -> (Int, Int) {
@@ -123,10 +123,10 @@ extension Graph {
         }
     }
 
-    /// いっしょに動かすノードのまとまり。
+    /// A group of nodes that move together.
     private struct Block {
         var positions: [UUID: Double] = [:]
-        /// 列ごとの、上端と下端
+        /// The top and bottom edges in each column
         private var extents: [Int: (top: Double, bottom: Double)] = [:]
 
         init() {}
@@ -144,7 +144,7 @@ extension Graph {
             extents = extents.mapValues { ($0.top + offset, $0.bottom + offset) }
         }
 
-        /// `other` と重なる列がなくなるまで、上か下にずらす。
+        /// Moves up or down until no column overlaps with `other`.
         mutating func avoid(_ other: Block, above: Bool, gap: Double) {
             var offset = 0.0
             for (column, extent) in extents {

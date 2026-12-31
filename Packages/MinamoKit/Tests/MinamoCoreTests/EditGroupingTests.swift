@@ -3,7 +3,7 @@ import Testing
 @testable import MinamoCore
 
 struct EditGroupingTests {
-    @Test func ドラッグの間は最初の変更だけを残す() {
+    @Test func recordsOnlyTheFirstChangeOfADrag() {
         let grouping = Recorder()
         grouping.begin()
         #expect(grouping.shouldRecord())
@@ -13,7 +13,7 @@ struct EditGroupingTests {
         #expect(grouping.shouldRecord())
     }
 
-    @Test func ドラッグの後にメニューから選んだ変更は別に残す() {
+    @Test func recordsAMenuChangeAfterADragSeparately() {
         let grouping = Recorder()
         grouping.begin()
         _ = grouping.shouldRecord()
@@ -22,7 +22,7 @@ struct EditGroupingTests {
         #expect(grouping.shouldRecord())
     }
 
-    @Test func 同じ対象を続けて変えている間はまとめる() {
+    @Test func groupsContinuousChangesToTheSameTarget() {
         let grouping = Recorder()
         func change(_ target: UUID, at time: TimeInterval) -> Bool {
             grouping.begin(continuing: target, at: time)
@@ -35,13 +35,13 @@ struct EditGroupingTests {
         #expect(!change(a, at: 1.2))
         #expect(change(a, at: 3))
         #expect(change(b, at: 3.1))
-        // 間に別の変更が入ったら、続きとして扱わない
+        // Not a continuation if another change came in between
         #expect(grouping.shouldRecord())
         #expect(change(b, at: 3.2))
     }
 }
 
-/// `#expect` の中では mutating メソッドを呼べないため
+/// Mutating methods can't be called inside `#expect`
 private final class Recorder {
     private var grouping = EditGrouping()
 

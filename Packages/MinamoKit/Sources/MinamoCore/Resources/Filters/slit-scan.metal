@@ -2,11 +2,11 @@
 // @about "帯の下へ行くほど映像が遅れ、動くと体がぐにゃりと伸びる"
 // @category "動きと変形"
 //
-// 動いたときだけ効く。じっとしていると、元の絵と同じに見える。
+// Only shows when something moves. While still, it looks the same as the original.
 //
-// ■ しくみ
-//   絵を上から下へなぞる線があり、線が通ったところだけを今の絵に描き替える。
-//   ほかは前に出した絵のままなので、線が通ってからの時間だけ遅れて見える。
+// How it works:
+//   A line sweeps the image from top to bottom, and only where it passes is updated to the current image.
+//   The rest stays as it was in the previous output, so it lags by the time since the line passed.
 
 // @previous
 // @param strength "強さ"       0.0 1.0 1.0
@@ -16,11 +16,11 @@
 
 float4 filter(float2 uv, Input in) {
     float wait = delay * strength;
-    // 1 コマで描き替わるほど短い遅れなら、元の絵と変わらない
+    // If the delay is so short that one frame updates everything, it is the same as the original
     if (wait < 0.07) { return in.source(uv); }
 
     float since = fract(in.time / wait - uv.y * floor(count + 0.5));
-    // コマの間隔が少しゆれても描き残さないように、2 コマ分の幅を描き替える
+    // Update two frames' worth, so that nothing is left out when the frame interval varies a little
     if (since * wait < 2.0 / 30.0) { return in.source(uv); }
     return in.previous(uv);
 }

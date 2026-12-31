@@ -1,7 +1,7 @@
 import AppKit
 import MinamoCore
 
-/// メニューバーの項目。開くたびに今の状態から作り直す。
+/// The menu bar item. Rebuilt from the current state every time it opens.
 @MainActor
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

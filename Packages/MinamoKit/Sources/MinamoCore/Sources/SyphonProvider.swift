@@ -19,9 +19,9 @@ public struct SyphonServer: Hashable, Identifiable, Sendable {
     }
 }
 
-/// 今起動している Syphon の出力元。
+/// The Syphon servers running now.
 public enum SyphonDirectory {
-    /// 出力元の通知はメインスレッドで受け取る必要があるので、起動時に一度メインスレッドから呼ぶ。
+    /// Server notifications have to arrive on the main thread, so call this once from there at launch.
     @MainActor public static func start() { _ = SyphonServerDirectory.shared() }
 
     public static var servers: [SyphonServer] {
@@ -37,7 +37,7 @@ public enum SyphonDirectory {
     }
 }
 
-/// Syphon の映像。出力元が後から起動しても、終了して戻ってきても、自動でつなぎ直す。
+/// Video from Syphon. Reconnects automatically if the server starts later, or quits and comes back.
 final class SyphonProvider: SourceProvider {
     private static let retryInterval: TimeInterval = 0.5
 
@@ -46,10 +46,10 @@ final class SyphonProvider: SourceProvider {
     private var client: SyphonMetalClient?
     private var nextAttempt: TimeInterval = 0
     private var hasFrame = false
-    /// つないでいる出力元のアプリ
+    /// The app that owns the connected server
     private var owner: NSRunningApplication?
     private var connectedID: String?
-    /// 強制終了した出力元は Syphon の一覧に残り続けるので、覚えておいて避ける
+    /// Servers of force-quit apps stay in Syphon's list, so remember them and stay away
     private var deadIDs = Set<String>()
 
     init(settings: SyphonSettings, device: MTLDevice) {
@@ -76,7 +76,7 @@ final class SyphonProvider: SourceProvider {
 
     func frame() -> SourceFrame? {
         if owner?.isTerminated == true {
-            // 強制終了では終了の知らせが来ず、client は有効なままになる
+            // A force quit sends no notification, and the client stays valid
             if let connectedID { deadIDs.insert(connectedID) }
             disconnect()
         } else if let client, !client.isValid {
@@ -88,7 +88,7 @@ final class SyphonProvider: SourceProvider {
             return nil
         }
         hasFrame = true
-        // Syphon の映像は、OpenGL に合わせて下の行から順に入っている
+        // Syphon stores rows from the bottom up, as OpenGL does
         return SourceFrame(
             texture: texture, encoding: .video(settings.alpha, flipsVertically: !settings.flipsVertically), version: nil)
     }

@@ -2,11 +2,11 @@
 // @about "輪郭から、炎のような揺らめきが立ちのぼる"
 // @category "光"
 //
-// 切り抜かれた絵の後ろに、上へ立ちのぼる炎のような光を敷く。
+// Puts a flame-like glow that rises upward behind the cutout.
 //
-// ■ しくみ
-//   1 点ごとに、下へ向かって絵を探す。近くに絵があるほど濃くする。
-//   探す道を、上へ流れる雲のような模様で左右に曲げると、炎のように揺れる。
+// How it works:
+//   Searches for the image downward from each point. The closer it is, the stronger the glow.
+//   Bending the path left and right with a cloud pattern that moves up makes it flicker like a flame.
 
 // @behind
 // @param opacity "濃さ"       0.0  1.0   0.9
@@ -22,7 +22,7 @@
 // @sample green  0.2
 // @sample blue   0.5
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -34,7 +34,7 @@ float random(float a, float b) {
     return float(v.x >> 8u) / 16777216.0;
 }
 
-// でたらめな数の間をなめらかにつないだ、雲のような模様
+// A cloud-like pattern that smoothly connects random numbers
 float noise(float2 p) {
     float2 cell = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
@@ -50,18 +50,18 @@ float4 filter(float2 uv, Input in) {
     float swirl = noise(flow) + 0.5 * noise(flow * 2.1 + 7.0) - 0.75;
     float tongue = 0.35 + 0.9 * noise(float2(pixel.x / (height * 0.22), pixel.y / (height * 1.2) + in.time * speed * 2.2));
 
-    // 始まりを 1 点ごとにずらして、縞が出るのを防ぐ
+    // Start each point at a different offset to prevent banding
     float start = random(pixel.x, pixel.y);
     float light = 0.0;
     for (int i = 0; i < samples; i++) {
         float t = (float(i) + start) / float(samples);
         float2 offset = float2(swirl * sway * height * 0.8 * t, t * height * tongue);
-        // 横にも少し広げて、肩や頬のまわりにも光を回す
+        // Spread sideways a little, so that the glow also reaches around the shoulders and cheeks
         offset.x += (float(i % 5) - 2.0) * height * 0.05;
         light += in.source(uv + offset / in.size).a * (1.0 - t);
     }
     light = saturate(light / float(samples) * 3.0);
-    // 根元は白く、先は選んだ色にする
+    // White at the base, and the chosen color toward the tips
     float3 color = mix(float3(red, green, blue), float3(1.0), smoothstep(0.55, 1.0, light) * 0.7);
     return float4(color, smoothstep(0.02, 0.7, light) * opacity);
 }

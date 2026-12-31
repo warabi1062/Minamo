@@ -2,9 +2,9 @@ import AppKit
 import MinamoCore
 import SwiftUI
 
-/// 仮想カメラに出したものと同じフレームを表示し、その上でソースを動かす。
+/// Shows the same frames that go to the virtual camera, and lets sources be moved on top of them.
 ///
-/// 選択枠はこの画面にだけ重ねて描くので、仮想カメラの映像には映り込まない。
+/// The selection frame is drawn only in this view, so it never appears in the camera.
 struct PreviewView: NSViewRepresentable {
     let studio: Studio
 
@@ -17,13 +17,13 @@ final class PreviewCanvas: NSView {
     private static let handleSize: CGFloat = 9
     private static let hitSize: CGFloat = 14
     private static let snapDistance: CGFloat = 8
-    /// クリックのときの手ぶれを、ドラッグとみなさない距離
+    /// How far a click may wobble without counting as a drag
     private static let dragThreshold: CGFloat = 3
 
     private let studio: Studio
     private let video = CALayer()
     private let outline = CAShapeLayer()
-    /// 切り抜いた辺
+    /// The edges that are cropped
     private let croppedEdges = CAShapeLayer()
     private let handles = CAShapeLayer()
     private var refresh: CADisplayLink?
@@ -32,12 +32,12 @@ final class PreviewCanvas: NSView {
     private struct Drag {
         var item: SceneItem
         var frame: CGRect
-        /// 切り抜いたあとの大きさ
+        /// The size after cropping
         var size: CGSize
         var start: CGPoint
-        /// nil なら移動
+        /// nil when moving
         var handle: ResizeHandle?
-        /// 動かさずに離したときに選ぶソース
+        /// The source to select if the mouse is released without moving
         var clicked: UUID?
         var isMoved = false
     }
@@ -67,7 +67,7 @@ final class PreviewCanvas: NSView {
         setAccessibilityLabel("プレビュー")
     }
 
-    required init?(coder: NSCoder) { fatalError("使わない") }
+    required init?(coder: NSCoder) { fatalError("Not used") }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -75,7 +75,7 @@ final class PreviewCanvas: NSView {
 
     override var wantsUpdateLayer: Bool { true }
 
-    /// 外観が変わったときにも呼ばれる。
+    /// Also called when the appearance changes.
     override func updateLayer() { layer?.backgroundColor = Theme.canvas.cgColor }
 
     override func viewDidMoveToWindow() {
@@ -89,9 +89,9 @@ final class PreviewCanvas: NSView {
         refresh = link
     }
 
-    // MARK: 表示
+    // MARK: Display
 
-    /// 16:9 の映像を、余白を残して収める場所
+    /// Where the 16:9 video fits, leaving a margin
     private var videoFrame: CGRect {
         let available = bounds.insetBy(dx: 16, dy: 16)
         let canvas = PlacementEditing.canvas
@@ -147,7 +147,7 @@ final class PreviewCanvas: NSView {
         CGPoint(x: (point.x - videoFrame.minX) / scale, y: (point.y - videoFrame.minY) / scale)
     }
 
-    // MARK: 操作
+    // MARK: Interaction
 
     private func handle(at point: CGPoint) -> ResizeHandle? {
         guard let item = studio.selectedItem, studio.isPlaceable(item), !item.isLocked else { return nil }
@@ -159,7 +159,7 @@ final class PreviewCanvas: NSView {
             .handle
     }
 
-    /// 手前にあるソースを選ぶ。ロック中のものは、後ろのソースを触れるように素通りする。
+    /// Picks the frontmost source. Locked sources let clicks through to the ones behind them.
     private func item(at point: CGPoint) -> SceneItem? {
         let location = toCanvas(point)
         let scene = studio.document.currentScene
@@ -176,7 +176,7 @@ final class PreviewCanvas: NSView {
             begin(item, at: point, handle: handle)
             return
         }
-        // OBS と同じく、選択中のソースは隠れていてもドラッグで動かせる。動かさずに離したら、手前のものを選ぶ
+        // As in OBS, the selected source can be dragged even when covered. Releasing without moving selects the frontmost one
         let hit = item(at: point)
         if let selected = studio.selectedItem, studio.isPlaceable(selected), !selected.isLocked,
            studio.frame(of: selected).contains(toCanvas(point)) {
@@ -199,9 +199,9 @@ final class PreviewCanvas: NSView {
         let delta = CGSize(width: location.x - drag.start.x, height: location.y - drag.start.y)
         guard drag.isMoved || hypot(delta.width, delta.height) * scale >= Self.dragThreshold else { return }
         self.drag?.isMoved = true
-        // OBS と同じく、Option を押している間は切り抜く。途中で放したら、つかんだときの切り抜きに戻る
+        // As in OBS, holding Option crops. Letting go midway returns to the crop at the start of the drag
         if let handle = drag.handle, event.modifierFlags.contains(.option) {
-            // 映像が届くまでは、元の大きさがわからないので切り抜けない
+            // The original size is unknown until the first frame arrives, so cropping isn't possible yet
             guard let size = studio.frameInfo.sourceSizes[drag.item.sourceID] else { return }
             let new = PlacementEditing.crop(drag.item.crop, placement: drag.item.placement, size: size, handle: handle, by: delta)
             studio.document.updateItem(drag.item.id) {
@@ -210,7 +210,7 @@ final class PreviewCanvas: NSView {
             }
             return
         }
-        // Command を押している間は吸着しない
+        // Holding Command turns snapping off
         let snap = event.modifierFlags.contains(.command) ? nil : SnapLines(
             canvas: PlacementEditing.canvas,
             others: studio.document.currentScene.items
@@ -236,7 +236,7 @@ final class PreviewCanvas: NSView {
         studio.endDrag()
     }
 
-    /// 矢印キーで 1 ピクセル（Shift で 10 ピクセル）ずつ動かし、Delete で消す。
+    /// Arrow keys move by 1 pixel, or 10 with Shift. Delete removes.
     override func keyDown(with event: NSEvent) {
         guard let item = studio.selectedItem else { return super.keyDown(with: event) }
         let step: Double = event.modifierFlags.contains(.shift) ? 10 : 1
@@ -258,7 +258,7 @@ final class PreviewCanvas: NSView {
         }
     }
 
-    // MARK: 画像を落とす
+    // MARK: Image drops
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { sender.imageURLs.isEmpty ? [] : .copy }
 
@@ -268,7 +268,7 @@ final class PreviewCanvas: NSView {
         return !urls.isEmpty
     }
 
-    // MARK: 右クリック
+    // MARK: Context menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
@@ -285,7 +285,7 @@ final class PreviewCanvas: NSView {
 }
 
 extension NSMenu {
-    /// ソースの位置と重なりの順、ロックの操作。プレビューとノードの右クリックで共通に使う。
+    /// Commands for a source's position, stacking order and lock. Shared by the context menus of the preview and the nodes.
     @MainActor
     func addPlacementItems(for item: SceneItem, studio: Studio) {
         let moves = [
@@ -332,7 +332,7 @@ final class ClosureMenuItem: NSMenuItem {
         target = self
     }
 
-    required init(coder: NSCoder) { fatalError("使わない") }
+    required init(coder: NSCoder) { fatalError("Not used") }
 
     @objc private func run() { closure() }
 }

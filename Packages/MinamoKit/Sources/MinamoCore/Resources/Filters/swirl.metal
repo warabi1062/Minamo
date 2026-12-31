@@ -2,7 +2,7 @@
 // @about "中心に向かって、ぐるりとねじれる"
 // @category "動きと変形"
 //
-// 中心に近いほど大きく回す。「揺れる速さ」を上げると、ねじれたり戻ったりする。
+// Rotates more toward the center. Raising `speed` makes it twist back and forth.
 
 // @param strength "強さ"         0.0    1.0   1.0
 // @param angle    "ねじる角度"   -720.0 720.0 180.0

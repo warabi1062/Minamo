@@ -2,7 +2,7 @@
 // @about "明るさを、青から赤への温度の色に置き換える"
 // @category "色と質感"
 //
-// 明るさを温度に見立て、低いほうから 紺 → 紫 → 赤 → 黄 → 白 の順に色を付ける。
+// Treats brightness as temperature, coloring from low to high as navy → purple → red → yellow → white.
 
 // @param strength "強さ"       0.0  1.0 1.0
 // @param shift    "温度"       -0.5 0.5 0.0
@@ -27,7 +27,7 @@ float4 filter(float2 uv, Input in) {
     if (strength <= 0.0) { return c; }
 
     float t = brightness(c.rgb) + shift;
-    // 地図の等高線のように、色を段に分ける
+    // Split the colors into steps, like contour lines on a map
     t = mix(t, floor(t * 8.0 + 0.5) / 8.0, bands);
     c.rgb = mix(c.rgb, heat(t), strength);
     return c;

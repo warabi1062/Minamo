@@ -2,10 +2,10 @@
 // @about "古いテレビのような横線を入れる"
 // @category "色と質感"
 //
-// 古いテレビのような横線を入れる。
+// Adds horizontal lines like those of an old TV.
 //
-// ■ しま模様
-//   cos は 1 と -1 の間を行き来するので、縦の位置を渡すと、横線のしま模様になる。
+// Stripes:
+//   cos goes back and forth between 1 and -1, so giving it the vertical position makes horizontal stripes.
 
 // @param strength "強さ"       0.0  1.0   0.5
 // @param count    "線の数"     50.0 500.0 200.0
@@ -14,7 +14,7 @@
 
 float4 filter(float2 uv, Input in) {
     float4 c = in.source(uv);
-    // fract で 0〜1 に収めておくと、長く動かしても計算が粗くならない
+    // Keeping it within 0 to 1 with fract prevents precision loss after running for a long time
     float wave = cos((uv.y * count - fract(in.time * speed)) * 2.0 * M_PI_F);
     c.rgb *= 1.0 - (0.5 - 0.5 * wave) * strength;
     return c;

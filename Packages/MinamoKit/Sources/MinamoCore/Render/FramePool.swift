@@ -1,13 +1,13 @@
 import CoreVideo
 import Metal
 
-/// 描いた絵を画面やカメラに渡すための入れ物。使い終わったものから使い回す。
+/// Buffers that carry rendered images to the screen and the camera. Reused once they are free.
 final class FramePool {
-    /// 描き終えるまで持っておく
+    /// Keep this until rendering finishes
     struct Frame {
         let buffer: CVPixelBuffer
         let texture: MTLTexture
-        /// 手放すと、`texture` の中身が別の絵に使われることがある
+        /// If released early, the contents of `texture` may be reused for another image
         private let wrapped: CVMetalTexture
 
         fileprivate init?(buffer: CVPixelBuffer, wrapped: CVMetalTexture) {

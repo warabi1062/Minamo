@@ -1,8 +1,8 @@
 import CoreMedia
 
-/// 仮想カメラの映像の大きさとコマ数。
+/// The size and frame rate of the virtual camera.
 ///
-/// 選べる組み合わせはアプリが決める。拡張は、届いた映像に合わせるだけにする。
+/// The app decides which combinations can be chosen. The extension only adapts to the video it receives.
 public struct OutputFormat: Hashable, Codable, Sendable {
     public var width: Int
     public var height: Int
@@ -18,7 +18,7 @@ public struct OutputFormat: Hashable, Codable, Sendable {
 
     public var frameDuration: CMTime { CMTime(value: 1, timescale: CMTimeScale(framesPerSecond)) }
 
-    /// 届いた映像から読み取る。カメラとして出せない値なら nil
+    /// Reads the format from received video. nil if a camera can't output it
     public init?(of sample: CMSampleBuffer) {
         guard let description = CMSampleBufferGetFormatDescription(sample) else { return nil }
         let size = CMVideoFormatDescriptionGetDimensions(description)

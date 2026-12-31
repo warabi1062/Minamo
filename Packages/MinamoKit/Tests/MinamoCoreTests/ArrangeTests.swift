@@ -5,7 +5,7 @@ import Testing
 struct ArrangeTests {
     private let red = SourceKind.color(ColorSettings(red: 1, green: 0, blue: 0))
 
-    /// 画面と同じく、見出し・映像の入口・出口・設定の順に積む
+    /// Stacked in the same order as on screen: header, video inputs, outputs, parameters
     private func shape(_ node: Node) -> NodeShape {
         var inputs: [InputSocket.Port: Double] = [:]
         let count = node.hasImageInput ? node.inputs.count + 1 : 0
@@ -17,35 +17,35 @@ struct ArrangeTests {
         return NodeShape(height: Double(58 + (count + ports.count) * 24), outputs: Dictionary(uniqueKeysWithValues: node.outputs.map { ($0, Double(40 + count * 24)) }), inputs: inputs)
     }
 
-    /// 整列して、重ならないこと・左から右へ流れること・つなぎ方が変わらないことを確かめる
+    /// Arranges the nodes, and checks that they don't overlap, flow from left to right, and keep their links
     private func arranged(_ document: Document, line: Int = #line) -> Graph {
         let before = document.currentScene.graph
         var graph = before
         graph.arrange(shape: shape)
-        #expect(graph.links == before.links, "\(line)行目")
-        #expect(graph.nodes.map(\.id) == before.nodes.map(\.id), "\(line)行目")
-        for link in graph.links { #expect(graph[link.from]!.x < graph[link.to.node]!.x, "\(line)行目") }
+        #expect(graph.links == before.links, "line \(line)")
+        #expect(graph.nodes.map(\.id) == before.nodes.map(\.id), "line \(line)")
+        for link in graph.links { #expect(graph[link.from]!.x < graph[link.to.node]!.x, "line \(line)") }
         for (index, node) in graph.nodes.enumerated() {
             for other in graph.nodes[(index + 1)...] where node.x == other.x {
                 let (upper, lower) = node.y < other.y ? (node, other) : (other, node)
-                #expect(upper.y + shape(upper).height <= lower.y, "\(line)行目")
+                #expect(upper.y + shape(upper).height <= lower.y, "line \(line)")
             }
         }
         var again = graph
         again.arrange(shape: shape)
-        #expect(again == graph, "\(line)行目")
+        #expect(again == graph, "line \(line)")
         return graph
     }
 
-    /// 線の両端の高さの差
+    /// The difference in height between the two ends of a link
     private func slope(_ graph: Graph, _ from: UUID, to socket: InputSocket) -> Double {
         let start = graph[from]!, end = graph[socket.node]!
         return start.y + shape(start).outputs[socket.signal]! - end.y - shape(end).inputs[socket.port]!
     }
 
-    @Test func 一列につないだ映像の線はまっすぐになる() {
+    @Test func videoLinksInOneRowBecomeStraight() {
         var document = Document()
-        // 後ろのソースにもフィルターと値をつなぎ、枝どうしが押し合うようにする
+        // Connect filters and values to the sources behind too, so that the branches push each other
         var chains: [[UUID]] = []
         for name in ["c", "b", "a"] {
             let source = document.addSource(name: name, kind: red)
@@ -57,17 +57,17 @@ struct ArrangeTests {
         for chain in chains {
             for (from, to) in zip(chain, chain.dropFirst()) {
                 #expect(slope(graph, from, to: InputSocket(node: to, index: 0)) == 0)
-                // 右へ進むほど下がる
+                // Goes down toward the right
                 #expect(graph[from]!.y + shape(graph[from]!).outputs[.image]! < graph[to]!.y + shape(graph[to]!).outputs[.image]!)
             }
         }
-        // いちばん手前のソースは、最終出力まで通してまっすぐになる
+        // The frontmost source runs straight all the way to the final output
         let output = graph.output!, merge = output.mainInput!
         #expect(slope(graph, chains[2][2], to: InputSocket(node: merge, index: 0)) == 0)
         #expect(slope(graph, merge, to: InputSocket(node: output.id, index: 0)) == 0)
     }
 
-    @Test func 入口の順に上から並ぶ() {
+    @Test func nodesFollowTheOrderOfInputs() {
         var document = Document()
         let c = document.addSource(name: "c", kind: red).id, b = document.addSource(name: "b", kind: red).id
         let a = document.addSource(name: "a", kind: red).id
@@ -78,11 +78,11 @@ struct ArrangeTests {
         let late = document.addValue(1, to: InputSocket(node: filter.effect, parameter: "e"))
         let early = document.addValue(1, to: InputSocket(node: filter.effect, parameter: "b"))
         graph = arranged(document)
-        // 設定の入口は、映像の入口より下にある
+        // Parameter inputs are below the video inputs
         #expect(graph[a]!.y < graph[early.id]!.y && graph[early.id]!.y < graph[late.id]!.y)
     }
 
-    @Test func つながっていないノードは下にまとまる() {
+    @Test func unconnectedNodesGoToTheBottom() {
         var document = Document()
         let a = document.addSource(name: "a", kind: red).id
         document.addFilter("1.metal", after: a)
@@ -95,7 +95,7 @@ struct ArrangeTests {
         #expect(rest.count == 3 && rest.allSatisfy { $0.y > bottom })
     }
 
-    @Test func いくつもの入口につながるノードがあっても重ならない() {
+    @Test func nodesWithSeveralConnectionsDoNotOverlap() {
         var document = Document()
         let b = document.addSource(name: "b", kind: red).id, a = document.addSource(name: "a", kind: red).id
         let near = document.addFilter("1.metal", after: a), far = document.addFilter("2.metal", after: near.id)
@@ -105,7 +105,7 @@ struct ArrangeTests {
             graph.connect(a, to: InputSocket(node: far.effect, index: 1))
             graph.connect(b, to: InputSocket(node: near.effect, index: 1))
             graph.connect(value.id, to: InputSocket(node: far.effect, parameter: "f"))
-            // 出力につながらないほうにも、同じものをつなぐ
+            // Connect the same node to the one that doesn't lead to the output as well
             graph.connect(b, to: InputSocket(node: detached.id, index: 0))
             graph.connect(value.id, to: InputSocket(node: detached.effect, parameter: "a"))
         }

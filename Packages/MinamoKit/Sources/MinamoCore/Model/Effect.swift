@@ -1,16 +1,16 @@
 import Foundation
 
-/// エフェクトのノードの中身。映像の線の途中に挟むか、「エフェクト合成」につなぐと、その映像にかかる。
+/// The contents of an effect node. It applies to a video when inserted into a video link or connected to a stack node.
 ///
-/// 映像の入力は `Node.inputs` が、スイッチは `Node` が持つ。
+/// The video inputs are in `Node.inputs`, and the switch belongs to `Node`.
 public struct Effect: Codable, Equatable, Sendable {
-    /// `Document.filters` にある設定の ID。複数のノードから同じ設定を使える
+    /// The ID of settings in `Document.filters`. Several nodes can use the same settings
     public internal(set) var filterID: UUID
-    /// 設定項目を見せているか
+    /// Whether the parameters are shown
     public var isExpanded = true
-    /// 影のように後ろに敷くフィルターで、元の絵も重ねて出すか。オフなら、足した分だけを出す
+    /// For filters drawn behind the original, such as a shadow: whether to overlay the original. If off, only the addition is output
     public var overlaysOriginal = true
-    /// 設定（`@param` の名前）につないだ、数を出すノード
+    /// The number nodes connected to the parameters, by `@param` name
     public internal(set) var valueInputs: [String: UUID] = [:]
 
     init(filterID: UUID) { self.filterID = filterID }
@@ -26,17 +26,17 @@ extension Graph {
     }
 }
 
-// MARK: 前の版の設定の読み込み
+// MARK: Reading settings from earlier versions
 
-/// 保存したノード 1 つ。フィルターのノードにエフェクトを積んでいた版のものは、「エフェクト合成」とエフェクトのノードに分ける。
+/// A saved node. In versions where filter nodes held stacks of effects, one is split into a stack node and effect nodes.
 struct StoredNode: Decodable {
     let nodes: [Node]
 
     private enum CodingKeys: String, CodingKey { case id, kind, name, x, y, isMuted, switchInput, inputs, parameterLinks, isEffectOnly }
     private enum KindKeys: String, CodingKey { case filter }
-    /// 1 つのノードに、いくつも積めた版
+    /// The version where a node could hold any number of effects
     private struct Stacked: Decodable { var _0: [Stage] }
-    /// 1 つのノードにフィルターが 1 つだけだった版
+    /// The version where a node held exactly one filter
     private struct Single: Decodable { var _0: UUID }
     private struct Stage: Decodable {
         var id: UUID
@@ -79,7 +79,7 @@ struct StoredNode: Decodable {
             effect.isExpanded = stage.isExpanded
             effect.overlaysOriginal = stage.overlaysOriginal
             effect.valueInputs = stage.valueInputs
-            // 1 つだけだった版から直したものは、ノードと同じ ID を持っている
+            // Those migrated from the single-filter version have the same ID as the node
             var node = Node(
                 id: stage.id == stack.id ? UUID() : stage.id, kind: .effect(effect),
                 x: stack.x - Graph.columnWidth, y: stack.y + 130 + Double(index) * 70)

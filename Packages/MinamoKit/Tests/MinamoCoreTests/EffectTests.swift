@@ -2,14 +2,14 @@ import Foundation
 import Testing
 @testable import MinamoCore
 
-/// エフェクトのノードと、それをかける「エフェクト合成」
+/// Effect nodes, and the stack nodes that apply them
 struct EffectTests {
     private var document: Document
     private let item: UUID
     private let first: AppliedFilter
     private let second: AppliedFilter
 
-    /// ソース → a の「エフェクト合成」 → b の「エフェクト合成」 → レイヤー合成
+    /// Source → stack a → stack b → merge
     init() {
         var document = Document()
         item = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0))).id
@@ -25,12 +25,12 @@ struct EffectTests {
     private func expectReadable(line: Int = #line) throws {
         var read = try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document))
         read.repair()
-        #expect(read == document, "\(line)行目")
+        #expect(read == document, "line \(line)")
     }
 
-    @Test mutating func かけると隣のエフェクト合成に加わる() throws {
+    @Test mutating func applyingJoinsTheNeighboringStack() throws {
         let merge = graph.output!.mainInput!
-        // ソースのすぐ後なら先頭に、「エフェクト合成」の後なら最後に、エフェクトの後ならそのすぐ後に入る
+        // Goes first after a source, last after a stack node, and right after an effect
         document.applyFilter("front.metal", after: item)
         document.applyFilter("last.metal", after: first.id)
         document.applyFilter("next.metal", after: first.effect)
@@ -38,7 +38,7 @@ struct EffectTests {
         #expect(files(second.id) == ["b.metal"])
         #expect(graph[second.id]?.inputs == [first.id] && graph[merge]?.inputs == [second.id])
 
-        // 隣が「エフェクト合成」でなければ、新しく作る
+        // Creates a new one if there is no neighboring stack node
         let whole = document.applyFilter("whole.metal", after: graph.output!.id)
         #expect(graph[whole.stack]?.inputs == [merge] && graph.output?.inputs == [whole.stack])
         let again = document.applyFilter("again.metal", after: graph.output!.id)
@@ -46,7 +46,7 @@ struct EffectTests {
         try expectReadable()
     }
 
-    @Test mutating func ときどきかかるエフェクト合成には選んだときだけ加わる() {
+    @Test mutating func joinsASwitchedStackOnlyWhenSelected() {
         let whole = document.applyFilter("whole.metal", after: graph.output!.id).stack
         document.addSwitchCycle(to: InputSocket(switchOf: whole))
         document.addSwitchCycle(to: InputSocket(switchOf: first.id))
@@ -55,13 +55,13 @@ struct EffectTests {
         #expect(document.applyFilter("e.metal", after: whole).stack == whole)
     }
 
-    @Test mutating func つないでいないエフェクトの後なら最終出力の前にかける() {
+    @Test mutating func afterAnUnconnectedEffectAppliesBeforeTheOutput() {
         let effect = document.addEffect("c.metal").id
         let new = document.applyFilter("d.metal", after: effect)
         #expect(graph.output?.inputs == [new.stack])
     }
 
-    @Test mutating func 順を入れ替えられ線でも動かせる() {
+    @Test mutating func effectsCanBeReorderedAndRelinked() {
         let stack = first.id
         for file in ["b", "c"] { document.applyFilter(file, after: stack) }
         document.updateGraph { $0.moveInput(of: stack, from: 0, to: 2) }
@@ -75,26 +75,26 @@ struct EffectTests {
         #expect(files(stack) == ["a.metal", "c"] && graph[front] != nil)
     }
 
-    @Test mutating func 映像の線に直接挟んでかけられる() throws {
+    @Test mutating func effectsCanGoDirectlyIntoAVideoLink() throws {
         let effect = document.addEffect("c.metal").id, link = graph.links.first { $0.from == second.id }!
         document.updateGraph { let inserted = $0.insert(existing: effect, into: link); #expect(inserted) }
         #expect(graph[effect]?.mainInput == second.id && graph.links.contains(NodeLink(from: effect, to: link.to)) && !graph.links.contains(link))
         #expect(graph.usedNodes.contains(effect))
         try expectReadable()
-        // エフェクトや設定の線の上には置けない
+        // Can't be put on effect or parameter links
         let other = document.addEffect("d.metal").id
         for link in graph.links where link.to.signal != .image {
             document.updateGraph { let refused = $0.insert(existing: other, into: link); #expect(!refused) }
         }
-        // すぐ後にかけるエフェクトは、「エフェクト合成」に入る
+        // An effect applied right after it goes into a stack node
         let next = document.applyFilter("e.metal", after: effect)
         #expect(graph[next.stack]?.inputs == [effect])
-        // 消すと、前後がつながる
+        // Removing it connects its two sides
         document.removeNodes([effect])
         #expect(graph[next.stack]?.inputs == [second.id])
     }
 
-    @Test mutating func 直接かけるかエフェクト合成につなぐかのどちらか片方だけになる() throws {
+    @Test mutating func effectsAreEitherInlineOrInAStack() throws {
         let effect = document.addEffect("c.metal").id, link = graph.links.first { $0.from == second.id }!
         let entry = InputSocket(node: effect, index: 0)
         let other = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0))).id
@@ -102,7 +102,7 @@ struct EffectTests {
         func outputs() -> [Signal] { graph.availableOutputs(of: graph[effect]!) }
         #expect(outputs() == [.image, .effect])
 
-        // 入口か出口のどちらかだけでも、映像をつなぐと「エフェクト合成」にはつなげない
+        // With video connected to either its input or its output, it can't connect to a stack node
         document.updateGraph { $0.connect(other, to: entry) }
         #expect(outputs() == [.image] && !graph.canConnect(effect, to: purple))
         document.updateGraph { $0.disconnect(entry) }
@@ -110,7 +110,7 @@ struct EffectTests {
         #expect(outputs() == [.image] && !graph.canConnect(effect, to: purple))
         document.updateGraph { $0.disconnectAll(from: effect) }
 
-        // 「エフェクト合成」につなぐと、映像はつなげず、線にも挟めない。ほかの「エフェクト合成」と、追加の入力にはつなげる
+        // Once connected to a stack node, it can't take video or go into a link, but can connect to other stack nodes and extra inputs
         document.updateGraph { $0.connect(effect, to: purple) }
         #expect(outputs() == [.effect] && !graph.canConnect(other, to: entry) && !graph.canConnect(effect, to: merge))
         #expect(graph.canConnect(effect, to: InputSocket(node: first.id, effect: 0)) && graph.canConnect(item, to: InputSocket(node: effect, index: 1)))
@@ -121,7 +121,7 @@ struct EffectTests {
         #expect(outputs() == [.image, .effect])
     }
 
-    @Test mutating func 一つのエフェクトをいくつにもつなげる() throws {
+    @Test mutating func oneEffectCanConnectToSeveralStacks() throws {
         let effect = first.effect, other = second.id
         document.updateGraph { $0.connect(effect, to: InputSocket(node: other, effect: 0)) }
         #expect(files(first.id) == ["a.metal"] && files(other) == ["a.metal", "b.metal"])
@@ -131,18 +131,18 @@ struct EffectTests {
         #expect(graph[other]?.inputs == [first.id])
     }
 
-    @Test mutating func 追加の入力が輪になるつなぎ方はできない() {
+    @Test mutating func extraInputsCannotFormALoop() {
         let effect = second.effect
         #expect(graph.canConnect(first.id, to: InputSocket(node: effect, index: 1)))
         #expect(!graph.canConnect(second.id, to: InputSocket(node: effect, index: 1)))
         let input = first.id
         document.updateGraph { $0.connect(input, to: InputSocket(node: effect, index: 1)) }
         #expect(graph[effect]?.inputs == [nil, first.id] && graph[effect]?.mainInput == nil)
-        // 自分の映像を使っているエフェクトは、つなげない
+        // An effect that uses this stack's own video can't be connected
         #expect(!graph.canConnect(effect, to: InputSocket(node: first.id, effect: 0)))
     }
 
-    @Test mutating func 線から外すと残りはそのままで単独になる() {
+    @Test mutating func detachingLeavesTheRestAsIs() {
         let a = first.id, effect = first.effect
         document.updateGraph { $0.detach([effect]) }
         #expect(files(a) == [] && graph[a]?.inputs == [item] && graph[effect] != nil)
@@ -151,7 +151,7 @@ struct EffectTests {
         #expect(files(b) == ["b.metal"] && graph[b]?.mainInput == nil && graph.output?.mainInput.map { graph[$0]!.inputs } == [a])
     }
 
-    @Test mutating func ソースを消してもほかで使うエフェクトは残る() {
+    @Test mutating func removingASourceKeepsSharedEffects() {
         let other = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0))).id
         let stack = document.addStack(after: other).id, effect = first.effect
         document.updateGraph { $0.connect(effect, to: InputSocket(node: stack, effect: 0)) }
@@ -159,12 +159,12 @@ struct EffectTests {
         #expect(files(stack) == ["a.metal"] && document.filters.count == 1 && graph[second.effect] == nil)
     }
 
-    @Test mutating func 複製もコピーもシーンの複製もできる() throws {
+    @Test mutating func duplicatesCopiesAndSceneDuplicatesWork() throws {
         let a = first.id, effect = first.effect
-        // 「エフェクト合成」だけを複製すると、エフェクトとは切り離す。設定を共有するなら、同じエフェクトにつなぐ
+        // Duplicating only the stack node cuts it off from its effects. Sharing settings keeps it connected to the same ones
         let only = document.duplicateNodes([a], linked: false).first!, shared = document.duplicateNodes([a], linked: true).first!
         #expect(graph[only]?.effects == [] && graph[shared]?.effects == [effect] && document.filters.count == 2)
-        // いっしょに選べば、組ごと独立したコピーになる
+        // Selecting them together gives an independent copy of the whole set
         let clones = document.duplicateNodes([a, effect], linked: false)
         let clone = clones.first { graph[$0]!.isStack }!
         #expect(clones.contains(graph[clone]!.effects[0]) && files(clone) == ["a.metal"] && document.filters.count == 3)
@@ -183,7 +183,7 @@ struct EffectTests {
         try expectReadable()
     }
 
-    @Test mutating func 設定がなくなったエフェクトだけが消える() {
+    @Test mutating func onlyEffectsWithoutSettingsAreRemoved() {
         let a = first.id, missing = first.filterID
         document.applyFilter("c.metal", after: a)
         document.filters.removeAll { $0.id == missing }
@@ -191,7 +191,7 @@ struct EffectTests {
         #expect(files(a) == ["c.metal"] && graph[first.effect] == nil)
     }
 
-    @Test func エフェクトを積んでいた版の設定を読める() throws {
+    @Test func readsSettingsWithStackedEffects() throws {
         let source = UUID(), node = UUID(), cycle = UUID(), value = UUID(), output = UUID(), scene = UUID()
         let filters = [UUID(), UUID()], stages = [node, UUID()]
         let json = """
@@ -221,7 +221,7 @@ struct EffectTests {
         #expect(try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document)) == document)
     }
 
-    @Test func フィルターが一つだけだった版の設定を読める() throws {
+    @Test func readsSettingsWithSingleFilterNodes() throws {
         let source = UUID(), node = UUID(), value = UUID(), filter = UUID(), output = UUID(), scene = UUID()
         let json = """
             {"version": 1, "currentSceneID": "\(scene)", "sources": [{"id": "\(source)", "name": "A", "kind": {"color": {"_0":

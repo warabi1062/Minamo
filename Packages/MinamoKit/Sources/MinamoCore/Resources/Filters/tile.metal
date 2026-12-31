@@ -2,7 +2,7 @@
 // @about "同じ絵を、縦横に並べて流す"
 // @category "動きと変形"
 //
-// 縮めた絵を敷き詰める。「交互に裏返す」を 1 にすると、継ぎ目がつながった模様になる。
+// Tiles a shrunken image. Setting `flip` to 1 makes the seams meet.
 
 // @param strength "強さ"         0.0  1.0 1.0
 // @param count    "並べる数"     1.0  8.0 3.0
@@ -11,13 +11,13 @@
 // @param stagger  "1段ごとにずらす" 0.0 1.0 0.0
 // @param flip     "交互に裏返す" 0.0  1.0 0.0
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む。絵の端の外は、端の色を使う
+// Premultiply so that colors of transparent areas don't bleed in. Outside the image, use the color at its edge
 float4 read(float2 uv, Input in) {
     float4 c = in.source(clamp(uv, 0.5 / in.size, 1.0 - 0.5 / in.size));
     return float4(c.rgb * c.a, c.a);
 }
 
-// 掛けた不透明度を、割って戻す
+// Undo the premultiplication
 float4 straight(float4 c) {
     return c.a > 0.0 ? float4(c.rgb / c.a, c.a) : float4(0.0);
 }
@@ -31,7 +31,7 @@ float4 filter(float2 uv, Input in) {
     float2 cell = floor(position), inside = position - cell;
     if (flip > 0.5) { inside = mix(inside, 1.0 - inside, abs(cell - 2.0 * floor(cell / 2.0))); }
 
-    // 縮めると細かい線がちらつくので、縮めた分だけまわりと混ぜる
+    // Thin lines flicker when shrunk, so blend with the surroundings accordingly
     float4 result = float4(0.0);
     for (int i = 0; i < 4; i++) {
         float2 offset = (float2(float(i & 1), float(i >> 1)) - 0.5) * 0.5 * count / in.size;

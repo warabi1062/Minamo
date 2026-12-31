@@ -1,6 +1,6 @@
 import Foundation
 
-/// フィルターファイルの先頭コメントから読み取った内容。書式は docs/filters.md を参照。
+/// What was read from the comments at the top of a filter file. See docs/filters.md for the format.
 public struct FilterDefinition: Equatable, Sendable {
     public struct Parameter: Equatable, Identifiable, Sendable {
         public var name: String
@@ -19,14 +19,14 @@ public struct FilterDefinition: Equatable, Sendable {
             self.defaultValue = defaultValue
         }
 
-        /// 保存されている値を範囲内に収める。なければ初期値。
+        /// Clamps the saved value to the range, or returns the default if there is none.
         public func value(in values: [String: Double]) -> Double {
             guard let value = values[name], value.isFinite else { return defaultValue }
             return min(max(value, minimum), maximum)
         }
     }
 
-    /// 2 本目以降の入力。フィルターの中では `in.名前(uv)` で色を読む
+    /// The second and later inputs. Filters read their colors with `in.name(uv)`
     public struct Input: Equatable, Identifiable, Sendable {
         public var name: String
         public var label: String
@@ -43,27 +43,27 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public enum Padding: Equatable, Sendable {
         case pixels(Double)
-        /// 指定した `@param` の値と同じだけ広げる
+        /// Extends by the value of the given `@param`
         case parameter(String)
     }
 
-    /// 広げすぎて描画が重くなるのを防ぐ上限
+    /// An upper limit, so that a large margin doesn't slow down rendering
     public static let maximumPadding = 256
 
-    /// 画面に出す名前。書かれていなければ nil
+    /// The name to show. nil if not specified
     public var name: String?
-    /// 何をするフィルターかの短い説明。書かれていなければ nil
+    /// A short description of what the filter does. nil if not specified
     public var about: String?
-    /// 追加の一覧で、どの見出しの下に出すか。書かれていなければ nil
+    /// The section of the add menu it belongs to. nil if not specified
     public var category: String?
-    /// 追加の一覧に出す見本で、初期値の代わりに使う値
+    /// Values used instead of the defaults for the sample in the add menu
     public var sampleValues: [String: Double] = [:]
     public var parameters: [Parameter] = []
     public var inputs: [Input] = []
     public var padding: Padding = .pixels(0)
-    /// 1 つ前のフレームで自分が出した絵を読む
+    /// Reads what the filter itself drew one frame ago
     public var usesPrevious = false
-    /// 元の絵の後ろに敷くものだけを返す。元の絵を重ねるかどうかは、ノードごとに選べる
+    /// Returns only what goes behind the original. Each node can choose whether to overlay the original
     public var drawsBehind = false
 
     public init() {}
@@ -163,18 +163,18 @@ public struct FilterDefinition: Equatable, Sendable {
         for (name, line) in sampleLines.sorted(by: { $0.value < $1.value }) where !definition.parameters.contains(where: { $0.name == name }) {
             throw ParseError(line: line, message: "@sample の \(name) に当たる @param がありません")
         }
-        // この名前の入力を使っている今までのフィルターは、@previous を書かない限りそのまま動く
+        // Existing filters with an input of this name keep working unless they declare @previous
         if definition.usesPrevious, previousInputLine > 0 {
             throw ParseError(line: previousInputLine, message: "@previous を使うときは、@input に previous という名前を付けられません")
         }
-        // 前の絵が、返したものなのか、元の絵を重ねたものなのかがあいまいになる
+        // It would be unclear whether the previous image includes the overlaid original
         if definition.drawsBehind, definition.usesPrevious {
             throw ParseError(line: behindLine, message: "@behind と @previous は一緒に使えません")
         }
         return definition
     }
 
-    /// `@name` を書き換える。なければ先頭に足す。
+    /// Rewrites `@name`, or adds it at the top if missing.
     static func settingName(_ name: String, in text: String) -> String {
         let declaration = "// @name \"\(name.replacing("\"", with: ""))\""
         var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
@@ -237,7 +237,7 @@ public struct FilterDefinition: Equatable, Sendable {
 
     private static let reservedNames: Set<String> = [
         "filter", "uv", "in",
-        // Metal（C++）の予約語
+        // Reserved words in Metal (C++)
         "alignas", "alignof", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constant",
         "constexpr", "continue", "decltype", "default", "delete", "device", "do", "double", "else", "enum", "explicit",
         "extern", "false", "float", "for", "fragment", "friend", "goto", "half", "if", "inline", "int", "kernel", "long",
