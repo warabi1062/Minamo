@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !waitForPreviousInstance(), activateRunningInstance() { return }
         AppAppearance.current.apply()
+        // タブは使わないので、macOS が「表示」メニューにタブの項目を足さないようにする
+        NSWindow.allowsAutomaticWindowTabbing = false
         do {
             let studio = try Studio()
             self.studio = studio

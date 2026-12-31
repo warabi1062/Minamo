@@ -24,10 +24,6 @@ enum MainMenu {
         ])
         add(view, to: main)
         add(scene, to: main)
-        add("ウィンドウ", to: main, items: [
-            item("閉じる", #selector(NSWindow.performClose(_:)), "w"),
-            item("しまう", #selector(NSWindow.performMiniaturize(_:)), "m"),
-        ])
         return main
     }
 

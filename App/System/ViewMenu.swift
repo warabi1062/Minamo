@@ -60,6 +60,9 @@ final class ViewMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             menu.addItem(holder)
             submenu.delegate = self
         }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        menu.addItem(withTitle: "しまう", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     }
 
     @objc private func arrangeNodes() { studio.arrangeNodes() }
