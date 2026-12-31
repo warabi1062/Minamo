@@ -22,12 +22,12 @@ extension Document {
     }
 
     /// 今のシーンに貼る。貼ったものどうしの線だけをつなぎ、線の途中に挟めるように、外の映像とはつながない。
-    /// 設定につないだ数のノードは、同じシーンにあればつないだままにする。
+    /// スイッチや設定につないだノードは、同じシーンにあればつないだままにする。
     /// - Parameter linked: 設定を元と共有する。元が残っていないものは、新しく作る
     /// - Returns: 貼ったノード
     @discardableResult
     public mutating func paste(_ clip: NodeClip, linked: Bool = false, offset: (x: Double, y: Double)) -> Set<UUID> {
-        let existing = Set(currentScene.graph.nodes.filter { $0.number != nil }.map(\.id))
+        let existing = Set(currentScene.graph.nodes.filter(\.isControl).map(\.id))
         let copies = Dictionary(clip.nodes.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
         var pasted: Set<UUID> = []
         for original in clip.nodes {
@@ -36,7 +36,11 @@ extension Document {
             node.x += offset.x
             node.y += offset.y
             node.inputs = node.inputs.map { $0.flatMap { copies[$0] } }
-            node.valueInputs = original.valueInputs.compactMapValues { copies[$0] ?? (existing.contains($0) ? $0 : nil) }
+            func control(_ id: UUID) -> UUID? { copies[id] ?? (existing.contains(id) ? id : nil) }
+            node.switchInput = original.switchInput.flatMap(control)
+            // 周期を置いてきたノードが、オンのままにならないようにする
+            if original.switchInput != nil, node.switchInput == nil { node.isSwitchedOn = false }
+            node.valueInputs = original.valueInputs.compactMapValues(control)
             switch node.kind {
             case .source(var item):
                 item.id = node.id
@@ -60,7 +64,7 @@ extension Document {
                     node.kind = .filter(filter.id)
                 }
             case .merge: node.inputs.removeAll { $0 == nil }
-            case .value, .cycle: break
+            case .value, .cycle, .switchCycle: break
             case .output: continue
             }
             updateGraph { $0.add(node) }

@@ -242,7 +242,8 @@ final class Studio {
     /// - Parameters:
     ///   - point: ノードを置く場所。nil なら自動で決める
     ///   - socket: つなぐところ。nil なら最前面に重ねる
-    func addSource(_ new: NewSource, at point: CGPoint? = nil, to socket: InputSocket? = nil) {
+    @discardableResult
+    func addSource(_ new: NewSource, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> UUID? {
         let item: SceneItem
         switch new {
         case .syphon:
@@ -254,13 +255,14 @@ final class Studio {
             let color = ColorSettings(red: 0.16, green: 0.32, blue: 0.4)
             item = document.addSource(name: "単色", kind: .color(color), at: point, to: socket)
         case .image:
-            guard let url = chooseImage() else { return }
+            guard let url = chooseImage() else { return nil }
             item = document.addSource(
                 name: url.deletingPathExtension().lastPathComponent, kind: .image(ImageSettings(path: url.path)),
                 placement: PlacementEditing.initial(forImageAt: url), at: point, to: socket)
         case .existing(let id): item = document.place(id, at: point, to: socket)
         }
         selectedItemID = item.id
+        return item.id
     }
 
     /// Finder から落とした画像を、ソースとして足す。
@@ -305,6 +307,17 @@ final class Studio {
         document.updateItem(item.id) { $0.placement = Placement() }
     }
 
+    /// 今、映っているか
+    func isShown(_ item: SceneItem) -> Bool {
+        let graph = document.currentScene.graph
+        return graph[item.id].map { graph.isOn($0, cycles: cycles) } ?? false
+    }
+
+    /// プレビューで位置や大きさを変えられるか。周期で切り替わるソースは、消えている間も変えられる
+    func isPlaceable(_ item: SceneItem) -> Bool {
+        item.isVisible || document.currentScene.graph[item.id]?.switchInput != nil
+    }
+
     func toggleLock(_ id: UUID) { document.updateItem(id) { $0.isLocked.toggle() } }
 
     // MARK: ノードの操作
@@ -320,7 +333,7 @@ final class Studio {
     func insertNode(_ new: NewNode) {
         let graph = document.currentScene.graph
         let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { graph[$0] } : nil
-        addNode(new, after: selected?.number == nil ? selected?.id ?? graph.output?.id : graph.output?.id)
+        addNode(new, after: selected?.isControl != true ? selected?.id ?? graph.output?.id : graph.output?.id)
     }
 
     /// 「値」ノードを足す。つなぐ設定があれば、今の値を引き継いで見た目を変えない。
@@ -330,10 +343,15 @@ final class Studio {
         selectedNodeIDs = [document.addValue(value ?? 0.5, at: point, to: socket).id]
     }
 
-    /// 「周期」ノードを足す。つなぐ設定があれば、その範囲に合わせる。
+    /// 「数値の周期」ノードを足す。つなぐ設定があれば、その範囲に合わせる。
     func addCycle(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
         let settings = socket.flatMap { parameter(at: $0) }.map { CycleSettings(for: $0) } ?? CycleSettings()
         selectedNodeIDs = [document.addCycle(settings, at: point, to: socket).id]
+    }
+
+    /// 「オン・オフの周期」ノードを足す。
+    func addSwitchCycle(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
+        selectedNodeIDs = [document.addSwitchCycle(at: point, to: socket).id]
     }
 
     /// 次を待たずに、今すぐ 1 回起こす。
@@ -385,12 +403,11 @@ final class Studio {
         }
     }
 
-    /// フィルターと「レイヤー合成」は素通しに、ソースは非表示にする。
-    func toggleMute(_ ids: Set<UUID>) {
+    /// 周期をつないだスイッチは変えない。
+    func toggleSwitches(_ ids: Set<UUID>) {
         document.updateGraph { graph in
-            for id in ids where graph[id]?.hasImageInput == true { graph.update(id) { $0.isMuted.toggle() } }
+            for id in ids { graph.update(id) { if $0.hasSwitch, $0.switchInput == nil { $0.isSwitchedOn.toggle() } } }
         }
-        for id in ids { document.updateItem(id) { $0.isVisible.toggle() } }
     }
 
     /// 整列した回数。変わったら、ノード編集が全体を表示する

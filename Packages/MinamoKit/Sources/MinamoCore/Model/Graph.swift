@@ -3,7 +3,7 @@ import Foundation
 
 /// シーンの映像の作り方。ソース → フィルター → レイヤー合成 → 出力 を、ノードと線で表す。
 ///
-/// どのノードも出口は 1 つで、線はつなぎ先のノードが持つ。線を流れるのは映像か、「値」「周期」ノードの数。
+/// どのノードも出口は 1 つで、線はつなぎ先のノードが持つ。線を流れるものの種類は `Signal`。
 public struct Graph: Codable, Equatable, Sendable {
     /// ノードを並べるときの、列と列の間隔
     public static let columnWidth: Double = 280
@@ -26,7 +26,8 @@ public struct Graph: Codable, Equatable, Sendable {
         nodes.flatMap { node in
             node.inputs.enumerated().compactMap { index, from in
                 from.map { NodeLink(from: $0, to: InputSocket(node: node.id, index: index)) }
-            } + node.valueInputs.sorted { $0.key < $1.key }.map { name, from in
+            } + (node.switchInput.map { [NodeLink(from: $0, to: InputSocket(switchOf: node.id))] } ?? [])
+                + node.valueInputs.sorted { $0.key < $1.key }.map { name, from in
                 NodeLink(from: from, to: InputSocket(node: node.id, parameter: name))
             }
         }
@@ -57,18 +58,19 @@ public struct Graph: Codable, Equatable, Sendable {
     public func source(of socket: InputSocket) -> UUID? {
         guard let node = self[socket.node] else { return nil }
         switch socket.port {
+        case .toggle: return node.switchInput
         case .value(let name): return node.valueInputs[name]
         case .image(let index): return node.inputs.indices.contains(index) ? node.inputs[index] : nil
         }
     }
 
-    /// 映像と数はつなげない。輪になるつなぎ方と、自分自身へのつなぎ方もできない。
+    /// 種類の違うものはつなげない。輪になるつなぎ方と、自分自身へのつなぎ方もできない。
     public func canConnect(_ from: UUID, to socket: InputSocket) -> Bool {
-        guard let source = self[from], let node = self[socket.node] else { return false }
+        guard let source = self[from], let node = self[socket.node], source.signal == socket.signal else { return false }
         switch socket.port {
-        case .value: return source.number != nil && node.filterID != nil
-        case .image(let index):
-            return index >= 0 && source.hasImageOutput && node.hasImageInput && !isUsed(node.id, by: from)
+        case .toggle: return node.hasSwitch
+        case .value: return node.filterID != nil
+        case .image(let index): return index >= 0 && node.hasImageInput && !isUsed(node.id, by: from)
         }
     }
 
@@ -78,6 +80,7 @@ public struct Graph: Codable, Equatable, Sendable {
         guard canConnect(from, to: socket) else { return false }
         update(socket.node) { node in
             switch socket.port {
+            case .toggle: node.switchInput = from
             case .value(let name): node.valueInputs[name] = from
             case .image(let index) where node.kind == .merge: node.inputs.insert(from, at: min(index, node.inputs.count))
             case .image(let index):
@@ -91,6 +94,7 @@ public struct Graph: Codable, Equatable, Sendable {
     public mutating func disconnect(_ socket: InputSocket) {
         update(socket.node) { node in
             switch socket.port {
+            case .toggle: node.switchInput = nil
             case .value(let name): node.valueInputs[name] = nil
             case .image(let index):
                 guard node.inputs.indices.contains(index) else { return }
@@ -102,7 +106,7 @@ public struct Graph: Codable, Equatable, Sendable {
     /// `id` の出口から出ている線を、すべて外す。
     public mutating func disconnectAll(from id: UUID) {
         for index in nodes.indices {
-            nodes[index].valueInputs = nodes[index].valueInputs.filter { $0.value != id }
+            nodes[index].disconnectControls { $0 == id }
             if nodes[index].kind == .merge {
                 nodes[index].inputs.removeAll { $0 == id }
             } else {
@@ -113,7 +117,7 @@ public struct Graph: Codable, Equatable, Sendable {
 
     /// ノードを線から外す。前後はつなぎ直し、外したノードどうしの線は残す。
     ///
-    /// フィルターを外しても、設定につないだ数のノードはそのまま。映像の通り道ではないため。
+    /// フィルターを外しても、スイッチや設定につないだノードはそのまま。映像の通り道ではないため。
     public mutating func detach(_ ids: Set<UUID>) {
         let ids = ids.filter { self[$0].map { $0.kind != .output } ?? false }
         let old = self
@@ -125,7 +129,7 @@ public struct Graph: Codable, Equatable, Sendable {
         }
         for index in nodes.indices {
             let isDetached = ids.contains(nodes[index].id)
-            if !isDetached { nodes[index].valueInputs = nodes[index].valueInputs.filter { !ids.contains($0.value) } }
+            if !isDetached { nodes[index].disconnectControls(where: ids.contains) }
             nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
                 let isMerge = nodes[index].kind == .merge
                 guard let input, ids.contains(input) != isDetached else { return [input] }
@@ -160,7 +164,7 @@ public struct Graph: Codable, Equatable, Sendable {
     /// ノードを消す。通り道だったノードは前後をつなぎ直し、映像が途切れないようにする。
     public mutating func remove(_ id: UUID) {
         guard let node = self[id], node.kind != .output else { return }
-        if node.number != nil { disconnectAll(from: id) }
+        if node.isControl { disconnectAll(from: id) }
         for index in nodes.indices {
             if nodes[index].kind == .merge {
                 nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
@@ -208,9 +212,15 @@ public struct Graph: Codable, Equatable, Sendable {
     }
 
     /// 数のノードがつながっている設定は、その数に置き換えた設定値。
-    /// - Parameter numbers: 時間で変わるノードの、今の数。なければ、ふだんの値を使う
-    public func values(of filter: FilterInstance, at node: Node, numbers: [UUID: Double] = [:]) -> [String: Double] {
-        filter.values.merging(node.valueInputs.compactMapValues { numbers[$0] ?? self[$0]?.number }) { $1 }
+    /// - Parameter cycles: 「周期」ノードの、今の様子。なければ、ふだんの値を使う
+    public func values(of filter: FilterInstance, at node: Node, cycles: [UUID: CycleReading] = [:]) -> [String: Double] {
+        filter.values.merging(node.valueInputs.compactMapValues { cycles[$0]?.value ?? self[$0]?.number }) { $1 }
+    }
+
+    /// ノードがオンか。スイッチに何かつながっていれば、それに従う。
+    /// - Parameter cycles: 「周期」ノードの、今の様子。なければオフとみなす
+    public func isOn(_ node: Node, cycles: [UUID: CycleReading]) -> Bool {
+        node.switchInput.map { cycles[$0]?.isActive ?? false } ?? node.isSwitchedOn
     }
 
     /// 出力の映像に使われているノード。
@@ -219,7 +229,7 @@ public struct Graph: Codable, Equatable, Sendable {
         var rest = output.map { [$0.id] } ?? []
         while let id = rest.popLast() {
             guard used.insert(id).inserted else { continue }
-            if let node = self[id] { rest += node.inputs.compactMap { $0 } + node.valueInputs.values }
+            if let node = self[id] { rest += node.inputs.compactMap { $0 } + node.controlInputs }
         }
         return used
     }
@@ -298,7 +308,7 @@ public struct Graph: Codable, Equatable, Sendable {
         let old = nodes
         for index in nodes.indices {
             nodes[index].inputs = nodes[index].kind == .merge ? [] : nodes[index].inputs.map { _ in nil }
-            nodes[index].valueInputs = [:]
+            nodes[index].disconnectControls { _ in true }
         }
         for node in old {
             for (index, from) in node.inputs.enumerated() {
@@ -306,6 +316,7 @@ public struct Graph: Codable, Equatable, Sendable {
                 let end = node.kind == .merge ? self[node.id]!.inputs.count : index
                 connect(from, to: InputSocket(node: node.id, index: end))
             }
+            if let from = node.switchInput { connect(from, to: InputSocket(switchOf: node.id)) }
             for (name, from) in node.valueInputs { connect(from, to: InputSocket(node: node.id, parameter: name)) }
         }
     }
@@ -318,6 +329,7 @@ public struct Graph: Codable, Equatable, Sendable {
             var node = node
             node.id = ids[node.id]!
             node.inputs = node.inputs.map { $0.flatMap { ids[$0] } }
+            node.switchInput = node.switchInput.flatMap { ids[$0] }
             node.valueInputs = node.valueInputs.compactMapValues { ids[$0] }
             if case .source(var item) = node.kind {
                 item.id = node.id
@@ -327,6 +339,15 @@ public struct Graph: Codable, Equatable, Sendable {
         }
         return copy
     }
+}
+
+/// 線を流れるもの。同じ種類の出口と入口だけがつながる。
+public enum Signal: Sendable {
+    case image
+    /// フィルターの設定を動かす数
+    case number
+    /// ノードのスイッチを切り替える、オンかオフ
+    case toggle
 }
 
 public struct Node: Codable, Equatable, Identifiable, Sendable {
@@ -342,8 +363,8 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         case value(Double)
         /// 時間に合わせて変わる数を出す。「値」と同じところにつなぐ
         case cycle(CycleSettings)
-
-        var isCycle: Bool { if case .cycle = self { true } else { false } }
+        /// 時間に合わせてオンとオフを切り替える。ノードのスイッチにつなぐ。設定のうち、間隔と長さだけを使う
+        case switchCycle(CycleSettings)
     }
 
     public internal(set) var id: UUID
@@ -353,8 +374,10 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     /// 編集画面での左上の位置
     public var x: Double
     public var y: Double
-    /// フィルターをかけずに素通しする
-    public var isMuted = false
+    /// フィルターか「レイヤー合成」のスイッチがオフ。ソースのスイッチは `SceneItem.isVisible` が持つ
+    var isMuted = false
+    /// スイッチにつないだノード。つないでいる間は `isSwitchedOn` を使わない
+    public internal(set) var switchInput: UUID?
     /// 映像の入力
     public internal(set) var inputs: [UUID?] = []
     /// 前の版で保存した設定にはないので、Optional で持つ
@@ -379,12 +402,52 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     public var item: SceneItem? { if case .source(let item) = kind { item } else { nil } }
     public var filterID: UUID? { if case .filter(let id) = kind { id } else { nil } }
     public var value: Double? { if case .value(let value) = kind { value } else { nil } }
-    public var cycle: CycleSettings? { if case .cycle(let settings) = kind { settings } else { nil } }
-    /// 数を出すノードの、時間で変わらない数。「周期」では、ふだんの値。数を出さないノードなら nil
-    public var number: Double? { value ?? cycle?.rest }
+    /// 数の周期と、オン・オフの周期の設定
+    public var cycle: CycleSettings? {
+        switch kind {
+        case .cycle(let settings), .switchCycle(let settings): settings
+        default: nil
+        }
+    }
+    /// 数を出すノードの、時間で変わらない数。周期では、ふだんの値。数を出さないノードなら nil
+    public var number: Double? { signal == .number ? value ?? cycle?.rest : nil }
     public var isSource: Bool { item != nil }
-    public var hasImageInput: Bool { !isSource && number == nil }
-    public var hasImageOutput: Bool { kind != .output && number == nil }
+
+    /// 出口から出るもの。出口がなければ nil
+    public var signal: Signal? {
+        switch kind {
+        case .source, .filter, .merge: .image
+        case .output: nil
+        case .value, .cycle: .number
+        case .switchCycle: .toggle
+        }
+    }
+    public var hasImageInput: Bool { !isSource && !isControl }
+    public var hasImageOutput: Bool { signal == .image }
+    /// オン・オフできるか
+    public var hasSwitch: Bool { hasImageOutput }
+    /// 手で切り替えるスイッチ。オフの間、ソースは映らず、フィルターと「レイヤー合成」は最初の入力をそのまま通す
+    public var isSwitchedOn: Bool {
+        get { item?.isVisible ?? !isMuted }
+        set {
+            if case .source(var item) = kind {
+                item.isVisible = newValue
+                kind = .source(item)
+            } else {
+                isMuted = !newValue
+            }
+        }
+    }
+    /// 映像の通り道ではなく、ほかのノードを動かすためのノードか
+    public var isControl: Bool { signal == .number || signal == .toggle }
+
+    /// スイッチと設定につないだノード
+    var controlInputs: [UUID] { (switchInput.map { [$0] } ?? []) + valueInputs.values }
+
+    mutating func disconnectControls(where shouldRemove: (UUID) -> Bool) {
+        if let id = switchInput, shouldRemove(id) { switchInput = nil }
+        valueInputs = valueInputs.filter { !shouldRemove($0.value) }
+    }
 }
 
 /// 線のつなぎ先。
@@ -392,6 +455,8 @@ public struct InputSocket: Hashable, Sendable {
     public enum Port: Hashable, Sendable {
         /// 映像の入力。上から何番目か
         case image(Int)
+        /// ノードのスイッチ
+        case toggle
         /// フィルターの設定。`@param` の名前
         case value(String)
     }
@@ -409,7 +474,19 @@ public struct InputSocket: Hashable, Sendable {
         port = .value(parameter)
     }
 
-    public var isValue: Bool { if case .value = port { true } else { false } }
+    public init(switchOf node: UUID) {
+        self.node = node
+        port = .toggle
+    }
+
+    /// 受け取るもの
+    public var signal: Signal {
+        switch port {
+        case .image: .image
+        case .toggle: .toggle
+        case .value: .number
+        }
+    }
 }
 
 public struct NodeLink: Hashable, Sendable {

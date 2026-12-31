@@ -126,7 +126,7 @@ struct CycleTests {
 
         let graph = document.currentScene.graph, node = graph[filter.id]!, instance = document.filter(filter.filterID!)!
         #expect(graph.values(of: instance, at: node) == ["strength": 0.2, "blur": 0.2])
-        #expect(graph.values(of: instance, at: node, numbers: [cycle.id: 0.7]) == ["strength": 0.7, "blur": 0.7])
+        #expect(graph.values(of: instance, at: node, cycles: [cycle.id: CycleReading(value: 0.7, remaining: 0, isActive: true)]) == ["strength": 0.7, "blur": 0.7])
         #expect(!graph.canConnect(cycle.id, to: InputSocket(node: filter.id, index: 0)))
 
         // 別のシーンに置いてきても、ふだんの値を引き継ぐ

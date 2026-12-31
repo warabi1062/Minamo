@@ -32,7 +32,7 @@ extension Graph {
             var result = Block(id, column: columns.depths[id]!, height: shape.height)
             let feeds = children[id] ?? []
             // 最初の映像の線をまっすぐにし、ほかはその上下に、入口の順で並べる
-            let main = feeds.firstIndex { !$0.to.isValue } ?? 0
+            let main = feeds.firstIndex { $0.to.signal == .image } ?? 0
             var placed = Block()
             func place(_ feed: Feed, above: Bool?) {
                 var child = block(feed.from)
@@ -80,7 +80,7 @@ extension Graph {
             if let known = result.depths[id], known >= depth { return }
             result.depths[id] = depth
             node.inputs.forEach { $0.map { visit($0, depth + 1) } }
-            node.valueInputs.values.forEach { visit($0, depth + 1) }
+            node.controlInputs.forEach { visit($0, depth + 1) }
         }
         if let output {
             result.roots.append(output.id)

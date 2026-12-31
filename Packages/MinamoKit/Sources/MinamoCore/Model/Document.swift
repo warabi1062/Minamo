@@ -40,7 +40,7 @@ public struct Document: Codable, Equatable, Sendable {
                 case .source(let item): item.id == node.id && sourceIDs.contains(item.sourceID)
                 case .filter(let id): filterIDs.contains(id)
                 case .value, .cycle: node.number?.isFinite == true
-                case .merge, .output: true
+                case .merge, .output, .switchCycle: true
                 }
             }
         }

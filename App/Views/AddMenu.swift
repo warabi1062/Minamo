@@ -13,7 +13,7 @@ struct AddEntry: Identifiable {
             case .filter: "フィルター"
             case .sharedFilter: "既存のフィルターと設定を共有"
             case .merge: "合成"
-            case .value: "数値"
+            case .value: "値と周期"
             }
         }
 

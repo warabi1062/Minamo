@@ -96,26 +96,39 @@ extension Document {
 
     @discardableResult
     public mutating func addValue(_ value: Double, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> Node {
-        addNumber(.value(value), at: point, to: socket)
+        addControl(.value(value), at: point, to: socket)
     }
 
     @discardableResult
     public mutating func addCycle(
         _ settings: CycleSettings = CycleSettings(), at point: CGPoint? = nil, to socket: InputSocket? = nil
     ) -> Node {
-        addNumber(.cycle(settings), at: point, to: socket)
+        addControl(.cycle(settings), at: point, to: socket)
     }
 
-    /// 数を出すノードを足す。
+    @discardableResult
+    public mutating func addSwitchCycle(
+        _ settings: CycleSettings = CycleSettings(), at point: CGPoint? = nil, to socket: InputSocket? = nil
+    ) -> Node {
+        addControl(.switchCycle(settings), at: point, to: socket)
+    }
+
+    /// 映像ではなく、数やオン・オフを出すノードを足す。
     /// - Parameters:
     ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
-    ///   - socket: つなぐフィルターの設定
-    private mutating func addNumber(_ kind: Node.Kind, at point: CGPoint?, to socket: InputSocket?) -> Node {
+    ///   - socket: つなぐスイッチか、フィルターの設定
+    private mutating func addControl(_ kind: Node.Kind, at point: CGPoint?, to socket: InputSocket?) -> Node {
         let graph = currentScene.graph
         let target = socket.flatMap { graph[$0.node] } ?? graph.output
         let x = point.map { Double($0.x) } ?? (target?.x ?? 0) - Graph.columnWidth
         let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
-        let node = Node(kind: kind, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - (kind.isCycle ? 230 : 110) }.min() ?? target?.y ?? 0)
+        // 上のノードと重ならないだけ空ける
+        let height: Double = switch kind {
+        case .cycle: 230
+        case .switchCycle: 160
+        default: 110
+        }
+        let node = Node(kind: kind, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - height }.min() ?? target?.y ?? 0)
         updateGraph { graph in
             graph.add(node)
             if let socket { graph.connect(node.id, to: socket) }
@@ -143,7 +156,7 @@ extension Document {
             graph.update(id) { node in
                 guard var settings = node.cycle else { return }
                 settings[field] = value
-                node.kind = .cycle(settings)
+                node.kind = node.signal == .toggle ? .switchCycle(settings) : .cycle(settings)
             }
         }
     }
