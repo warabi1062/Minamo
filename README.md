@@ -145,6 +145,10 @@ Scripts/build.sh --install --skip-notarize
 
 作った Mac で動かすだけなら、アプリ本体に公証はいらない。公証が必要なのは拡張を入れるときなので、拡張（`CameraExtension/`、`MinamoShared`、`Config/` の関連ファイル）に変更がなければ、このコマンドで数秒で試せる。変更があるときはエラーで止まる。拡張に変更がない間は、公証する場合も含めて入っている拡張をそのまま使うので、入れ替えは起きない。
 
+### リリース
+
+GitHub Actions の「Release」をバージョンを指定して実行すると、公証済みのアプリを作り、Releases に下書きで置く。準備と手順は [docs/release.md](docs/release.md) を参照。
+
 ### テスト
 
 ```bash

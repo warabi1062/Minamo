@@ -31,8 +31,8 @@ final class Studio {
     private(set) var cameraState = CameraSink.State.disconnected
     /// カメラの許可がなく、つなげないと思われる状態
     private(set) var isCameraDenied = false
-    /// 拡張が入れ替わると、起動したままのアプリからは新しいカメラが見えない。開き直すとつながる。
-    private(set) var needsRelaunch = false
+    /// 開き直してもカメラが見えない。macOS が拡張を起動できていないので、Mac の再起動で直す
+    private(set) var needsRestart = false
     private(set) var filterEntries: [FilterLibrary.Entry] = []
     private(set) var syphonServers: [SyphonServer] = []
     var showsTestPattern = false { didSet { engine.setShowsTestPattern(showsTestPattern) } }
@@ -51,6 +51,7 @@ final class Studio {
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var disconnectedSince: Date?
     @ObservationIgnored private var asksCameraAccess = false
+    @ObservationIgnored private var isRelaunching = false
 
     init() throws {
         engine = try RenderEngine()
@@ -166,6 +167,7 @@ final class Studio {
             let readings = info.cycles.mapValues(\.rounded)
             if readings != cycles { cycles = readings }
         }
+        sink.isEnabled = cameraExtension.state == .installed
         if sink.state != cameraState { cameraState = sink.state }
         requestCameraAccessIfNeeded()
         let servers = SyphonDirectory.servers
@@ -176,32 +178,47 @@ final class Studio {
     private func requestCameraAccessIfNeeded() {
         guard cameraExtension.state == .installed, cameraState != .connected else {
             disconnectedSince = nil
-            if needsRelaunch { needsRelaunch = false }
+            if needsRestart { needsRestart = false }
             return
         }
         let since = disconnectedSince ?? Date()
         disconnectedSince = since
         guard Date().timeIntervalSince(since) > 3 else { return }
-        let lost = cameraState == .disconnected && Date().timeIntervalSince(since) > 6
-        if needsRelaunch != lost { needsRelaunch = lost }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .notDetermined:
             guard !asksCameraAccess else { return }
             asksCameraAccess = true
             AVCaptureDevice.requestAccess(for: .video) { _ in }
         case .denied, .restricted: isCameraDenied = true
-        default: isCameraDenied = false
+        default:
+            isCameraDenied = false
+            if cameraState == .disconnected, Date().timeIntervalSince(since) > 6 { recoverCamera() }
+        }
+    }
+
+    /// カメラの一覧を読んだ後に入った拡張は、起動したままのアプリからは見えないことがある。まず 1 回だけ開き直す。
+    private func recoverCamera() {
+        if Self.previousPID > 0 {
+            if !needsRestart { needsRestart = true }
+        } else if !isRelaunching {
+            relaunch()
         }
     }
 
     /// 起動時の引数で渡す、前の自分のプロセス番号
-    static let previousPIDKey = "previousPID"
+    private static let previousPIDKey = "previousPID"
+    static var previousPID: pid_t { pid_t(UserDefaults.standard.integer(forKey: previousPIDKey)) }
+    /// 開き直す前に、画面を閉じて常駐だけしていたか
+    private static let isHiddenKey = "isHidden"
+    static var isHidden: Bool { UserDefaults.standard.bool(forKey: isHiddenKey) }
 
-    func relaunch() {
+    private func relaunch() {
+        isRelaunching = true
         save()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
-        configuration.arguments = ["-\(Self.previousPIDKey)", "\(ProcessInfo.processInfo.processIdentifier)"]
+        configuration.arguments = ["-\(Self.previousPIDKey)", "\(ProcessInfo.processInfo.processIdentifier)",
+            "-\(Self.isHiddenKey)", NSApp.activationPolicy() == .regular ? "NO" : "YES"]
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, error in
             Task { @MainActor in
                 if let error {

@@ -6,6 +6,7 @@ import MinamoShared
 /// 描いたフレームを、Camera Extension の入力用ストリームに渡す。
 ///
 /// 拡張がまだない、入れ替わった、といった変化は送るたびに確かめ、自動でつなぎ直す。
+/// 使えるようになるまで（`isEnabled`）は、カメラの一覧も読まない。一度読むと、その後に入れ替わった拡張が見えないことがあるため。
 public final class CameraSink: @unchecked Sendable {
     public enum State: Equatable, Sendable {
         case disconnected
@@ -19,6 +20,7 @@ public final class CameraSink: @unchecked Sendable {
     private let queue = DispatchQueue(label: "minamo.camera-sink", qos: .userInteractive)
     private let lock = NSLock()
     private var currentState = State.disconnected
+    private var enabled = false
 
     // ここから下は queue からだけ触る
     private var device = CMIOObjectID(kCMIOObjectUnknown)
@@ -31,8 +33,14 @@ public final class CameraSink: @unchecked Sendable {
 
     public var state: State { lock.withLock { currentState } }
 
+    public var isEnabled: Bool {
+        get { lock.withLock { enabled } }
+        set { lock.withLock { enabled = newValue } }
+    }
+
     public func send(_ buffer: CVPixelBuffer) {
         queue.async { [self] in
+            guard isEnabled else { return disconnect() }
             checkConnection()
             enqueue(buffer)
         }

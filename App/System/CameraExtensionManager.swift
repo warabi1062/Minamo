@@ -26,6 +26,8 @@ final class CameraExtensionManager: NSObject {
 
     private enum Kind { case install, remove, check }
 
+    @ObservationIgnored private let retirement = ExtensionRetirement()
+
     /// 今の状態を調べ、アプリに同梱した拡張のほうが新しければ入れ替える。
     func refresh() {
         submit(.propertiesRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .check)
@@ -53,6 +55,21 @@ final class CameraExtensionManager: NSObject {
         state = .installing
         submit(.activationRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .install)
     }
+
+    /// 動いている古い拡張を終わらせてから、同梱の拡張に入れ替える。
+    private func replace(version: String) {
+        state = .installing
+        retirement.request(version: version)
+        Task {
+            try? await Task.sleep(for: Self.retirementTime)
+            install()
+        }
+    }
+
+    /// 古い拡張が終わり、起動し直されてまた終わるまで待つ時間。macOS が次に起動し直す（約 10 秒後）より短くする
+    private static let retirementTime = Duration.seconds(1)
+    /// 新しい拡張が起動し、カメラを登録し終えるまで待つ時間
+    private static let registrationTime = Duration.seconds(2)
 
     func remove() {
         state = .removing
@@ -97,13 +114,23 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
     ) -> OSSystemExtensionRequest.ReplacementAction { .replace }
 
     nonisolated func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
-        MainActor.assumeIsolated { state = .needsApproval }
+        MainActor.assumeIsolated {
+            retirement.cancel()
+            state = .needsApproval
+        }
     }
 
     nonisolated func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
         MainActor.assumeIsolated {
             switch kinds.removeValue(forKey: ObjectIdentifier(request)) {
-            case .install: state = result == .willCompleteAfterReboot ? .needsRestart : .installed
+            case .install:
+                retirement.cancel()
+                guard result != .willCompleteAfterReboot else { return state = .needsRestart }
+                // 拡張がカメラを登録し終える前に一覧を読むと、このアプリからはずっと見えなくなる
+                Task {
+                    try? await Task.sleep(for: Self.registrationTime)
+                    if state == .installing { state = .installed }
+                }
             case .remove: state = result == .willCompleteAfterReboot ? .needsRestart : .notInstalled
             case .check, nil: break
             }
@@ -113,6 +140,7 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
     nonisolated func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
         MainActor.assumeIsolated {
             let kind = kinds.removeValue(forKey: ObjectIdentifier(request))
+            if kind == .install { retirement.cancel() }
             // 調べられないのは、まだ入れていないときと同じ扱いにする
             state = kind == .check ? .notInstalled : .failed(Self.message(for: error))
         }
@@ -129,7 +157,7 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
             } else if let enabled = current.first(where: \.isEnabled) {
                 if let bundled = Self.bundledVersion, bundled != enabled.bundleVersion,
                    Bundle.main.bundlePath.hasPrefix("/Applications/") {
-                    install()
+                    replace(version: enabled.bundleVersion)
                 } else {
                     state = .installed
                 }

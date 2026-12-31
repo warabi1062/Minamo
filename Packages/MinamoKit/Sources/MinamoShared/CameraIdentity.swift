@@ -4,6 +4,8 @@ import Foundation
 public enum CameraIdentity {
     public static let appBundleID = "com.warabi1062.minamo"
     public static let extensionBundleID = "com.warabi1062.minamo.CameraExtension"
+    /// `ExtensionRetirement` の合図の名前
+    public static let retirementName = "com.warabi1062.minamo.CameraExtension.retire"
 
     public static let deviceID = UUID(uuidString: "8D2C5A3E-6B1F-4E0B-9C57-1A7E0D4F2B61")!
     public static let sourceStreamID = UUID(uuidString: "3F9A7C14-52D8-4B6E-8E21-C05B9D7A6E32")!
