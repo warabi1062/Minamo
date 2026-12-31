@@ -6,30 +6,30 @@ struct ValueNodeTests {
     private let red = SourceKind.color(ColorSettings(red: 1, green: 0, blue: 0))
 
     /// ソース → フィルター → レイヤー合成 に、`strength` へ「値」をつないだシーン
-    private func document() -> (Document, item: UUID, filter: Node, value: UUID) {
+    private func document() -> (Document, item: UUID, filter: AppliedFilter, value: UUID) {
         var document = Document()
         let item = document.addSource(name: "A", kind: red).id
         let filter = document.addFilter("a.metal", after: item)
-        document.updateFilter(filter.stages[0].filterID) { $0.values["strength"] = 0.1 }
-        let value = document.addValue(0.8, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength")).id
+        document.updateFilter(filter.filterID) { $0.values["strength"] = 0.1 }
+        let value = document.addValue(0.8, to: InputSocket(node: filter.effect, parameter: "strength")).id
         return (document, item, filter, value)
     }
 
     private func strength(_ document: Document, _ node: UUID) -> Double? {
         let graph = document.currentScene.graph
-        return graph[node].flatMap { node in document.filter(node.stages[0].filterID).map { graph.values(of: $0, at: node.stages[0]) } }?["strength"]
+        return graph[node]?.effect.flatMap { effect in document.filter(effect.filterID).map { graph.values(of: $0, at: effect) } }?["strength"]
     }
 
     private func expectRefused(_ connected: Bool) { #expect(!connected) }
 
     @Test func つなぐと値が優先され外すと元に戻る() {
         var (document, _, filter, value) = document()
-        #expect(strength(document, filter.id) == 0.8)
+        #expect(strength(document, filter.effect) == 0.8)
         document.updateValue(value, to: 0.3)
-        #expect(strength(document, filter.id) == 0.3)
+        #expect(strength(document, filter.effect) == 0.3)
         #expect(document.currentScene.graph.usedNodes.contains(value))
-        document.updateGraph { $0.disconnect(InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength")) }
-        #expect(strength(document, filter.id) == 0.1)
+        document.updateGraph { $0.disconnect(InputSocket(node: filter.effect, parameter: "strength")) }
+        #expect(strength(document, filter.effect) == 0.1)
     }
 
     @Test func 映像と値は互いにつなげない() {
@@ -37,10 +37,13 @@ struct ValueNodeTests {
         let before = document
         document.updateGraph { graph in
             expectRefused(graph.connect(value, to: InputSocket(node: filter.id, index: 0)))
+            expectRefused(graph.connect(value, to: InputSocket(node: filter.id, effect: 0)))
+            expectRefused(graph.connect(filter.effect, to: InputSocket(node: filter.id, index: 0)))
+            expectRefused(graph.connect(item, to: InputSocket(node: filter.id, effect: 0)))
             expectRefused(graph.connect(value, to: InputSocket(node: graph.output!.id, index: 0)))
-            expectRefused(graph.connect(item, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength")))
+            expectRefused(graph.connect(item, to: InputSocket(node: filter.effect, parameter: "strength")))
             expectRefused(graph.connect(item, to: InputSocket(node: value, index: 0)))
-            for link in graph.links { expectRefused(graph.insert(existing: value, into: link)) }
+            for link in graph.links { expectRefused(graph.insert(existing: value, into: link) != nil) }
         }
         #expect(document == before)
     }
@@ -48,9 +51,9 @@ struct ValueNodeTests {
     @Test func 線をつなぎ替えられる() {
         var (document, _, filter, value) = document()
         document.updateGraph {
-            $0.moveLink(from: value, at: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength"), to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "blur"))
+            $0.moveLink(from: value, at: InputSocket(node: filter.effect, parameter: "strength"), to: InputSocket(node: filter.effect, parameter: "blur"))
         }
-        #expect(document.currentScene.graph[filter.id]?.stages[0].valueInputs == ["blur": value])
+        #expect(document.currentScene.graph[filter.effect]?.effect?.valueInputs == ["blur": value])
     }
 
     @Test func 値を消すか外すと線だけがなくなる() {
@@ -60,7 +63,7 @@ struct ValueNodeTests {
         detached.updateGraph { $0.detach([value]) }
         disconnected.updateGraph { $0.disconnectAll(from: value) }
         for result in [removed, detached, disconnected] {
-            #expect(result.currentScene.graph[filter.id]?.stages[0].valueInputs == [:])
+            #expect(result.currentScene.graph[filter.effect]?.effect?.valueInputs == [:])
             #expect(result.currentScene.graph[filter.id]?.inputs == [item])
         }
         #expect(removed.currentScene.graph[value] == nil && detached.currentScene.graph[value] != nil)
@@ -68,7 +71,8 @@ struct ValueNodeTests {
 
     @Test func フィルターを消しても値は残る() {
         var (document, _, filter, value) = document()
-        document.removeNodes([filter.id])
+        document.removeNodes([filter.effect])
+        #expect(document.currentScene.graph[filter.id]?.effects == [])
         #expect(document.currentScene.graph[value]?.value == 0.8)
         #expect(!document.currentScene.graph.links.contains { $0.from == value })
     }
@@ -82,27 +86,27 @@ struct ValueNodeTests {
 
     @Test func 読み込むと参照切れの値の線は外れる() {
         var (document, item, filter, _) = document()
-        document.updateGraph { $0.update(filter.id) { $0.stages[0].valueInputs = ["strength": UUID(), "blur": item] } }
+        document.updateGraph { $0.updateEffect(filter.effect) { $0.valueInputs = ["strength": UUID(), "blur": item] } }
         document.repair()
-        #expect(document.currentScene.graph[filter.id]?.stages[0].valueInputs == [:])
+        #expect(document.currentScene.graph[filter.effect]?.effect?.valueInputs == [:])
     }
 
     @Test func 複製しても貼っても見た目は変わらない() throws {
         var (document, item, filter, value) = document()
         // 同じシーンでは、同じ値につないだままにする
-        document.duplicateNodes([filter.id], linked: false)
+        document.duplicateNodes([filter.effect], linked: false)
         #expect(document.currentScene.graph.links.count { $0.from == value } == 2)
         // 値も一緒に選んだときは、複製した値につなぐ
-        let copies = document.duplicateNodes([filter.id, value], linked: false)
+        let copies = document.duplicateNodes([filter.effect, value], linked: false)
         let copied = try #require(document.currentScene.graph.nodes.first { copies.contains($0.id) && $0.value != nil })
-        #expect(document.currentScene.graph.nodes.flatMap(\.stages).contains { $0.valueInputs == ["strength": copied.id] })
+        #expect(document.currentScene.graph.nodes.compactMap(\.effect).contains { $0.valueInputs == ["strength": copied.id] })
 
         // 別のシーンでは、値を連れてこなくても数を引き継ぐ
-        let clip = try #require(document.clip([item, filter.id]))
+        let clip = try #require(document.clip([item, filter.id, filter.effect]))
         document.addScene()
         document.paste(clip, offset: (0, 0))
-        let pasted = try #require(document.currentScene.graph.nodes.first { $0.isFilter })
-        #expect(pasted.stages[0].valueInputs == [:] && strength(document, pasted.id) == 0.8)
+        let pasted = try #require(document.currentScene.graph.nodes.first { $0.isEffect })
+        #expect(pasted.effect?.valueInputs == [:] && strength(document, pasted.id) == 0.8)
     }
 
     @Test func 名前はノードごとに付き空にすると消える() throws {
@@ -128,8 +132,8 @@ struct ValueNodeTests {
         document.duplicateScene(document.currentSceneID)
         document.updateGraph { $0.arrange { _ in NodeShape(height: 100, output: 40, inputs: [:]) } }
         let graph = document.currentScene.graph
-        let value = try #require(graph.nodes.first { $0.value != nil }), filter = try #require(graph.nodes.first { $0.isFilter })
-        #expect(filter.stages[0].valueInputs == ["strength": value.id])
+        let value = try #require(graph.nodes.first { $0.value != nil }), filter = try #require(graph.nodes.first { $0.isEffect })
+        #expect(filter.effect?.valueInputs == ["strength": value.id])
         #expect(value.x < filter.x)
         #expect(Set(graph.nodes.map { "\($0.x),\($0.y)" }).count == graph.nodes.count)
     }

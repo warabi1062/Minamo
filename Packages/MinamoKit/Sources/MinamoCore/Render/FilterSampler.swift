@@ -98,7 +98,8 @@ private struct SampleScene {
     private let characterItem: SceneItem
     private let shapeItem: SceneItem
     /// 前の絵を使うフィルターのために、毎回同じ ID にする
-    private let filterNodeID = UUID()
+    private let stackID = UUID()
+    private let effectID = UUID()
 
     init?() {
         guard let folder = Bundle.module.url(forResource: "Samples", withExtension: nil) else { return nil }
@@ -136,31 +137,32 @@ private struct SampleScene {
             graph.connect(backgroundItem.id, to: InputSocket(node: merge, index: 1))
             guard let filter, let instance else { return }
 
-            graph.add(Node(id: filterNodeID, kind: .filter([FilterStage(id: filterNodeID, filterID: instance.id)]), x: 0, y: 0))
+            graph.add(Node(id: effectID, kind: .effect(Effect(filterID: instance.id)), x: 0, y: 0))
+            graph.add(Node(id: stackID, kind: .stack([effectID]), x: 0, y: 0))
             if filter.definition.drawsBehind, filter.definition.padding == .pixels(0) {
                 // 後ろ全体に描くフィルターは、背景を入れる前の、画面いっぱいの絵にかける
                 let front = Node(kind: .merge, x: 0, y: 0)
                 graph.add(front)
                 graph.disconnect(InputSocket(node: merge, index: 0))
                 graph.connect(item.id, to: InputSocket(node: front.id, index: 0))
-                graph.connect(front.id, to: InputSocket(node: filterNodeID, index: 0))
-                graph.connect(filterNodeID, to: InputSocket(node: merge, index: 0))
+                graph.connect(front.id, to: InputSocket(node: stackID, index: 0))
+                graph.connect(stackID, to: InputSocket(node: merge, index: 0))
                 return
             }
             // 外側にも描くフィルターは、切り抜かれた絵にかけないと効果が見えない
             if filter.definition.paddingPixels(values: instance.values) > 0 {
-                graph.connect(item.id, to: InputSocket(node: filterNodeID, index: 0))
+                graph.connect(item.id, to: InputSocket(node: stackID, index: 0))
                 graph.disconnect(InputSocket(node: merge, index: 0))
-                graph.connect(filterNodeID, to: InputSocket(node: merge, index: 0))
+                graph.connect(stackID, to: InputSocket(node: merge, index: 0))
             } else {
-                graph.connect(merge, to: InputSocket(node: filterNodeID, index: 0))
-                graph.connect(filterNodeID, to: InputSocket(node: output, index: 0))
+                graph.connect(merge, to: InputSocket(node: stackID, index: 0))
+                graph.connect(stackID, to: InputSocket(node: output, index: 0))
             }
             guard usesShape else { return }
             var mask = shapeItem
             mask.placement = Placement(x: 170 + sway * 60, y: 30)
             graph.add(Node(item: mask, x: 0, y: 0))
-            for index in filter.definition.inputs.indices { graph.connect(mask.id, to: InputSocket(node: filterNodeID, stage: filterNodeID, input: index)) }
+            for index in filter.definition.inputs.indices { graph.connect(mask.id, to: InputSocket(node: effectID, index: index)) }
         }
         return document
     }
