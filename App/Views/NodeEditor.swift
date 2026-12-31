@@ -286,7 +286,10 @@ private struct NodeView: View {
                 .foregroundStyle(.orange).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
         case .setting(let setting): settingBar(setting)
-        case .toggle: switchBar
+        case .toggle:
+            let isOn = studio.document.currentScene.graph.isOn(node, cycles: studio.cycles)
+            switchBar(isOn ? "オン" : "オフ", isOn: isOn, isLinked: node.switchInput != nil)
+        case .original: switchBar("元の絵も重ねる", isOn: node.overlaysOriginal)
         case .parameter(let parameter): parameterBar(parameter)
         case .value(let text): valueBar("", text, ratio: 0)
         case .range(let label, let minimum, let maximum):
@@ -368,11 +371,9 @@ private struct NodeView: View {
     }
 
     /// 周期をつないだスイッチは、ここでは変えられないので、枠をなくして今の様子だけを見せる。
-    private var switchBar: some View {
-        let isOn = studio.document.currentScene.graph.isOn(node, cycles: studio.cycles)
-        let isLinked = node.switchInput != nil
-        return HStack(spacing: 5 * zoom) {
-            Text(isOn ? "オン" : "オフ")
+    private func switchBar(_ label: String, isOn: Bool, isLinked: Bool = false) -> some View {
+        HStack(spacing: 5 * zoom) {
+            Text(label).lineLimit(1)
             Spacer(minLength: 0)
             Capsule().fill(isOn ? Color.accentColor : .primary.opacity(0.25))
                 .frame(width: 26 * zoom, height: 14 * zoom)
