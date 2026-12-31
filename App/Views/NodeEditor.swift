@@ -42,7 +42,7 @@ struct NodeEditor: View {
                     entry?.action()
                 }
             }
-                .help("ソースは、いちばん手前に重ねます。フィルターは、選択中のノードの後（なければ最終出力の直前）に挟みます")
+                .help("ソースは、いちばん手前に重ねます。フィルターは、選択中のノードの後（なければ最終出力の直前）の「エフェクト合成」に加えます")
             Spacer()
             IconButton("plus.square.on.square", "複製（⇧D）") { studio.duplicateSelectedNodes(linked: false) }
                 .disabled(studio.selectedNodeIDs.isEmpty)
@@ -76,7 +76,7 @@ struct NodeEditor: View {
             + studio.sourcesInOtherScenes.map { source in entry(.source(source)) { studio.addSource(.existing(source.id)) } }
             + studio.filterEntries.map { filter in entry(.filter(filter)) { studio.insertNode(.filter(file: filter.id)) } }
             + [
-                entry(.merge) { studio.insertNode(.merge) },
+                entry(.stack) { studio.insertNode(.stack) }, entry(.merge) { studio.insertNode(.merge) },
                 entry(.value) { studio.addValue() }, entry(.cycle) { studio.addCycle() }, entry(.switchCycle) { studio.addSwitchCycle() },
                 AddEntry(file("新しく作る…", "doc.badge.plus", "ひな形のファイルを作って、編集するアプリで開く")) { studio.createFilter() },
                 entry(file("取り込む…", "square.and.arrow.down", "もらったフィルターのファイルを選んで、使えるようにする")) { studio.chooseFilterFiles() },
@@ -103,10 +103,7 @@ struct NodeEditor: View {
             ForEach(layouts, id: \.node.id) { layout in
                 let origin = state.toView(layout.frame.origin)
                 NodeView(studio: studio, layout: layout, zoom: state.zoom, isUsed: used.contains(layout.node.id),
-                         movingInput: state.movingInput.flatMap { $0.node == layout.node.id ? $0.port : nil },
-                         movingStage: state.movingStage)
-                    // 積む先が見えるように、重ねようとしているノードを透かす
-                    .opacity(state.stackTarget.map { $0.node != layout.node.id } == true && studio.selectedNodeIDs.contains(layout.node.id) ? 0.45 : 1)
+                         movingInput: state.movingInput.flatMap { $0.node == layout.node.id ? $0.port : nil })
                     .offset(x: origin.x, y: origin.y)
             }
             Canvas { context, _ in drawOverlay(context, layouts) }.allowsHitTesting(false)
@@ -170,12 +167,6 @@ struct NodeEditor: View {
             }
             if let curve { context.stroke(curve.path, with: .color(.accentColor), lineWidth: 2.5) }
         }
-        if let target = state.stackTarget, let layout = layouts.first(where: { $0.node.id == target.node }),
-           layout.stageEdges.indices.contains(target.index) {
-            let start = state.toView(CGPoint(x: layout.frame.minX, y: layout.stageEdges[target.index]))
-            let line = CGRect(x: start.x, y: start.y - 2, width: NodeLayout.width * state.zoom, height: 4)
-            context.fill(Path(roundedRect: line, cornerRadius: 2), with: .color(.accentColor))
-        }
         if let box = state.selectionBox {
             let path = Path(state.toView(box))
             context.fill(path, with: .color(.accentColor.opacity(0.12)))
@@ -215,7 +206,6 @@ private struct NodeView: View {
     let zoom: CGFloat
     let isUsed: Bool
     let movingInput: InputSocket.Port?
-    let movingStage: UUID?
 
     private var node: Node { layout.node }
     private var isSelected: Bool { studio.selectedNodeIDs.contains(node.id) }
@@ -247,11 +237,20 @@ private struct NodeView: View {
 
     private var header: some View {
         HStack(spacing: 5 * zoom) {
-            Image(systemName: symbol)
+            if let effect = node.effect {
+                Image(systemName: effect.isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9 * zoom, weight: .bold)).frame(width: 11 * zoom)
+            } else {
+                Image(systemName: symbol)
+            }
             Text(studio.title(of: node)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
             if let item = node.item {
                 Image(systemName: item.isLocked ? "lock.fill" : "lock.open").opacity(item.isLocked ? 1 : 0.5)
+            }
+            if layout.sharedFrame != nil, let effect = node.effect {
+                Label("\(studio.document.users(ofFilter: effect.filterID))", systemImage: "link")
+                    .labelStyle(.titleAndIcon).font(.system(size: 9 * zoom)).opacity(0.8)
             }
         }
         .foregroundStyle(.white)
@@ -263,7 +262,8 @@ private struct NodeView: View {
     private var symbol: String {
         switch node.kind {
         case .source(let item): studio.document.source(item.sourceID)?.kind.symbolName ?? "photo"
-        case .filter: "camera.filters"
+        case .effect: "camera.filters"
+        case .stack: AddEntry.Content.stack.symbol
         case .merge: "square.3.layers.3d"
         case .output: "video"
         case .value: "number"
@@ -275,8 +275,8 @@ private struct NodeView: View {
     private var color: Color {
         switch node.kind {
         case .source: Color(red: 0.16, green: 0.45, blue: 0.42)
-        case .filter: Color(red: 0.36, green: 0.31, blue: 0.58)
-        case .merge: Color(red: 0.27, green: 0.38, blue: 0.55)
+        case .effect: Color(red: 0.36, green: 0.31, blue: 0.58)
+        case .stack, .merge: Color(red: 0.27, green: 0.38, blue: 0.55)
         case .output: Color(red: 0.55, green: 0.25, blue: 0.27)
         case .value, .cycle, .switchCycle: Color(white: 0.38)
         }
@@ -295,16 +295,15 @@ private struct NodeView: View {
         case .toggle:
             let isOn = studio.document.currentScene.graph.isOn(node, cycles: studio.cycles)
             switchBar(isOn ? "オン" : "オフ", isOn: isOn, isLinked: node.switchInput != nil)
-        case .stage(let stage): stageHeader(stage)
-        case .extra(let stage, _, let label):
-            Text(label).lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 17 * zoom)
-                .opacity(stage.isSwitchedOn ? 1 : 0.5)
-        case .original(let stage): switchBar("元の絵も重ねる", isOn: stage.overlaysOriginal).opacity(stage.isSwitchedOn ? 1 : 0.5)
-        case .parameter(let stage, let parameter): parameterBar(parameter, of: stage).opacity(stage.isSwitchedOn ? 1 : 0.5)
-        case .addStage:
+        case .original: switchBar("元の絵も重ねる", isOn: node.effect?.overlaysOriginal ?? true)
+        case .parameter(let parameter): parameterBar(parameter)
+        case .effect(let index, let label):
+            let graph = studio.document.currentScene.graph
+            let isOff = graph[node.effects[index]].map { $0.switchInput == nil && !$0.isSwitchedOn } ?? false
+            entryRow(label, isMovable: node.effects.count > 1, isMoving: movingInput == .effect(index)).opacity(isOff ? 0.5 : 1)
+        case .addEffect:
             Label("エフェクトを追加", systemImage: "plus").foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
         case .value(let text): valueBar("", text, ratio: 0)
         case .range(let label, let minimum, let maximum):
             HStack(spacing: 0) {
@@ -321,16 +320,20 @@ private struct NodeView: View {
                 .background(.primary.opacity(0.14)).clipShape(.rect(cornerRadius: 4 * zoom))
                 .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
         case .input(let index, let label):
-            HStack(spacing: 4 * zoom) {
-                Text(label).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                if node.kind == .merge, node.inputs.count > 1, node.inputs.indices.contains(index) {
-                    Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 12 * zoom).frame(maxHeight: .infinity)
-            .background(Color.accentColor.opacity(movingInput == .image(index) ? 0.25 : 0))
+            entryRow(label, isMovable: node.kind == .merge && node.inputs.count > 1 && node.inputs.indices.contains(index),
+                     isMoving: movingInput == .image(index))
         }
+    }
+
+    /// 入口の名前。上下に動かして順を変えられるものには、右端に印を付ける
+    private func entryRow(_ label: String, isMovable: Bool, isMoving: Bool) -> some View {
+        HStack(spacing: 4 * zoom) {
+            Text(label).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if isMovable { Image(systemName: "line.3.horizontal").foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal, 12 * zoom).frame(maxHeight: .infinity)
+        .background(Color.accentColor.opacity(isMoving ? 0.25 : 0))
     }
 
     @ViewBuilder private func settingBar(_ setting: NodeLayout.SourceSetting) -> some View {
@@ -404,35 +407,15 @@ private struct NodeView: View {
             .overlay(alignment: isOn ? .trailing : .leading) { Circle().fill(.white).padding(2 * zoom) }
     }
 
-    /// 積んだエフェクトの見出し。押せる場所は `NodeLayout.stageFrames` と合わせる。
-    private func stageHeader(_ stage: FilterStage) -> some View {
-        let users = studio.document.users(ofFilter: stage.filterID)
-        return HStack(spacing: 0) {
-            Image(systemName: stage.isExpanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 8 * zoom, weight: .bold)).foregroundStyle(.secondary).frame(width: 14 * zoom)
-            Text(studio.filterTitle(stage.filterID)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
-                .opacity(stage.isSwitchedOn ? 1 : 0.5)
-            Spacer(minLength: 0)
-            if users > 1 {
-                Label("\(users)", systemImage: "link").labelStyle(.titleAndIcon).font(.system(size: 9 * zoom))
-                    .foregroundStyle(.secondary).frame(width: NodeLayout.sharedWidth * zoom)
-            }
-            switchMark(isOn: stage.isSwitchedOn).padding(.trailing, 7 * zoom)
-                .frame(width: NodeLayout.stageSwitchWidth * zoom, alignment: .trailing)
-        }
-        .padding(.horizontal, 10 * zoom)
-        .frame(maxHeight: .infinity)
-        .background(movingStage == stage.id ? Color.accentColor.opacity(0.25) : color.opacity(0.22))
-        .overlay(alignment: .top) { Color(nsColor: Theme.nodeBorder).frame(height: 1) }
-    }
-
     /// 「値」や「周期」をつないだ設定は、ここでは変えられないので、枠をなくして数だけを見せる。
-    @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter, of stage: FilterStage) -> some View {
+    @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter) -> some View {
         let graph = studio.document.currentScene.graph
-        let filter = studio.document.filter(stage.filterID)
-        let value = parameter.value(in: filter.map { graph.values(of: $0, at: stage, cycles: studio.cycles) } ?? [:])
+        let values = node.effect.flatMap { effect in
+            studio.document.filter(effect.filterID).map { graph.values(of: $0, at: effect, cycles: studio.cycles) }
+        }
+        let value = parameter.value(in: values ?? [:])
         let text = value.formatted(parameter.format)
-        if stage.valueInputs[parameter.name] != nil {
+        if node.effect?.valueInputs[parameter.name] != nil {
             HStack(spacing: 4 * zoom) {
                 Text(parameter.label).lineLimit(1)
                 Spacer(minLength: 0)
@@ -473,11 +456,12 @@ private struct NodeView: View {
         }
     }
 
-    /// 同じ色の●どうしをつなげる。色は Blender に合わせ、映像は黄色、数は灰色、オン・オフは桃色
+    /// 同じ色の●どうしをつなげる。色は Blender に合わせ、映像は黄色、エフェクトは紫、数は灰色、オン・オフは桃色
     private func dot(_ point: CGPoint, _ signal: Signal, isFilled: Bool) -> some View {
         let size = 11 * zoom
         let color: Color = switch signal {
         case .image: .yellow
+        case .effect: Color(red: 0.66, green: 0.52, blue: 1)
         case .number: Color(white: 0.6)
         case .toggle: Color(red: 0.9, green: 0.5, blue: 0.75)
         }
@@ -494,8 +478,8 @@ private struct NodeHelp: View {
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
         ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」や「数値の周期」をつないで変える"), ("オン・オフの桃色の●", "「オン・オフの周期」をつないで切り替える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
-        ("エフェクトの見出しをクリック", "設定を開く・閉じる"), ("エフェクトの見出しを上下にドラッグ", "かける順を変える（上から順）"),
-        ("エフェクトを外へドラッグ", "別のノードに分ける"), ("フィルターを別のフィルターへドラッグ", "1つのノードにまとめる"),
+        ("エフェクトの紫の●", "「エフェクト合成」につなぐと、映像にかかる"), ("エフェクトを映像の線の上へ", "「エフェクト合成」を作ってかける"),
+        ("エフェクト合成の行を上下にドラッグ", "かける順を変える（上から順）"), ("エフェクトの見出しの矢印・H", "設定を開く・閉じる"),
         ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),
         ("M", "オン・オフ"), ("X・Delete", "削除"), ("⌥⌘L", "ノードを整列"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),

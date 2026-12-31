@@ -56,12 +56,15 @@ struct AddEntry: Identifiable {
         static let color = Content(title: "単色", section: .source, symbol: "paintpalette", keyword: "color", about: "1色で塗りつぶす。背景に使う")
         static let merge = Content(
             title: "レイヤー合成", section: .merge, symbol: "square.3.layers.3d", keyword: "merge",
-            about: "いくつかの映像を1枚に重ねる。まとめて1つのフィルターをかけたいときに使う")
+            about: "いくつかの映像を1枚に重ねる。まとめてエフェクトをかけたいときに使う")
+        static let stack = Content(
+            title: "エフェクト合成", section: .merge, symbol: "wand.and.stars", keyword: "effect stack",
+            about: "1つの映像に、つないだエフェクトを上から順にかける。まとめてオン・オフできる")
         static let value = Content(
             title: "値", section: .value, symbol: "number", keyword: "value number", about: "1つの数で、いくつもの設定をまとめて動かす")
         static let cycle = Content(
             title: "数値の周期", section: .value, symbol: "metronome", keyword: "cycle timer random",
-            about: "決めた間隔ごとに、値をランダムに選び直す。フィルターの設定につなぐ")
+            about: "決めた間隔ごとに、値をランダムに選び直す。エフェクトの設定につなぐ")
         static let switchCycle = Content(
             title: "オン・オフの周期", section: .value, symbol: "switch.2", keyword: "cycle timer random switch toggle",
             about: "決めた間隔ごとに、少しの間だけオンにする。ノードのスイッチにつなぐ")
