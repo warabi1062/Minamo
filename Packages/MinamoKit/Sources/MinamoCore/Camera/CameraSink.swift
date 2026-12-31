@@ -38,11 +38,11 @@ public final class CameraSink: @unchecked Sendable {
         set { lock.withLock { enabled = newValue } }
     }
 
-    public func send(_ buffer: CVPixelBuffer) {
+    public func send(_ buffer: CVPixelBuffer, format: OutputFormat) {
         queue.async { [self] in
             guard isEnabled else { return disconnect() }
             checkConnection()
-            enqueue(buffer)
+            enqueue(buffer, duration: format.frameDuration)
         }
     }
 
@@ -107,22 +107,22 @@ public final class CameraSink: @unchecked Sendable {
 
     // MARK: 送信
 
-    private func enqueue(_ buffer: CVPixelBuffer) {
+    private func enqueue(_ buffer: CVPixelBuffer, duration: CMTime) {
         // 拡張が受け取りきれていないときは、遅れをためずに捨てる
         guard let bufferQueue, CMSimpleQueueGetCount(bufferQueue) < CMSimpleQueueGetCapacity(bufferQueue),
-              let sample = makeSample(buffer) else { return }
+              let sample = makeSample(buffer, duration: duration) else { return }
         let reference = Unmanaged.passRetained(sample)
         if CMSimpleQueueEnqueue(bufferQueue, element: reference.toOpaque()) != noErr { reference.release() }
     }
 
-    private func makeSample(_ buffer: CVPixelBuffer) -> CMSampleBuffer? {
+    private func makeSample(_ buffer: CVPixelBuffer, duration: CMTime) -> CMSampleBuffer? {
         if format.map({ !CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: buffer) }) ?? true {
             CMVideoFormatDescriptionCreateForImageBuffer(
                 allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
         }
         guard let format else { return nil }
         var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: CMTimeScale(OutputFormat.framesPerSecond)),
+            duration: duration,
             presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         CMSampleBufferCreateReadyWithImageBuffer(

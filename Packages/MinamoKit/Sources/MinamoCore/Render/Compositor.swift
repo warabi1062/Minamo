@@ -79,8 +79,10 @@ final class Compositor {
         var status: SourceStatus
     }
 
+    /// `canvas` の大きさで重ね終えてから、`output` の大きさに合わせる。出力を小さくしても、配置やフィルターの見た目は変わらない。
     func render(
-        _ document: Document, cycles: [UUID: CycleReading] = [:], time: Double, into output: MTLTexture, commands: MTLCommandBuffer
+        _ document: Document, cycles: [UUID: CycleReading] = [:], time: Double, canvas: CGSize,
+        into output: MTLTexture, commands: MTLCommandBuffer
     ) -> [UUID: SourceInfo] {
         defer {
             // 次のフレームで読む絵に、上書きしないようにする
@@ -105,7 +107,7 @@ final class Compositor {
         var frame = Frame(
             graph: document.currentScene.graph, sources: sources,
             filters: Dictionary(document.filters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), cycles: cycles,
-            size: (output.width, output.height), time: time, commands: commands)
+            size: (Int(canvas.width), Int(canvas.height)), time: time, commands: commands)
         let layer = frame.graph.output?.mainInput.flatMap { draw($0, in: &frame) }
         let final = layer.flatMap { $0.isCanvas ? $0 : merge([$0], in: frame) } ?? merge([], in: frame)
         if let final { encode(outputPipeline, into: output, textures: [final.texture], commands: commands) }
@@ -167,7 +169,7 @@ final class Compositor {
         /// フィルターが広げた余白のぶん、元の左上からずれた量
         var origin = CGPoint.zero
         var placement = Placement()
-        /// 重ね終わった、出力と同じ大きさの絵
+        /// 重ね終わった、`canvas` と同じ大きさの絵
         var isCanvas = false
 
         /// 出力の上で占める場所

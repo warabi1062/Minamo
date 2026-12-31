@@ -69,7 +69,8 @@ enum ShaderSource {
 
     // 仮想カメラに渡す形（sRGB・不透明）にする
     fragment float4 minamo_output(MinamoVertex in [[stage_in]], texture2d<float> texture [[texture(0)]]) {
-        float4 c = texture.read(uint2(in.position.xy));
+        constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+        float4 c = texture.sample(smooth, in.uv);
         return float4(minamo_encode(c.rgb), 1.0);
     }
 

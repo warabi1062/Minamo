@@ -219,7 +219,7 @@ public struct Crop: Codable, Equatable, Sendable {
     }
 }
 
-/// 出力（1920×1080、左上原点）の上での位置と拡大率。
+/// 画面（1920×1080、左上原点）の上での位置と拡大率。
 public struct Placement: Codable, Equatable, Sendable {
     public var x: Double
     public var y: Double

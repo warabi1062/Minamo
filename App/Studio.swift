@@ -78,7 +78,7 @@ final class Studio {
             Task { @MainActor in self?.filterEntries = entries }
         }
         let sink = sink
-        engine.start { sink.send($0) }
+        engine.start { sink.send($0, format: $1) }
         cameraExtension.refresh()
         undoManager.levelsOfUndo = 100
 

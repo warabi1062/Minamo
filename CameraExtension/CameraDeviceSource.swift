@@ -14,12 +14,13 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     private let log = Logger(subsystem: CameraIdentity.extensionBundleID, category: "camera")
     private let queue = DispatchQueue(label: "minamo.camera", qos: .userInteractive)
-    private let format: CMIOExtensionStreamFormat
-    private var output: OutputStreamSource!
+    private let name: String
     private var input: InputStreamSource!
-    private let standby: StandbyFrame?
 
     // ここから下は queue からだけ触る
+    private var format = CameraDeviceSource.savedFormat
+    private var output: OutputStreamSource!
+    private var standby: StandbyFrame?
     private var viewers = 0
     private var timer: DispatchSourceTimer?
     private var lastInput: TimeInterval = -.infinity
@@ -27,21 +28,14 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     private var inputGeneration = 0
 
     init(name: String) {
-        var description: CMFormatDescription?
-        CMVideoFormatDescriptionCreate(
-            allocator: nil, codecType: kCVPixelFormatType_32BGRA,
-            width: Int32(OutputFormat.width), height: Int32(OutputFormat.height),
-            extensions: nil, formatDescriptionOut: &description)
-        let duration = CMTime(value: 1, timescale: CMTimeScale(OutputFormat.framesPerSecond))
-        format = CMIOExtensionStreamFormat(
-            formatDescription: description!, maxFrameDuration: duration, minFrameDuration: duration, validFrameDurations: nil)
-        standby = StandbyFrame(name: name)
+        self.name = name
+        standby = StandbyFrame(name: name, format: format)
         super.init()
 
         device = CMIOExtensionDevice(
             localizedName: name, deviceID: CameraIdentity.deviceID, legacyDeviceID: nil, source: self)
-        output = OutputStreamSource(name: "\(name) 映像", format: format, camera: self)
-        input = InputStreamSource(name: "\(name) 入力", format: format, camera: self)
+        output = makeOutput()
+        input = InputStreamSource(name: "\(name) 入力", camera: self)
         do {
             try device.addStream(output.stream)
             try device.addStream(input.stream)
@@ -61,27 +55,74 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     func setDeviceProperties(_ deviceProperties: CMIOExtensionDeviceProperties) throws {}
 
+    // MARK: 形式
+
+    private static let formatKey = "format"
+
+    /// 最後に届いた映像の形式。アプリが動いていない間も、選んだ大きさのまま待機画像を出す
+    private static var savedFormat: OutputFormat {
+        guard let data = UserDefaults.standard.data(forKey: formatKey),
+              let format = try? JSONDecoder().decode(OutputFormat.self, from: data), format.isValid else { return .standard }
+        return format
+    }
+
+    private func makeOutput() -> OutputStreamSource { OutputStreamSource(name: "\(name) 映像", format: format, camera: self) }
+
+    /// 届いた映像の大きさやコマ数が変わったら、それに合わせる。
+    private func change(to new: OutputFormat) {
+        format = new
+        standby = StandbyFrame(name: name, format: new)
+        if let timer { schedule(timer) }
+        UserDefaults.standard.set(try? JSONEncoder().encode(new), forKey: Self.formatKey)
+        log.info("映像の形式を \(new.width)×\(new.height)・\(new.framesPerSecond)fps に変えました")
+        updateOutput()
+    }
+
+    /// 会議アプリ側のストリームを、今の形式で作り直す。
+    ///
+    /// 見ているアプリがある間に作り直すと、そのアプリの映像が止まる。その間は今のストリームのまま新しい形式の映像を流し、見終わるのを待つ。
+    private func updateOutput() {
+        guard viewers == 0, output.format != format else { return }
+        let previous = output!
+        output = makeOutput()
+        do {
+            try device.removeStream(previous.stream)
+            try device.addStream(output.stream)
+            log.info("会議アプリ側のストリームを作り直しました")
+        } catch {
+            log.error("会議アプリ側のストリームを作り直せません: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: 会議アプリ側
 
-    func startOutput() {
+    func startOutput(_ source: OutputStreamSource) {
         queue.async { [self] in
+            guard source === output else { return }
             viewers += 1
             guard timer == nil else { return }
             let timer = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
-            timer.schedule(deadline: .now(), repeating: 1.0 / Double(OutputFormat.framesPerSecond))
+            schedule(timer)
             timer.setEventHandler { [weak self] in self?.sendStandbyIfNeeded() }
             timer.resume()
             self.timer = timer
         }
     }
 
-    func stopOutput() {
+    func stopOutput(_ source: OutputStreamSource) {
         queue.async { [self] in
+            // 作り直す前のストリームは、もう数えていない
+            guard source === output else { return }
             viewers = max(viewers - 1, 0)
             guard viewers == 0 else { return }
             timer?.cancel()
             timer = nil
+            updateOutput()
         }
+    }
+
+    private func schedule(_ timer: DispatchSourceTimer) {
+        timer.schedule(deadline: .now(), repeating: format.frameDuration.seconds)
     }
 
     private func sendStandbyIfNeeded() {
@@ -133,6 +174,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
                 let now = CMClockGetTime(CMClockGetHostTimeClock())
                 self.input.stream.notifyScheduledOutputChanged(CMIOExtensionScheduledOutput(
                     sequenceNumber: sequence, hostTimeInNanoseconds: UInt64(now.seconds * Double(NSEC_PER_SEC))))
+                if let format = OutputFormat(of: sample), format != self.format { self.change(to: format) }
                 if self.viewers > 0 { self.send(sample) }
                 self.consume(generation: generation)
             }
