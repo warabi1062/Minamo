@@ -94,6 +94,8 @@ if $INSTALL; then
   while pgrep -x Minamo > /dev/null; do sleep 0.2; done
   rm -rf "$INSTALLED"
   ditto "$APP" "$INSTALLED"
+  # ditto は元の更新日時を引き継ぐ。新しくしないと、Finder などに古いアイコンが残ることがある
+  touch "$INSTALLED"
   open "$INSTALLED"
 fi
 step "できました: $($INSTALL && echo "$INSTALLED" || echo "$APP")"
