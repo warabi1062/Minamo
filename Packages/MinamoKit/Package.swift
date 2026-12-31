@@ -25,7 +25,7 @@ let package = Package(
         .target(
             name: "MinamoCore",
             dependencies: ["MinamoShared", "Syphon"],
-            resources: [.copy("Resources/Filters")],
+            resources: [.copy("Resources/Filters"), .copy("Resources/Samples")],
             swiftSettings: [.enableUpcomingFeature("BareSlashRegexLiterals")]
         ),
         .testTarget(name: "MinamoCoreTests", dependencies: ["MinamoCore"],

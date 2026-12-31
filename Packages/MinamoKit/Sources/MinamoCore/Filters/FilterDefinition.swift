@@ -52,6 +52,10 @@ public struct FilterDefinition: Equatable, Sendable {
 
     /// 画面に出す名前。書かれていなければ nil
     public var name: String?
+    /// 何をするフィルターかの短い説明。書かれていなければ nil
+    public var about: String?
+    /// 追加の一覧に出す見本で、初期値の代わりに使う値
+    public var sampleValues: [String: Double] = [:]
     public var parameters: [Parameter] = []
     public var inputs: [Input] = []
     public var padding: Padding = .pixels(0)
@@ -78,7 +82,7 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public static func parse(_ text: String) throws -> FilterDefinition {
         var definition = FilterDefinition()
-        var paddingLine = 0, previousInputLine = 0
+        var paddingLine = 0, previousInputLine = 0, sampleLines: [String: Int] = [:]
         for (index, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = index + 1
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,6 +97,20 @@ public struct FilterDefinition: Equatable, Sendable {
                     throw ParseError(line: line, message: "@name が2回書かれています")
                 }
                 definition.name = String(match.1)
+            } else if let rest = directive("@about", in: body) {
+                guard let match = rest.wholeMatch(of: /"([^"]*\S[^"]*)"/) else {
+                    throw ParseError(line: line, message: #"@about は「@about "説明"」の形で書いてください"#)
+                }
+                guard definition.about == nil else {
+                    throw ParseError(line: line, message: "@about が2回書かれています")
+                }
+                definition.about = String(match.1)
+            } else if let rest = directive("@sample", in: body) {
+                guard let match = rest.wholeMatch(of: /(\S+)\s+(\S+)/), let value = Double(match.2), value.isFinite else {
+                    throw ParseError(line: line, message: "@sample は「@sample 名前 値」の形で書いてください")
+                }
+                definition.sampleValues[String(match.1)] = value
+                sampleLines[String(match.1)] = line
             } else if let rest = directive("@param", in: body) {
                 let parameter = try parseParameter(rest, line: line)
                 if definition.parameters.contains(where: { $0.name == parameter.name }) {
@@ -126,6 +144,9 @@ public struct FilterDefinition: Equatable, Sendable {
         if case .parameter(let name) = definition.padding,
            !definition.parameters.contains(where: { $0.name == name }) {
             throw ParseError(line: paddingLine, message: "@padding の \(name) に当たる @param がありません")
+        }
+        for (name, line) in sampleLines.sorted(by: { $0.value < $1.value }) where !definition.parameters.contains(where: { $0.name == name }) {
+            throw ParseError(line: line, message: "@sample の \(name) に当たる @param がありません")
         }
         // この名前の入力を使っている今までのフィルターは、@previous を書かない限りそのまま動く
         if definition.usesPrevious, previousInputLine > 0 {

@@ -226,7 +226,9 @@ public final class FilterLibrary: @unchecked Sendable {
     }
 
     static let template = """
-    // 保存すると、すぐ映像に反映されます。
+    // @about "色を反転する"
+    //
+    // 保存すると、すぐ映像に反映されます。@about の説明は、追加の一覧に出ます。
 
     // @param strength "強さ" 0.0 1.0 0.5
 

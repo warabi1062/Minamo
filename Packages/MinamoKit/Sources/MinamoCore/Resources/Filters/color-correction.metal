@@ -1,4 +1,5 @@
 // @name "色調補正"
+// @about "明るさ・コントラスト・彩度・色温度を整える"
 //
 // 明るさ・コントラスト・彩度・色温度を整える。いちばん簡単な形の見本でもある。
 //
@@ -16,6 +17,9 @@
 // @param contrast    "コントラスト"  0.0 2.0 1.0
 // @param saturation  "彩度"          0.0 2.0 1.0
 // @param temperature "色温度"       -1.0 1.0 0.0
+// @sample contrast 1.25
+// @sample saturation 1.5
+// @sample temperature 0.5
 
 float4 filter(float2 uv, Input in) {
     float4 c = in.source(uv);

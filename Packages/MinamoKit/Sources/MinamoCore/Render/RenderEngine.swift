@@ -27,8 +27,7 @@ public final class RenderEngine: @unchecked Sendable {
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let compositor: Compositor
-    private let pixelBuffers: CVPixelBufferPool
-    private let textureCache: CVMetalTextureCache
+    private let frames: FramePool
     private let queue = DispatchQueue(label: "minamo.render", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private let startTime = ProcessInfo.processInfo.systemUptime
@@ -44,17 +43,17 @@ public final class RenderEngine: @unchecked Sendable {
 
     public init(userFilterFolder: URL = FilterLibrary.standardUserFolder) throws {
         guard let device = MTLCreateSystemDefaultDevice(), let commandQueue = device.makeCommandQueue(),
-              let pool = Self.makePool() else { throw SetupError.unavailable }
-        var cache: CVMetalTextureCache?
-        CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
-        guard let cache else { throw SetupError.unavailable }
+              let frames = FramePool(device: device, width: OutputFormat.width, height: OutputFormat.height)
+        else { throw SetupError.unavailable }
         self.device = device
         self.commandQueue = commandQueue
-        pixelBuffers = pool
-        textureCache = cache
+        self.frames = frames
         filters = FilterLibrary(device: device, userFolder: userFilterFolder)
         compositor = try Compositor(device: device, filters: filters)
     }
+
+    /// フィルターの見本を描くもの。映像の出力とは別に動く
+    public func makeSampler() throws -> FilterSampler { try FilterSampler(device: device, filters: filters) }
 
     public func setDocument(_ document: Document) { lock.withLock { self.document = document } }
     public func setShowsTestPattern(_ shows: Bool) { lock.withLock { showsTestPattern = shows } }
@@ -110,42 +109,15 @@ public final class RenderEngine: @unchecked Sendable {
             return (self.document, self.showsTestPattern, firedCycles)
         }
         let cycles = clock.advance(document, to: time, firing: fired)
-        var created: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, pixelBuffers, &created)
-        guard let buffer = created, let commands = commandQueue.makeCommandBuffer() else { return nil }
-        Self.tagColorSpace(buffer)
-
-        var wrapped: CVMetalTexture?
-        CVMetalTextureCacheCreateTextureFromImage(
-            nil, textureCache, buffer, nil, .bgra8Unorm, OutputFormat.width, OutputFormat.height, 0, &wrapped)
-        guard let wrapped, let output = CVMetalTextureGetTexture(wrapped) else { return nil }
+        guard let frame = frames.next(), let commands = commandQueue.makeCommandBuffer() else { return nil }
 
         // テスト映像の間も、ソースの状態は更新し続ける
         let infos = compositor.render(
-            document, cycles: cycles, time: time, into: output, commands: commands)
-        if showsTestPattern { compositor.renderTestPattern(time: time, into: output, commands: commands) }
+            document, cycles: cycles, time: time, into: frame.texture, commands: commands)
+        if showsTestPattern { compositor.renderTestPattern(time: time, into: frame.texture, commands: commands) }
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed else { return nil }
-        return (buffer, infos, cycles)
-    }
-
-    private static func makePool() -> CVPixelBufferPool? {
-        let attributes: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey: OutputFormat.width,
-            kCVPixelBufferHeightKey: OutputFormat.height,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
-            kCVPixelBufferMetalCompatibilityKey: true,
-        ]
-        var pool: CVPixelBufferPool?
-        CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
-        return pool
-    }
-
-    private static func tagColorSpace(_ buffer: CVPixelBuffer) {
-        CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, .shouldPropagate)
-        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        return (frame.buffer, infos, cycles)
     }
 }
