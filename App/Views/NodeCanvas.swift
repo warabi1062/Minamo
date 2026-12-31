@@ -735,8 +735,11 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
         if node.number == nil {
             menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
-            guard node.kind != .output else { return menu }
             menu.addItem(.separator())
+            guard node.kind != .output else {
+                add("ノードを整列（⌥⌘L）") { [studio] in studio.arrangeNodes() }
+                return menu
+            }
             let isOff = node.item.map { !$0.isVisible } ?? node.isMuted
             add(isOff ? "オンにする（M）" : "オフにする（M）") { [studio] in studio.toggleMute([id]) }
         }
@@ -762,6 +765,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 }
             }
         }
+        menu.addItem(.separator())
+        add("ノードを整列（⌥⌘L）") { [studio] in studio.arrangeNodes() }
         menu.addItem(.separator())
         add("削除（X）") { [studio] in studio.removeSelection() }
         return menu

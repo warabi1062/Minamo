@@ -393,8 +393,12 @@ final class Studio {
         for id in ids { document.updateItem(id) { $0.isVisible.toggle() } }
     }
 
+    /// 整列した回数。変わったら、ノード編集が全体を表示する
+    private(set) var arrangeCount = 0
+
     func arrangeNodes() {
-        document.updateGraph { graph in graph.arrange { NodeLayout($0, studio: self).height } }
+        document.updateGraph { graph in graph.arrange { NodeLayout($0, studio: self).shape } }
+        arrangeCount += 1
     }
 
     // MARK: シーンの操作

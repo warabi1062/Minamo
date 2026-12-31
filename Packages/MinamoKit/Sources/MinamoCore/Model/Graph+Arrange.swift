@@ -1,0 +1,162 @@
+import Foundation
+
+/// 整列に使う、ノードの寸法。どれもノードの上端から測る。
+public struct NodeShape: Sendable {
+    public var height: Double
+    /// 出口の●の高さ
+    public var output: Double
+    /// 入口の●の高さ
+    public var inputs: [InputSocket.Port: Double]
+
+    public init(height: Double, output: Double, inputs: [InputSocket.Port: Double]) {
+        self.height = height
+        self.output = output
+        self.inputs = inputs
+    }
+}
+
+extension Graph {
+    private static let gap: Double = 24
+
+    /// 出力を右端に置き、映像の線ができるだけまっすぐになるように並べる。
+    ///
+    /// ノードと、その入口につながるものをひとまとまりにして、まとまりごと上下にずらす。
+    /// 列ごとに詰めると、離れた枝どうしが押し合って、まっすぐにできる線まで曲がってしまう。
+    public mutating func arrange(shape: (Node) -> NodeShape) {
+        let columns = columns()
+        let shapes = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, shape($0)) })
+        let children = children(columns, shapes)
+
+        func block(_ id: UUID) -> Block {
+            let shape = shapes[id]!
+            var result = Block(id, column: columns.depths[id]!, height: shape.height)
+            let feeds = children[id] ?? []
+            // 最初の映像の線をまっすぐにし、ほかはその上下に、入口の順で並べる
+            let main = feeds.firstIndex { !$0.to.isValue } ?? 0
+            var placed = Block()
+            func place(_ feed: Feed, above: Bool?) {
+                var child = block(feed.from)
+                child.move(by: feed.height - shapes[feed.from]!.output)
+                if let above { child.avoid(placed, above: above, gap: Self.gap) }
+                placed.merge(child)
+            }
+            if !feeds.isEmpty { place(feeds[main], above: nil) }
+            for feed in feeds[..<main].reversed() { place(feed, above: true) }
+            for feed in feeds.dropFirst(main + 1) { place(feed, above: false) }
+            result.merge(placed)
+            return result
+        }
+
+        var all = Block()
+        for root in columns.roots {
+            var next = block(root)
+            // つながっていないものは、全体の下に置く
+            if let bottom = all.bottom, let top = next.top { next.move(by: bottom + Self.gap - top) }
+            all.merge(next)
+        }
+        for (id, y) in all.positions {
+            update(id) {
+                $0.x = -Double(columns.depths[id]!) * Self.columnWidth
+                $0.y = y
+            }
+        }
+    }
+
+    // MARK: 列とつなぎ先
+
+    private struct Columns {
+        /// 出力から数えた列。つなぎ先より必ず大きい
+        var depths: [UUID: Int] = [:]
+        /// 出力に続けて、つながっていないものの行き止まり
+        var roots: [UUID] = []
+        /// 出力につながっているもの
+        var used: Set<UUID> = []
+    }
+
+    private func columns() -> Columns {
+        var result = Columns()
+        func visit(_ id: UUID, _ depth: Int) {
+            guard let node = self[id] else { return }
+            if let known = result.depths[id], known >= depth { return }
+            result.depths[id] = depth
+            node.inputs.forEach { $0.map { visit($0, depth + 1) } }
+            node.valueInputs.values.forEach { visit($0, depth + 1) }
+        }
+        if let output {
+            result.roots.append(output.id)
+            visit(output.id, 0)
+        }
+        result.used = Set(result.depths.keys)
+        let sources = Set(links.map(\.from))
+        for node in nodes where result.depths[node.id] == nil && !sources.contains(node.id) {
+            result.roots.append(node.id)
+            visit(node.id, 1)
+        }
+        return result
+    }
+
+    private struct Feed {
+        var from: UUID
+        var to: InputSocket
+        /// つなぎ先の●の高さ
+        var height: Double
+    }
+
+    /// ノードごとの、入口につながるもの。上の入口から順に並ぶ。
+    ///
+    /// いくつもの入口につながるノードは、そのうちの 1 つだけに入れる。出力につながる先を優先し、その中では近い列を選ぶ。
+    private func children(_ columns: Columns, _ shapes: [UUID: NodeShape]) -> [UUID: [Feed]] {
+        var chosen: [UUID: NodeLink] = [:]
+        func priority(_ link: NodeLink) -> (Int, Int) {
+            (columns.used.contains(link.to.node) ? 1 : 0, columns.depths[link.to.node] ?? 0)
+        }
+        for link in links where chosen[link.from].map({ priority($0) < priority(link) }) ?? true { chosen[link.from] = link }
+
+        var result: [UUID: [Feed]] = [:]
+        for link in links where chosen[link.from] == link {
+            let shape = shapes[link.to.node]!
+            result[link.to.node, default: []].append(
+                Feed(from: link.from, to: link.to, height: shape.inputs[link.to.port] ?? shape.height / 2))
+        }
+        return result.mapValues { feeds in
+            feeds.enumerated().sorted { ($0.element.height, $0.offset) < ($1.element.height, $1.offset) }.map(\.element)
+        }
+    }
+
+    /// いっしょに動かすノードのまとまり。
+    private struct Block {
+        var positions: [UUID: Double] = [:]
+        /// 列ごとの、上端と下端
+        private var extents: [Int: (top: Double, bottom: Double)] = [:]
+
+        init() {}
+
+        init(_ id: UUID, column: Int, height: Double) {
+            positions = [id: 0]
+            extents = [column: (0, height)]
+        }
+
+        var top: Double? { extents.values.map(\.top).min() }
+        var bottom: Double? { extents.values.map(\.bottom).max() }
+
+        mutating func move(by offset: Double) {
+            positions = positions.mapValues { $0 + offset }
+            extents = extents.mapValues { ($0.top + offset, $0.bottom + offset) }
+        }
+
+        /// `other` と重なる列がなくなるまで、上か下にずらす。
+        mutating func avoid(_ other: Block, above: Bool, gap: Double) {
+            var offset = 0.0
+            for (column, extent) in extents {
+                guard let taken = other.extents[column] else { continue }
+                offset = above ? min(offset, taken.top - gap - extent.bottom) : max(offset, taken.bottom + gap - extent.top)
+            }
+            move(by: offset)
+        }
+
+        mutating func merge(_ other: Block) {
+            positions.merge(other.positions) { $1 }
+            extents.merge(other.extents) { (min($0.top, $1.top), max($0.bottom, $1.bottom)) }
+        }
+    }
+}

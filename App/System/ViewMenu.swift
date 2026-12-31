@@ -38,15 +38,22 @@ enum AppAppearance: String, CaseIterable {
 
 /// メニューバーの「表示」。
 @MainActor
-final class ViewMenu: NSObject, NSMenuDelegate {
+final class ViewMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     let menu = NSMenu(title: "表示")
     private let arrangements = NSMenu(title: "レイアウト")
     private let appearances = NSMenu(title: "外観")
     private let layout: WindowLayout
+    private let studio: Studio
 
-    init(layout: WindowLayout) {
+    init(layout: WindowLayout, studio: Studio) {
         self.layout = layout
+        self.studio = studio
         super.init()
+        let arrange = NSMenuItem(title: "ノードを整列", action: #selector(arrangeNodes), keyEquivalent: "l")
+        arrange.keyEquivalentModifierMask = [.option, .command]
+        arrange.target = self
+        menu.addItem(arrange)
+        menu.addItem(.separator())
         for submenu in [arrangements, appearances] {
             let holder = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
             holder.submenu = submenu
@@ -54,6 +61,11 @@ final class ViewMenu: NSObject, NSMenuDelegate {
             submenu.delegate = self
         }
     }
+
+    @objc private func arrangeNodes() { studio.arrangeNodes() }
+
+    /// ノードが見えないときに、知らないうちに並べ替えないようにする。
+    func validateMenuItem(_ item: NSMenuItem) -> Bool { layout.arrangement != .previewOnly }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
