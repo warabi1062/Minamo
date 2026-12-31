@@ -5,6 +5,7 @@
 #   Scripts/build.sh --install       さらに /Applications に入れて起動する
 #   Scripts/build.sh --install --skip-notarize
 #                                    公証を省いて素早く試す（拡張に変更がないときだけ使える）
+#   Scripts/build.sh --version 0.2.0 アプリのバージョンを指定する（CI がタグから渡す）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,16 +14,24 @@ EXT_ID=$APP_ID.CameraExtension
 TEAM_ID=B2YWFAZNR6
 IDENTITY="${MINAMO_IDENTITY:-Developer ID Application: Kohei Miura ($TEAM_ID)}"
 PROFILE="${MINAMO_PROFILE:-Config/Minamo_Developer_ID.provisionprofile}"
-NOTARY_PROFILE="${MINAMO_NOTARY_PROFILE:-Glemir}"
+# 公証の認証情報。CI では API キー、手元ではキーチェーンに保存したものを使う
+if [ -n "${MINAMO_NOTARY_KEY:-}" ]; then
+  NOTARY_AUTH=(--key "$MINAMO_NOTARY_KEY" --key-id "$MINAMO_NOTARY_KEY_ID" --issuer "$MINAMO_NOTARY_ISSUER")
+else
+  NOTARY_AUTH=(--keychain-profile "${MINAMO_NOTARY_PROFILE:-Glemir}")
+fi
 
 INSTALL=false
 NOTARIZE=true
-for argument in "$@"; do
-  case "$argument" in
+APP_VERSION=
+while [ $# -gt 0 ]; do
+  case "$1" in
     --install) INSTALL=true ;;
     --skip-notarize) NOTARIZE=false ;;
-    *) echo "使い方: $0 [--install] [--skip-notarize]" >&2; exit 2 ;;
+    --version) APP_VERSION="${2:?--version の後にバージョンを書いてください}"; shift ;;
+    *) echo "使い方: $0 [--install] [--skip-notarize] [--version バージョン]" >&2; exit 2 ;;
   esac
+  shift
 done
 
 fail() { echo "エラー: $*" >&2; exit 1; }
@@ -35,31 +44,37 @@ DERIVED=.build/release
 BUILT=$DERIVED/Build/Products/Release/Minamo.app
 APP=dist/Minamo.app
 EXT_PATH=Contents/Library/SystemExtensions/$EXT_ID.systemextension
-VERSION=$(date +%Y%m%d.%H%M%S)
+VERSION=$(date -u +%Y%m%d.%H%M%S)
 
-step "ビルド（$VERSION）"
+# 拡張は、番号が変わると使う人の Mac で入れ替わる。中身が同じなら、どこで作っても同じ番号になるように、
+# もとになるファイルを最後にコミットした日時を使う。コミットしていない変更があるときは、今の日時にする
+EXT_SOURCES=(CameraExtension Packages/MinamoKit/Sources/MinamoShared Config/CameraExtension-Info.plist
+  Config/CameraExtension.entitlements Config/Shared.xcconfig Minamo.xcodeproj/project.pbxproj)
+[ "$(git rev-parse --is-shallow-repository)" = false ] || fail "Git の履歴が途中までしかないため、拡張の番号を決められません"
+EXT_VERSION=$VERSION
+if [ -z "$(git status --porcelain -- "${EXT_SOURCES[@]}")" ]; then
+  EXT_VERSION=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d.%H%M%S -- "${EXT_SOURCES[@]}")
+fi
+
+step "ビルド（${VERSION}、拡張は ${EXT_VERSION}）"
 mkdir -p .build dist
 xcodebuild -project Minamo.xcodeproj -scheme Minamo -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$DERIVED" \
-  CURRENT_PROJECT_VERSION="$VERSION" build > .build/build.log 2>&1 \
+  CURRENT_PROJECT_VERSION="$VERSION" ${APP_VERSION:+MARKETING_VERSION="$APP_VERSION"} build > .build/build.log 2>&1 \
   || { grep -E 'error:' .build/build.log >&2 || tail -20 .build/build.log >&2; fail "ビルドに失敗しました（.build/build.log）"; }
 
 rm -rf "$APP"
 ditto "$BUILT" "$APP"
 
-# 拡張のもとになるファイルが前回と同じなら、入っている拡張をそのまま使う。
-# 拡張の入れ替えを減らし、公証を待たずに試せるようにするため。
-EXT_HASH=$(cat $(find CameraExtension Packages/MinamoKit/Sources/MinamoShared -name '*.swift' | sort) \
-  Config/CameraExtension-Info.plist Config/CameraExtension.entitlements Config/Shared.xcconfig Minamo.xcodeproj/project.pbxproj \
-  | shasum -a 256 | cut -c1-16)
-INSTALLED_HASH=$(/usr/libexec/PlistBuddy -c 'Print :MinamoSourceHash' "$INSTALLED/$EXT_PATH/Contents/Info.plist" 2>/dev/null || true)
-if [ "$EXT_HASH" = "$INSTALLED_HASH" ]; then
+# 同じ番号の拡張が入っていれば、公証を待たずに試せるように、それをそのまま使う。
+INSTALLED_EXT_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INSTALLED/$EXT_PATH/Contents/Info.plist" 2>/dev/null || true)
+if [ "$EXT_VERSION" = "$INSTALLED_EXT_VERSION" ]; then
   step "拡張は変更がないので、入っているものを使います"
   rm -rf "${APP:?}/$EXT_PATH"
   ditto "$INSTALLED/$EXT_PATH" "$APP/$EXT_PATH"
 else
   $NOTARIZE || fail "拡張に変更があるため、公証を省けません（--skip-notarize を外してください）"
-  /usr/libexec/PlistBuddy -c "Add :MinamoSourceHash string $EXT_HASH" "$APP/$EXT_PATH/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $EXT_VERSION" "$APP/$EXT_PATH/Contents/Info.plist"
   step "署名（拡張）"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" \
     --entitlements Config/CameraExtension.entitlements "$APP/$EXT_PATH"
@@ -75,10 +90,11 @@ if $NOTARIZE; then
   step "公証（数分かかります）"
   ditto -c -k --keepParent "$APP" .build/Minamo.zip
   # notarytool は不合格でも成功扱いで終わるので、結果の文字を確かめる
-  xcrun notarytool submit .build/Minamo.zip --keychain-profile "$NOTARY_PROFILE" --wait 2>&1 | tee .build/notary.log
+  xcrun notarytool submit .build/Minamo.zip "${NOTARY_AUTH[@]}" --wait 2>&1 | tee .build/notary.log
   if ! grep -q 'status: Accepted' .build/notary.log; then
     ID=$(awk '/^ *id:/ {print $2; exit}' .build/notary.log)
-    fail "公証に通りませんでした。詳細: xcrun notarytool log $ID --keychain-profile $NOTARY_PROFILE"
+    [ -z "$ID" ] || xcrun notarytool log "$ID" "${NOTARY_AUTH[@]}" >&2 || true
+    fail "公証に通りませんでした"
   fi
   for attempt in 1 2 3 4 5; do
     xcrun stapler staple "$APP" && break
