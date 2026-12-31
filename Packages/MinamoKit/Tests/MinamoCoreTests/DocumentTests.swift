@@ -28,7 +28,7 @@ struct DocumentTests {
         #expect(document.source(copy.sourceID)?.name == "A 2")
 
         let copied = try #require(document.currentScene.graph.nodes.first { $0.inputs == [copy.id] })
-        #expect(copied.filterID != nil && copied.filterID != filter.filterID)
+        #expect(copied.stages[0].filterID != filter.stages[0].filterID)
         #expect(document.filters.count == 2)
     }
 
@@ -93,7 +93,7 @@ struct DocumentTests {
         let item = document.addSource(name: "A", kind: red)
         document.updateItem(item.id) { $0.placement.x = 50 }
         let filter = document.addFilter("a.metal", after: item.id)
-        document.updateFilter(filter.filterID!) { $0.values["x"] = 0.5 }
+        document.updateFilter(filter.stages[0].filterID) { $0.values["x"] = 0.5 }
         let copied = try #require(document.clip(Set(document.currentScene.graph.nodes.map(\.id))))
         #expect(!copied.nodes.contains { $0.kind == .output })
         let clip = try JSONDecoder().decode(NodeClip.self, from: JSONEncoder().encode(copied))
@@ -102,10 +102,10 @@ struct DocumentTests {
         let pasted = try unwrap(document.paste(clip, offset: (10, 0)))
         let graph = document.currentScene.graph
         #expect(pasted.count == 3)
-        let source = try #require(graph.nodes.first { $0.isSource }), copy = try #require(graph.nodes.first { $0.filterID != nil })
+        let source = try #require(graph.nodes.first { $0.isSource }), copy = try #require(graph.nodes.first { $0.isFilter })
         #expect(source.item?.placement.x == 50 && source.item?.sourceID != item.sourceID)
-        #expect(copy.inputs == [source.id] && copy.filterID != filter.filterID)
-        #expect(document.filter(copy.filterID!)?.values == ["x": 0.5])
+        #expect(copy.inputs == [source.id] && copy.stages[0].filterID != filter.stages[0].filterID)
+        #expect(document.filter(copy.stages[0].filterID)?.values == ["x": 0.5])
         #expect(graph.nodes.contains { $0.inputs == [copy.id] && pasted.contains($0.id) })
     }
 
@@ -161,7 +161,7 @@ struct DocumentTests {
         document.addSource(name: "背景", kind: .image(ImageSettings(path: "/a.png")))
         document.updateItem(item.id) { $0.isLocked = true; $0.placement = Placement(x: 1, y: 2, scaleX: 3, scaleY: 4) }
         let filter = document.addFilter("a.metal", after: item.id)
-        document.updateFilter(filter.filterID!) { $0.values["x"] = 0.5 }
+        document.updateFilter(filter.stages[0].filterID) { $0.values["x"] = 0.5 }
         document.duplicateNodes([filter.id], linked: true)
         try store.save(document)
         #expect(store.load() == .loaded(document))

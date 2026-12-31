@@ -7,12 +7,12 @@ struct ArrangeTests {
 
     /// 画面と同じく、見出し・映像の入口・出口・設定の順に積む
     private func shape(_ node: Node) -> NodeShape {
-        let parameters = node.filterID == nil ? [] : ["a", "b", "c", "d", "e", "f"]
+        let parameters = !node.isFilter ? [] : ["a", "b", "c", "d", "e", "f"]
         var inputs: [InputSocket.Port: Double] = [:]
         let count = node.hasImageInput ? node.inputs.count + 1 : 0
         for index in 0..<count { inputs[.image(index)] = Double(40 + index * 24) }
-        if node.filterID != nil { inputs[.toggle] = Double(64 + count * 24) }
-        for (row, name) in parameters.enumerated() { inputs[.value(name)] = Double(64 + (count + row) * 24) }
+        if node.isFilter { inputs[.toggle] = Double(64 + count * 24) }
+        for (row, name) in parameters.enumerated() { inputs[.value(stage: node.stages[0].id, name)] = Double(64 + (count + row) * 24) }
         return NodeShape(height: Double(58 + (count + parameters.count) * 24), output: Double(40 + count * 24), inputs: inputs)
     }
 
@@ -49,7 +49,7 @@ struct ArrangeTests {
         for name in ["c", "b", "a"] {
             let source = document.addSource(name: name, kind: red)
             let first = document.addFilter("1.metal", after: source.id), second = document.addFilter("2.metal", after: first.id)
-            for parameter in ["a", "c", "e"] { document.addValue(1, to: InputSocket(node: first.id, parameter: parameter)) }
+            for parameter in ["a", "c", "e"] { document.addValue(1, to: InputSocket(node: first.id, stage: first.stages[0].id, parameter: parameter)) }
             chains.append([source.id, first.id, second.id])
         }
         let graph = arranged(document)
@@ -74,8 +74,8 @@ struct ArrangeTests {
         #expect(graph[a]!.y < graph[b]!.y && graph[b]!.y < graph[c]!.y)
 
         let filter = document.addFilter("1.metal", after: a)
-        let late = document.addValue(1, to: InputSocket(node: filter.id, parameter: "e"))
-        let early = document.addValue(1, to: InputSocket(node: filter.id, parameter: "b"))
+        let late = document.addValue(1, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "e"))
+        let early = document.addValue(1, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "b"))
         graph = arranged(document)
         // 設定の入口は、映像の入口より下にある
         #expect(graph[a]!.y < graph[early.id]!.y && graph[early.id]!.y < graph[late.id]!.y)
@@ -98,15 +98,15 @@ struct ArrangeTests {
         var document = Document()
         let b = document.addSource(name: "b", kind: red).id, a = document.addSource(name: "a", kind: red).id
         let near = document.addFilter("1.metal", after: a), far = document.addFilter("2.metal", after: near.id)
-        let value = document.addValue(1, to: InputSocket(node: near.id, parameter: "a"))
+        let value = document.addValue(1, to: InputSocket(node: near.id, stage: near.stages[0].id, parameter: "a"))
         let detached = document.addFilter("detached.metal")
         document.updateGraph { graph in
-            graph.connect(a, to: InputSocket(node: far.id, index: 1))
-            graph.connect(b, to: InputSocket(node: near.id, index: 1))
-            graph.connect(value.id, to: InputSocket(node: far.id, parameter: "f"))
+            graph.connect(a, to: InputSocket(node: far.id, stage: far.stages[0].id, input: 0))
+            graph.connect(b, to: InputSocket(node: near.id, stage: near.stages[0].id, input: 0))
+            graph.connect(value.id, to: InputSocket(node: far.id, stage: far.stages[0].id, parameter: "f"))
             // 出力につながらないほうにも、同じものをつなぐ
             graph.connect(b, to: InputSocket(node: detached.id, index: 0))
-            graph.connect(value.id, to: InputSocket(node: detached.id, parameter: "a"))
+            graph.connect(value.id, to: InputSocket(node: detached.id, stage: detached.stages[0].id, parameter: "a"))
         }
         _ = arranged(document)
     }

@@ -80,7 +80,26 @@ extension Document {
     public mutating func addFilter(_ file: String, after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
         let filter = FilterInstance(file: file)
         filters.append(filter)
-        return add(.filter(filter.id), after: previous, x: x, y: y)
+        return add(.filter([FilterStage(filterID: filter.id)]), after: previous, x: x, y: y)
+    }
+
+    /// フィルターのノードに、エフェクトを積む。いちばん最後にかかる。
+    @discardableResult
+    public mutating func addStage(_ file: String, to node: UUID) -> FilterStage? {
+        guard currentScene.graph[node]?.isFilter == true else { return nil }
+        let filter = FilterInstance(file: file)
+        filters.append(filter)
+        let stage = FilterStage(filterID: filter.id)
+        updateGraph { $0.update(node) { $0.stages.append(stage) } }
+        return stage
+    }
+
+    /// エフェクトを 1 つ消す。最後の 1 つなら、ノードごと消す。
+    public mutating func removeStage(_ id: UUID, from node: UUID) {
+        guard let stages = currentScene.graph[node]?.stages, stages.contains(where: { $0.id == id }) else { return }
+        guard stages.count > 1 else { return removeNodes([node]) }
+        updateGraph { $0.update(node) { $0.stages.removeAll { $0.id == id } } }
+        removeUnused()
     }
 
     @discardableResult
@@ -208,7 +227,7 @@ extension Document {
         guard let item = copied.compactMap(\.item).first else { return nil }
         updateGraph { graph in
             // ほかのノードに使われていないものが、複製した道の終わり
-            guard let end = copied.first(where: { node in !copied.contains { $0.inputs.contains(node.id) } }) else { return }
+            guard let end = copied.first(where: { node in !copied.contains { $0.imageInputs.contains(node.id) } }) else { return }
             let socket = target ?? InputSocket(node: graph.mainMerge(), index: 0)
             graph.connect(end.id, to: socket)
         }
@@ -228,15 +247,15 @@ extension Document {
         return (filters.filter { $0.file == filter.file }.firstIndex { $0.id == id } ?? 0) + 1
     }
 
-    /// 同じ設定を使っているノードの数（全シーン）。
+    /// 同じ設定を使っているエフェクトの数（全シーン）。
     public func users(ofFilter id: UUID) -> Int {
-        scenes.reduce(0) { $0 + $1.graph.nodes.count { $0.filterID == id } }
+        scenes.flatMap(\.graph.nodes).flatMap(\.stages).count { $0.filterID == id }
     }
 
-    /// 共有をやめ、このノードだけの設定にする。
-    public mutating func makeFilterIndependent(_ nodeID: UUID) {
-        guard let id = currentScene.graph[nodeID]?.filterID, users(ofFilter: id) > 1, let copy = copyFilter(id) else { return }
-        updateGraph { $0.update(nodeID) { $0.kind = .filter(copy) } }
+    /// 共有をやめ、このエフェクトだけの設定にする。
+    public mutating func makeFilterIndependent(_ stageID: UUID) {
+        guard let id = currentScene.graph.stage(stageID)?.filterID, users(ofFilter: id) > 1, let copy = copyFilter(id) else { return }
+        updateGraph { $0.updateStage(stageID) { $0.filterID = copy } }
     }
 
     private mutating func copyFilter(_ id: UUID) -> UUID? {

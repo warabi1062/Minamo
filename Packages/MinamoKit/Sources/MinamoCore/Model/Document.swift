@@ -36,9 +36,10 @@ public struct Document: Codable, Equatable, Sendable {
         let filterIDs = Set(filters.map(\.id))
         for index in scenes.indices {
             scenes[index].graph.repair { node in
-                switch node.kind {
+                node.stages.removeAll { !filterIDs.contains($0.filterID) }
+                return switch node.kind {
                 case .source(let item): item.id == node.id && sourceIDs.contains(item.sourceID)
-                case .filter(let id): filterIDs.contains(id)
+                case .filter: !node.stages.isEmpty
                 case .value, .cycle: node.number?.isFinite == true
                 case .merge, .output, .switchCycle: true
                 }
@@ -52,7 +53,7 @@ public struct Document: Codable, Equatable, Sendable {
     public mutating func removeUnused() {
         let nodes = scenes.flatMap(\.graph.nodes)
         let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID })
-        let filterIDs = Set(nodes.compactMap(\.filterID))
+        let filterIDs = Set(nodes.flatMap(\.stages).map(\.filterID))
         sources.removeAll { !sourceIDs.contains($0.id) }
         filters.removeAll { !filterIDs.contains($0.id) }
     }
@@ -148,7 +149,7 @@ public struct ColorSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// フィルターの設定。複数のノードから使うと、値が連動する。
+/// フィルターの設定。複数のところから使うと、値が連動する。
 public struct FilterInstance: Codable, Equatable, Identifiable, Sendable {
     public var id = UUID()
     /// フィルターのファイル名（拡張子を含む）

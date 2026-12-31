@@ -196,8 +196,13 @@ final class Compositor {
         case .source(let item):
             layer = frame.graph.isOn(node, cycles: frame.cycles)
                 ? frame.sources[item.sourceID].map { Layer(texture: $0, placement: item.placement) } : nil
-        case .filter(let filterID):
-            layer = drawFilter(frame.filters[filterID], node: node, in: &frame)
+        case .filter(let stages):
+            let isOn = frame.graph.isOn(node, cycles: frame.cycles)
+            var current = node.mainInput.flatMap { draw($0, in: &frame) }
+            for stage in stages {
+                current = current.flatMap { drawStage(stage, isOn: isOn && stage.isSwitchedOn, over: $0, in: &frame) }
+            }
+            layer = current
         case .merge where !frame.graph.isOn(node, cycles: frame.cycles):
             layer = node.mainInput.flatMap { draw($0, in: &frame) }
         case .merge:
@@ -240,19 +245,20 @@ final class Compositor {
     }
 
     /// 読めないフィルターと、つないでいない入力があるフィルターは、絵をそのまま通す。
-    /// 足した分だけを出すノードでは、元の絵が二重に出ないように、何も出さない。
-    private func drawFilter(_ instance: FilterInstance?, node: Node, in frame: inout Frame) -> Layer? {
-        guard var layer = node.mainInput.flatMap({ draw($0, in: &frame) }) else { return nil }
+    /// 足した分だけを出すエフェクトでは、元の絵が二重に出ないように、何も出さない。
+    private func drawStage(_ stage: FilterStage, isOn: Bool, over base: Layer, in frame: inout Frame) -> Layer? {
+        var layer = base
+        let instance = frame.filters[stage.filterID]
         let filter = instance.flatMap { library.compiled($0.file) }
-        let unfiltered = node.overlaysOriginal || filter?.definition.drawsBehind == false ? layer : nil
-        guard let instance, let filter, frame.graph.isOn(node, cycles: frame.cycles) else { return unfiltered }
+        let unfiltered = stage.overlaysOriginal || filter?.definition.drawsBehind == false ? layer : nil
+        guard let instance, let filter, isOn else { return unfiltered }
         let definition = filter.definition
-        let settings = frame.graph.values(of: instance, at: node, cycles: frame.cycles)
+        let settings = frame.graph.values(of: instance, at: stage, cycles: frame.cycles)
         let input = layer.texture
 
         var textures = [input]
-        for index in definition.inputs.indices.map({ $0 + 1 }) {
-            guard node.inputs.indices.contains(index), let id = node.inputs[index] else { return unfiltered }
+        for index in definition.inputs.indices {
+            guard stage.inputs.indices.contains(index), let id = stage.inputs[index] else { return unfiltered }
             guard let aligned = align(draw(id, in: &frame), to: layer, commands: frame.commands) else { return unfiltered }
             textures.append(aligned)
         }
@@ -264,12 +270,12 @@ final class Compositor {
 
         var uniforms = FilterUniforms(
             width: Float(input.width), height: Float(input.height), padding: Float(padding), time: Float(frame.time),
-            previousPadding: -1, overlaysOriginal: node.overlaysOriginal ? 1 : 0)
+            previousPadding: -1, overlaysOriginal: stage.overlaysOriginal ? 1 : 0)
         if definition.usesPrevious {
-            let history = histories[node.id].flatMap { $0.filter === filter && $0.inputSize == (input.width, input.height) ? $0 : nil }
+            let history = histories[stage.id].flatMap { $0.filter === filter && $0.inputSize == (input.width, input.height) ? $0 : nil }
             uniforms.previousPadding = history.map { Float($0.padding) } ?? -1
             textures.append(history?.texture ?? input)
-            nextHistories[node.id] = History(
+            nextHistories[stage.id] = History(
                 texture: target, padding: padding, inputSize: (input.width, input.height), filter: filter)
         }
         var values = definition.parameters.map { Float($0.value(in: settings)) }

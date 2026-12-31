@@ -111,25 +111,25 @@ struct CycleTests {
         var document = Document()
         let item = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0)))
         let filter = document.addFilter("a.metal", after: item.id)
-        let cycle = document.addCycle(to: InputSocket(node: filter.id, parameter: "strength"))
-        document.updateGraph { $0.connect(cycle.id, to: InputSocket(node: filter.id, parameter: "blur")) }
+        let cycle = document.addCycle(to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength"))
+        document.updateGraph { $0.connect(cycle.id, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "blur")) }
         document.updateCycle(cycle.id, .valueMinimum, to: 0.2)
         document.updateCycle(cycle.id, .valueMaximum, to: 0.6)
         var read = try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document))
         read.repair()
         #expect(read == document)
 
-        let graph = document.currentScene.graph, node = graph[filter.id]!, instance = document.filter(filter.filterID!)!
-        #expect(graph.values(of: instance, at: node) == ["strength": 0.4, "blur": 0.4])
-        #expect(graph.values(of: instance, at: node, cycles: [cycle.id: CycleReading(value: 0.7, remaining: 0, isActive: true)]) == ["strength": 0.7, "blur": 0.7])
+        let graph = document.currentScene.graph, node = graph[filter.id]!, instance = document.filter(filter.stages[0].filterID)!
+        #expect(graph.values(of: instance, at: node.stages[0]) == ["strength": 0.4, "blur": 0.4])
+        #expect(graph.values(of: instance, at: node.stages[0], cycles: [cycle.id: CycleReading(value: 0.7, remaining: 0, isActive: true)]) == ["strength": 0.7, "blur": 0.7])
         #expect(!graph.canConnect(cycle.id, to: InputSocket(node: filter.id, index: 0)))
 
         // 別のシーンに置いてきても、幅の真ん中の値を引き継ぐ
         let clip = try #require(document.clip([filter.id]))
         document.addScene()
         document.paste(clip, offset: (0, 0))
-        let pasted = try #require(document.currentScene.graph.nodes.first { $0.filterID != nil })
-        #expect(document.filter(pasted.filterID!)?.values == ["strength": 0.4, "blur": 0.4])
+        let pasted = try #require(document.currentScene.graph.nodes.first { $0.isFilter })
+        #expect(document.filter(pasted.stages[0].filterID)?.values == ["strength": 0.4, "blur": 0.4])
     }
 
     @Test func すべてのシーンの周期を進めて消えたら忘れる() {

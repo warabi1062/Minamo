@@ -79,7 +79,7 @@ extension Graph {
             guard let node = self[id] else { return }
             if let known = result.depths[id], known >= depth { return }
             result.depths[id] = depth
-            node.inputs.forEach { $0.map { visit($0, depth + 1) } }
+            node.imageInputs.forEach { visit($0, depth + 1) }
             node.controlInputs.forEach { visit($0, depth + 1) }
         }
         if let output {

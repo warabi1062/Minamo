@@ -27,9 +27,13 @@ public struct Graph: Codable, Equatable, Sendable {
             node.inputs.enumerated().compactMap { index, from in
                 from.map { NodeLink(from: $0, to: InputSocket(node: node.id, index: index)) }
             } + (node.switchInput.map { [NodeLink(from: $0, to: InputSocket(switchOf: node.id))] } ?? [])
-                + node.valueInputs.sorted { $0.key < $1.key }.map { name, from in
-                NodeLink(from: from, to: InputSocket(node: node.id, parameter: name))
-            }
+                + node.stages.flatMap { stage in
+                    stage.inputs.enumerated().compactMap { index, from in
+                        from.map { NodeLink(from: $0, to: InputSocket(node: node.id, stage: stage.id, input: index)) }
+                    } + stage.valueInputs.sorted { $0.key < $1.key }.map { name, from in
+                        NodeLink(from: from, to: InputSocket(node: node.id, stage: stage.id, parameter: name))
+                    }
+                }
         }
     }
 
@@ -49,7 +53,7 @@ public struct Graph: Codable, Equatable, Sendable {
         while let next = rest.popLast() {
             if next == id { return true }
             guard visited.insert(next).inserted else { continue }
-            rest += self[next]?.inputs.compactMap { $0 } ?? []
+            rest += self[next]?.imageInputs ?? []
         }
         return false
     }
@@ -59,7 +63,8 @@ public struct Graph: Codable, Equatable, Sendable {
         guard let node = self[socket.node] else { return nil }
         switch socket.port {
         case .toggle: return node.switchInput
-        case .value(let name): return node.valueInputs[name]
+        case .value(_, let name): return stage(at: socket)?.valueInputs[name]
+        case .extra(_, let index): return stage(at: socket).flatMap { $0.inputs.indices.contains(index) ? $0.inputs[index] : nil }
         case .image(let index): return node.inputs.indices.contains(index) ? node.inputs[index] : nil
         }
     }
@@ -69,7 +74,8 @@ public struct Graph: Codable, Equatable, Sendable {
         guard let source = self[from], let node = self[socket.node], source.signal == socket.signal else { return false }
         switch socket.port {
         case .toggle: return node.hasSwitch
-        case .value: return node.filterID != nil
+        case .value: return stage(at: socket) != nil
+        case .extra(_, let index): return index >= 0 && stage(at: socket) != nil && !isUsed(node.id, by: from)
         case .image(let index): return index >= 0 && node.hasImageInput && !isUsed(node.id, by: from)
         }
     }
@@ -81,11 +87,10 @@ public struct Graph: Codable, Equatable, Sendable {
         update(socket.node) { node in
             switch socket.port {
             case .toggle: node.switchInput = from
-            case .value(let name): node.valueInputs[name] = from
+            case .value(let stage, let name): node.updateStage(stage) { $0.valueInputs[name] = from }
+            case .extra(let stage, let index): node.updateStage(stage) { $0.inputs.set(from, at: index) }
             case .image(let index) where node.kind == .merge: node.inputs.insert(from, at: min(index, node.inputs.count))
-            case .image(let index):
-                while node.inputs.count <= index { node.inputs.append(nil) }
-                node.inputs[index] = from
+            case .image(let index): node.inputs.set(from, at: index)
             }
         }
         return true
@@ -95,7 +100,8 @@ public struct Graph: Codable, Equatable, Sendable {
         update(socket.node) { node in
             switch socket.port {
             case .toggle: node.switchInput = nil
-            case .value(let name): node.valueInputs[name] = nil
+            case .value(let stage, let name): node.updateStage(stage) { $0.valueInputs[name] = nil }
+            case .extra(let stage, let index): node.updateStage(stage) { if $0.inputs.indices.contains(index) { $0.inputs[index] = nil } }
             case .image(let index):
                 guard node.inputs.indices.contains(index) else { return }
                 if node.kind == .merge { node.inputs.remove(at: index) } else { node.inputs[index] = nil }
@@ -110,7 +116,7 @@ public struct Graph: Codable, Equatable, Sendable {
             if nodes[index].kind == .merge {
                 nodes[index].inputs.removeAll { $0 == id }
             } else {
-                nodes[index].inputs = nodes[index].inputs.map { $0 == id ? nil : $0 }
+                nodes[index].mapImageInputs { $0 == id ? nil : $0 }
             }
         }
     }
@@ -130,11 +136,13 @@ public struct Graph: Codable, Equatable, Sendable {
         for index in nodes.indices {
             let isDetached = ids.contains(nodes[index].id)
             if !isDetached { nodes[index].disconnectControls(where: ids.contains) }
-            nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
-                let isMerge = nodes[index].kind == .merge
-                guard let input, ids.contains(input) != isDetached else { return [input] }
-                if isDetached { return isMerge ? [] : [nil] }
-                return isMerge ? upstream(input) : [upstream(input).first]
+            if nodes[index].kind == .merge {
+                nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
+                    guard let input, ids.contains(input) != isDetached else { return [input] }
+                    return isDetached ? [] : upstream(input)
+                }
+            } else {
+                nodes[index].mapImageInputs { ids.contains($0) == isDetached ? $0 : isDetached ? nil : upstream($0).first }
             }
         }
     }
@@ -172,7 +180,7 @@ public struct Graph: Codable, Equatable, Sendable {
                     return node.kind == .merge ? node.inputs : node.mainInput.map { [$0] } ?? []
                 }
             } else {
-                nodes[index].inputs = nodes[index].inputs.map { $0 == id ? node.mainInput : $0 }
+                nodes[index].mapImageInputs { $0 == id ? node.mainInput : $0 }
             }
         }
         nodes.removeAll { $0.id == id }
@@ -181,7 +189,7 @@ public struct Graph: Codable, Equatable, Sendable {
     /// `node` を足し、`previous` の映像を使っていたところすべてが、`node` を通るようにする。
     public mutating func insert(_ node: Node, after previous: UUID) {
         guard self[previous]?.hasImageOutput == true else { return add(node) }
-        for index in nodes.indices { nodes[index].inputs = nodes[index].inputs.map { $0 == previous ? node.id : $0 } }
+        for index in nodes.indices { nodes[index].mapImageInputs { $0 == previous ? node.id : $0 } }
         var node = node
         node.inputs = [previous]
         nodes.append(node)
@@ -191,10 +199,16 @@ public struct Graph: Codable, Equatable, Sendable {
     @discardableResult
     public mutating func insert(existing id: UUID, into link: NodeLink) -> Bool {
         let entry = InputSocket(node: id, index: 0)
-        guard links.contains(link), case .image(let index) = link.to.port, let node = self[id], node.hasImageOutput,
+        guard links.contains(link), link.to.signal == .image, let node = self[id], node.hasImageOutput,
               node.mainInput == nil, canConnect(link.from, to: entry), !isUsed(link.to.node, by: id) else { return false }
         connect(link.from, to: entry)
-        update(link.to.node) { $0.inputs[index] = id }
+        update(link.to.node) { node in
+            switch link.to.port {
+            case .image(let index): node.inputs[index] = id
+            case .extra(let stage, let index): node.updateStage(stage) { $0.inputs[index] = id }
+            case .toggle, .value: break
+            }
+        }
         return true
     }
 
@@ -206,15 +220,15 @@ public struct Graph: Codable, Equatable, Sendable {
             let next = links.filter { $0.from == chain.last }
             guard next.count == 1, let node = self[next[0].to.node] else { return (chain, nil) }
             if node.kind == .merge { return (chain, next[0].to) }
-            guard node.filterID != nil, next[0].to.port == .image(0) else { return (chain, nil) }
+            guard node.isFilter, next[0].to.port == .image(0) else { return (chain, nil) }
             chain.append(node.id)
         }
     }
 
     /// 数のノードがつながっている設定は、その数に置き換えた設定値。
     /// - Parameter cycles: 「周期」ノードの、今の様子。なければ、幅の真ん中の値を使う
-    public func values(of filter: FilterInstance, at node: Node, cycles: [UUID: CycleReading] = [:]) -> [String: Double] {
-        filter.values.merging(node.valueInputs.compactMapValues { cycles[$0]?.value ?? self[$0]?.number }) { $1 }
+    public func values(of filter: FilterInstance, at stage: FilterStage, cycles: [UUID: CycleReading] = [:]) -> [String: Double] {
+        filter.values.merging(stage.valueInputs.compactMapValues { cycles[$0]?.value ?? self[$0]?.number }) { $1 }
     }
 
     /// ノードがオンか。スイッチに何かつながっていれば、それに従う。
@@ -229,7 +243,7 @@ public struct Graph: Codable, Equatable, Sendable {
         var rest = output.map { [$0.id] } ?? []
         while let id = rest.popLast() {
             guard used.insert(id).inserted else { continue }
-            if let node = self[id] { rest += node.inputs.compactMap { $0 } + node.controlInputs }
+            if let node = self[id] { rest += node.imageInputs + node.controlInputs }
         }
         return used
     }
@@ -261,7 +275,7 @@ public struct Graph: Codable, Equatable, Sendable {
         func visit(_ id: UUID) {
             guard visited.insert(id).inserted, let node = self[id] else { return }
             if case .source(let item) = node.kind { result.append(item) }
-            node.inputs.forEach { $0.map(visit) }
+            node.imageInputs.forEach(visit)
         }
         if let output { visit(output.id) }
         for case .source(let item) in nodes.map(\.kind) where !visited.contains(item.id) { result.append(item) }
@@ -291,33 +305,33 @@ public struct Graph: Codable, Equatable, Sendable {
     // MARK: 修復と複製
 
     /// 参照切れや輪を取り除く。
-    mutating func repair(isValid: (Node) -> Bool) {
+    /// - Parameter validate: ノードの中の参照切れを直す。ノードごと消すなら false を返す
+    mutating func repair(validate: (inout Node) -> Bool) {
         var seen = Set<UUID>()
         var hasOutput = false
-        nodes = nodes.filter { node in
-            guard isValid(node), seen.insert(node.id).inserted else { return false }
+        var seenStages = Set<UUID>()
+        nodes = nodes.compactMap { node in
+            var node = node
+            node.stages.removeAll { !seenStages.insert($0.id).inserted }
+            guard validate(&node), seen.insert(node.id).inserted else { return nil }
             if node.kind == .output {
-                if hasOutput { return false }
+                if hasOutput { return nil }
                 hasOutput = true
             }
-            return true
+            return node
         }
         if !hasOutput { nodes.append(Node(kind: .output, x: 280, y: 0)) }
 
         // 線を 1 本ずつつなぎ直し、つなげないものは捨てる
-        let old = nodes
+        let old = links
         for index in nodes.indices {
-            nodes[index].inputs = nodes[index].kind == .merge ? [] : nodes[index].inputs.map { _ in nil }
+            if nodes[index].kind == .merge { nodes[index].inputs = [] } else { nodes[index].mapImageInputs { _ in nil } }
             nodes[index].disconnectControls { _ in true }
         }
-        for node in old {
-            for (index, from) in node.inputs.enumerated() {
-                guard let from else { continue }
-                let end = node.kind == .merge ? self[node.id]!.inputs.count : index
-                connect(from, to: InputSocket(node: node.id, index: end))
-            }
-            if let from = node.switchInput { connect(from, to: InputSocket(switchOf: node.id)) }
-            for (name, from) in node.valueInputs { connect(from, to: InputSocket(node: node.id, parameter: name)) }
+        for link in old {
+            var socket = link.to
+            if let node = self[socket.node], node.kind == .merge, case .image = socket.port { socket.port = .image(node.inputs.count) }
+            connect(link.from, to: socket)
         }
     }
 
@@ -328,9 +342,12 @@ public struct Graph: Codable, Equatable, Sendable {
         copy.nodes = nodes.map { node in
             var node = node
             node.id = ids[node.id]!
-            node.inputs = node.inputs.map { $0.flatMap { ids[$0] } }
+            node.mapImageInputs { ids[$0] }
             node.switchInput = node.switchInput.flatMap { ids[$0] }
-            node.valueInputs = node.valueInputs.compactMapValues { ids[$0] }
+            for index in node.stages.indices {
+                node.stages[index].id = UUID()
+                node.stages[index].valueInputs = node.stages[index].valueInputs.compactMapValues { ids[$0] }
+            }
             if case .source(var item) = node.kind {
                 item.id = node.id
                 node.kind = .source(item)
@@ -354,8 +371,8 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     public enum Kind: Codable, Equatable, Sendable {
         /// シーンに置いたソース。`SceneItem.id` はノードの ID と同じ
         case source(SceneItem)
-        /// `Document.filters` にある設定の ID。複数のノードから同じ設定を使える
-        case filter(UUID)
+        /// 積んだエフェクト。上から順にかける。空にはしない
+        case filter([FilterStage])
         /// 上の入力ほど手前に重ねる
         case merge
         case output
@@ -378,23 +395,8 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     var isMuted = false
     /// スイッチにつないだノード。つないでいる間は `isSwitchedOn` を使わない
     public internal(set) var switchInput: UUID?
-    /// 映像の入力
+    /// 映像の入力。エフェクトの追加の入力は `FilterStage.inputs` が持つ
     public internal(set) var inputs: [UUID?] = []
-    /// 前の版で保存した設定にはないので、Optional で持つ
-    private var parameterLinks: [String: UUID]?
-    /// フィルターの設定（`@param` の名前）につないだ、数を出すノード
-    public internal(set) var valueInputs: [String: UUID] {
-        get { parameterLinks ?? [:] }
-        set { parameterLinks = newValue.isEmpty ? nil : newValue }
-    }
-
-    /// 前の版で保存した設定にはないので、Optional で持つ
-    private var isEffectOnly: Bool?
-    /// 影のように後ろに敷くフィルターで、元の絵も重ねて出すか。オフなら、足した分だけを出す
-    public var overlaysOriginal: Bool {
-        get { isEffectOnly != true }
-        set { isEffectOnly = newValue ? nil : true }
-    }
 
     init(id: UUID = UUID(), kind: Kind, x: Double, y: Double) {
         self.id = id
@@ -408,7 +410,12 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     public var mainInput: UUID? { inputs.first ?? nil }
 
     public var item: SceneItem? { if case .source(let item) = kind { item } else { nil } }
-    public var filterID: UUID? { if case .filter(let id) = kind { id } else { nil } }
+    /// 積んだエフェクト。フィルターのノードでなければ空
+    public internal(set) var stages: [FilterStage] {
+        get { if case .filter(let stages) = kind { stages } else { [] } }
+        set { if case .filter = kind { kind = .filter(newValue) } }
+    }
+    public var isFilter: Bool { if case .filter = kind { true } else { false } }
     public var value: Double? { if case .value(let value) = kind { value } else { nil } }
     /// 数の周期と、オン・オフの周期の設定
     public var cycle: CycleSettings? {
@@ -449,12 +456,66 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     /// 映像の通り道ではなく、ほかのノードを動かすためのノードか
     public var isControl: Bool { signal == .number || signal == .toggle }
 
+    /// 映像の入力につないだノードのすべて。エフェクトの追加の入力も含む
+    var imageInputs: [UUID] { (inputs + stages.flatMap(\.inputs)).compactMap { $0 } }
+
     /// スイッチと設定につないだノード
-    var controlInputs: [UUID] { (switchInput.map { [$0] } ?? []) + valueInputs.values }
+    var controlInputs: [UUID] { (switchInput.map { [$0] } ?? []) + stages.flatMap(\.valueInputs.values) }
+
+    mutating func updateStage(_ id: UUID, _ change: (inout FilterStage) -> Void) {
+        if let index = stages.firstIndex(where: { $0.id == id }) { change(&stages[index]) }
+    }
+
+    /// 映像の入力につないだノードを、エフェクトの追加の入力も含めて置き換える。
+    mutating func mapImageInputs(_ transform: (UUID) -> UUID?) {
+        inputs = inputs.map { $0.flatMap(transform) }
+        for index in stages.indices { stages[index].inputs = stages[index].inputs.map { $0.flatMap(transform) } }
+    }
 
     mutating func disconnectControls(where shouldRemove: (UUID) -> Bool) {
         if let id = switchInput, shouldRemove(id) { switchInput = nil }
-        valueInputs = valueInputs.filter { !shouldRemove($0.value) }
+        for index in stages.indices { stages[index].valueInputs = stages[index].valueInputs.filter { !shouldRemove($0.value) } }
+    }
+}
+
+// MARK: 保存した設定の読み込み
+
+extension Node {
+    /// 1 つのノードにフィルターが 1 つだけだった版の書き方
+    private enum SingleFilterKeys: String, CodingKey { case parameterLinks, isEffectOnly }
+    private struct SingleFilterKind: Decodable {
+        struct Value: Decodable { var _0: UUID }
+        var filter: Value
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
+        x = try container.decode(Double.self, forKey: .x)
+        y = try container.decode(Double.self, forKey: .y)
+        isMuted = try container.decode(Bool.self, forKey: .isMuted)
+        switchInput = try container.decodeIfPresent(UUID.self, forKey: .switchInput)
+        inputs = try container.decode([UUID?].self, forKey: .inputs)
+        guard let single = try? container.decode(SingleFilterKind.self, forKey: .kind) else {
+            kind = try container.decode(Kind.self, forKey: .kind)
+            return
+        }
+        let old = try decoder.container(keyedBy: SingleFilterKeys.self)
+        var stage = FilterStage(id: id, filterID: single.filter._0)
+        stage.valueInputs = try old.decodeIfPresent([String: UUID].self, forKey: .parameterLinks) ?? [:]
+        stage.overlaysOriginal = try old.decodeIfPresent(Bool.self, forKey: .isEffectOnly) != true
+        stage.inputs = Array(inputs.dropFirst())
+        inputs = Array(inputs.prefix(1))
+        kind = .filter([stage])
+    }
+}
+
+private extension [UUID?] {
+    /// 足りないところは空にして、`index` 番目に入れる。
+    mutating func set(_ id: UUID, at index: Int) {
+        while count <= index { append(nil) }
+        self[index] = id
     }
 }
 
@@ -463,10 +524,12 @@ public struct InputSocket: Hashable, Sendable {
     public enum Port: Hashable, Sendable {
         /// 映像の入力。上から何番目か
         case image(Int)
+        /// エフェクトの追加の入力（`@input`）。上から何番目か
+        case extra(stage: UUID, Int)
         /// ノードのスイッチ
         case toggle
-        /// フィルターの設定。`@param` の名前
-        case value(String)
+        /// エフェクトの設定。`@param` の名前
+        case value(stage: UUID, String)
     }
 
     public var node: UUID
@@ -477,9 +540,14 @@ public struct InputSocket: Hashable, Sendable {
         port = .image(index)
     }
 
-    public init(node: UUID, parameter: String) {
+    public init(node: UUID, stage: UUID, input: Int) {
         self.node = node
-        port = .value(parameter)
+        port = .extra(stage: stage, input)
+    }
+
+    public init(node: UUID, stage: UUID, parameter: String) {
+        self.node = node
+        port = .value(stage: stage, parameter)
     }
 
     public init(switchOf node: UUID) {
@@ -490,7 +558,7 @@ public struct InputSocket: Hashable, Sendable {
     /// 受け取るもの
     public var signal: Signal {
         switch port {
-        case .image: .image
+        case .image, .extra: .image
         case .toggle: .toggle
         case .value: .number
         }

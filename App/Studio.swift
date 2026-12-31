@@ -339,7 +339,7 @@ final class Studio {
 
     /// 「値」ノードを足す。つなぐ設定があれば、今の値を引き継いで見た目を変えない。
     func addValue(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
-        let filter = socket.flatMap { document.currentScene.graph[$0.node]?.filterID }.flatMap { document.filter($0) }
+        let filter = socket.flatMap { document.currentScene.graph.stage(at: $0) }.flatMap { document.filter($0.filterID) }
         let value = socket.flatMap { parameter(at: $0) }?.value(in: filter?.values ?? [:])
         selectedNodeIDs = [document.addValue(value ?? 0.5, at: point, to: socket).id]
     }

@@ -136,7 +136,7 @@ private struct SampleScene {
             graph.connect(backgroundItem.id, to: InputSocket(node: merge, index: 1))
             guard let filter, let instance else { return }
 
-            graph.add(Node(id: filterNodeID, kind: .filter(instance.id), x: 0, y: 0))
+            graph.add(Node(id: filterNodeID, kind: .filter([FilterStage(id: filterNodeID, filterID: instance.id)]), x: 0, y: 0))
             if filter.definition.drawsBehind, filter.definition.padding == .pixels(0) {
                 // 後ろ全体に描くフィルターは、背景を入れる前の、画面いっぱいの絵にかける
                 let front = Node(kind: .merge, x: 0, y: 0)
@@ -160,7 +160,7 @@ private struct SampleScene {
             var mask = shapeItem
             mask.placement = Placement(x: 170 + sway * 60, y: 30)
             graph.add(Node(item: mask, x: 0, y: 0))
-            for index in filter.definition.inputs.indices { graph.connect(mask.id, to: InputSocket(node: filterNodeID, index: index + 1)) }
+            for index in filter.definition.inputs.indices { graph.connect(mask.id, to: InputSocket(node: filterNodeID, stage: filterNodeID, input: index)) }
         }
         return document
     }

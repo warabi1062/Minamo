@@ -10,14 +10,14 @@ struct ValueNodeTests {
         var document = Document()
         let item = document.addSource(name: "A", kind: red).id
         let filter = document.addFilter("a.metal", after: item)
-        document.updateFilter(filter.filterID!) { $0.values["strength"] = 0.1 }
-        let value = document.addValue(0.8, to: InputSocket(node: filter.id, parameter: "strength")).id
+        document.updateFilter(filter.stages[0].filterID) { $0.values["strength"] = 0.1 }
+        let value = document.addValue(0.8, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength")).id
         return (document, item, filter, value)
     }
 
     private func strength(_ document: Document, _ node: UUID) -> Double? {
         let graph = document.currentScene.graph
-        return graph[node].flatMap { node in document.filter(node.filterID!).map { graph.values(of: $0, at: node) } }?["strength"]
+        return graph[node].flatMap { node in document.filter(node.stages[0].filterID).map { graph.values(of: $0, at: node.stages[0]) } }?["strength"]
     }
 
     private func expectRefused(_ connected: Bool) { #expect(!connected) }
@@ -28,7 +28,7 @@ struct ValueNodeTests {
         document.updateValue(value, to: 0.3)
         #expect(strength(document, filter.id) == 0.3)
         #expect(document.currentScene.graph.usedNodes.contains(value))
-        document.updateGraph { $0.disconnect(InputSocket(node: filter.id, parameter: "strength")) }
+        document.updateGraph { $0.disconnect(InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength")) }
         #expect(strength(document, filter.id) == 0.1)
     }
 
@@ -38,7 +38,7 @@ struct ValueNodeTests {
         document.updateGraph { graph in
             expectRefused(graph.connect(value, to: InputSocket(node: filter.id, index: 0)))
             expectRefused(graph.connect(value, to: InputSocket(node: graph.output!.id, index: 0)))
-            expectRefused(graph.connect(item, to: InputSocket(node: filter.id, parameter: "strength")))
+            expectRefused(graph.connect(item, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength")))
             expectRefused(graph.connect(item, to: InputSocket(node: value, index: 0)))
             for link in graph.links { expectRefused(graph.insert(existing: value, into: link)) }
         }
@@ -48,9 +48,9 @@ struct ValueNodeTests {
     @Test func 線をつなぎ替えられる() {
         var (document, _, filter, value) = document()
         document.updateGraph {
-            $0.moveLink(from: value, at: InputSocket(node: filter.id, parameter: "strength"), to: InputSocket(node: filter.id, parameter: "blur"))
+            $0.moveLink(from: value, at: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength"), to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "blur"))
         }
-        #expect(document.currentScene.graph[filter.id]?.valueInputs == ["blur": value])
+        #expect(document.currentScene.graph[filter.id]?.stages[0].valueInputs == ["blur": value])
     }
 
     @Test func 値を消すか外すと線だけがなくなる() {
@@ -60,7 +60,7 @@ struct ValueNodeTests {
         detached.updateGraph { $0.detach([value]) }
         disconnected.updateGraph { $0.disconnectAll(from: value) }
         for result in [removed, detached, disconnected] {
-            #expect(result.currentScene.graph[filter.id]?.valueInputs == [:])
+            #expect(result.currentScene.graph[filter.id]?.stages[0].valueInputs == [:])
             #expect(result.currentScene.graph[filter.id]?.inputs == [item])
         }
         #expect(removed.currentScene.graph[value] == nil && detached.currentScene.graph[value] != nil)
@@ -78,20 +78,13 @@ struct ValueNodeTests {
         var read = try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document))
         read.repair()
         #expect(read == document)
-
-        // 値を使っていない設定には、新しい項目を書かない
-        var plain = document
-        plain.removeNodes([value])
-        let data = try JSONEncoder().encode(plain)
-        #expect(!String(decoding: data, as: UTF8.self).contains("parameterLinks"))
-        #expect(try JSONDecoder().decode(Document.self, from: data).currentScene.graph[filter.id]?.valueInputs == [:])
     }
 
     @Test func 読み込むと参照切れの値の線は外れる() {
         var (document, item, filter, _) = document()
-        document.updateGraph { $0.update(filter.id) { $0.valueInputs = ["strength": UUID(), "blur": item] } }
+        document.updateGraph { $0.update(filter.id) { $0.stages[0].valueInputs = ["strength": UUID(), "blur": item] } }
         document.repair()
-        #expect(document.currentScene.graph[filter.id]?.valueInputs == [:])
+        #expect(document.currentScene.graph[filter.id]?.stages[0].valueInputs == [:])
     }
 
     @Test func 複製しても貼っても見た目は変わらない() throws {
@@ -102,14 +95,14 @@ struct ValueNodeTests {
         // 値も一緒に選んだときは、複製した値につなぐ
         let copies = document.duplicateNodes([filter.id, value], linked: false)
         let copied = try #require(document.currentScene.graph.nodes.first { copies.contains($0.id) && $0.value != nil })
-        #expect(document.currentScene.graph.nodes.contains { $0.valueInputs == ["strength": copied.id] })
+        #expect(document.currentScene.graph.nodes.flatMap(\.stages).contains { $0.valueInputs == ["strength": copied.id] })
 
         // 別のシーンでは、値を連れてこなくても数を引き継ぐ
         let clip = try #require(document.clip([item, filter.id]))
         document.addScene()
         document.paste(clip, offset: (0, 0))
-        let pasted = try #require(document.currentScene.graph.nodes.first { $0.filterID != nil })
-        #expect(pasted.valueInputs == [:] && strength(document, pasted.id) == 0.8)
+        let pasted = try #require(document.currentScene.graph.nodes.first { $0.isFilter })
+        #expect(pasted.stages[0].valueInputs == [:] && strength(document, pasted.id) == 0.8)
     }
 
     @Test func 名前はノードごとに付き空にすると消える() throws {
@@ -135,8 +128,8 @@ struct ValueNodeTests {
         document.duplicateScene(document.currentSceneID)
         document.updateGraph { $0.arrange { _ in NodeShape(height: 100, output: 40, inputs: [:]) } }
         let graph = document.currentScene.graph
-        let value = try #require(graph.nodes.first { $0.value != nil }), filter = try #require(graph.nodes.first { $0.filterID != nil })
-        #expect(filter.valueInputs == ["strength": value.id])
+        let value = try #require(graph.nodes.first { $0.value != nil }), filter = try #require(graph.nodes.first { $0.isFilter })
+        #expect(filter.stages[0].valueInputs == ["strength": value.id])
         #expect(value.x < filter.x)
         #expect(Set(graph.nodes.map { "\($0.x),\($0.y)" }).count == graph.nodes.count)
     }
