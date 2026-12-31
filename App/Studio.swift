@@ -179,8 +179,7 @@ final class Studio {
 
     private func refreshStatus() {
         if let info = engine.latestFrame?.info {
-            if info.sourceSizes != frameInfo.sourceSizes || info.statuses != frameInfo.statuses
-                || info.framesPerSecond != frameInfo.framesPerSecond { frameInfo = info }
+            if info.sourceSizes != frameInfo.sourceSizes || info.statuses != frameInfo.statuses { frameInfo = info }
             let readings = info.cycles.mapValues(\.rounded)
             if readings != cycles { cycles = readings }
         }

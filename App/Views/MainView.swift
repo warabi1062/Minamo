@@ -104,19 +104,30 @@ struct CameraNotice: View {
     }
 }
 
-/// タイトルバーの右端に出すフレームレートと、並べ方を選ぶボタン。フレームレートは、仮想カメラに出ていない間は消える。
+/// タイトルバーの右端に出す、出力の大きさとコマ数・並べ方を選ぶボタン。
 struct TitlebarStatus: View {
-    static let size = CGSize(width: 220, height: 28)
-    let studio: Studio
+    static let size = CGSize(width: 260, height: 28)
+    @Bindable var studio: Studio
     @Bindable var layout: WindowLayout
 
     var body: some View {
         HStack(spacing: 6) {
-            if studio.cameraExtension.state == .installed, studio.cameraState == .connected {
-                // 流したままになっているのに気づけるようにする
-                if studio.showsTestPattern { Text("テスト映像").foregroundStyle(.orange) }
-                Text("\(studio.frameInfo.framesPerSecond) fps").monospacedDigit().foregroundStyle(.secondary)
+            // 流したままになっているのに気づけるようにする
+            if studio.showsTestPattern { Text("テスト映像").foregroundStyle(.orange) }
+            Menu {
+                Picker("大きさ", selection: $studio.outputSize) {
+                    ForEach(OutputSize.allCases, id: \.self) { Text($0.label) }
+                }
+                .pickerStyle(.inline)
+                Picker("コマ数", selection: $studio.outputRate) {
+                    ForEach(OutputRate.allCases, id: \.self) { Text($0.label) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text("\(studio.outputSize.label)・\(studio.outputRate.label)")
             }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("仮想カメラに出す大きさとコマ数")
             Menu {
                 Picker("レイアウト", selection: $layout.arrangement) {
                     ForEach(PaneArrangement.allCases, id: \.self) { Label($0.label, systemImage: $0.symbolName) }
