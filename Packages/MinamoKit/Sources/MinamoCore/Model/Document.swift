@@ -6,7 +6,7 @@ import Foundation
 public struct Document: Codable, Equatable, Sendable {
     /// 読み込み時には、まだ見ていない。Optional でない項目を足すと今までの設定が読めなくなるので、
     /// 形を変えるときは、この番号を上げて古い版からの移行を用意する。
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     public var version = Document.currentVersion
     public var sources: [Source] = []
@@ -31,17 +31,17 @@ public struct Document: Codable, Equatable, Sendable {
 
     /// 読み込んだ設定の参照切れを直す。シーンが 1 つもなければ初期状態に戻す。
     public mutating func repair() {
+        version = Self.currentVersion
         if scenes.isEmpty { self = Document() }
         let sourceIDs = Set(sources.map(\.id))
         let filterIDs = Set(filters.map(\.id))
         for index in scenes.indices {
             scenes[index].graph.repair { node in
-                node.stages.removeAll { !filterIDs.contains($0.filterID) }
-                return switch node.kind {
+                switch node.kind {
                 case .source(let item): item.id == node.id && sourceIDs.contains(item.sourceID)
-                case .filter: !node.stages.isEmpty
+                case .effect(let effect): filterIDs.contains(effect.filterID)
                 case .value, .cycle: node.number?.isFinite == true
-                case .merge, .output, .switchCycle: true
+                case .stack, .merge, .output, .switchCycle: true
                 }
             }
         }
@@ -53,7 +53,7 @@ public struct Document: Codable, Equatable, Sendable {
     public mutating func removeUnused() {
         let nodes = scenes.flatMap(\.graph.nodes)
         let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID })
-        let filterIDs = Set(nodes.flatMap(\.stages).map(\.filterID))
+        let filterIDs = Set(nodes.compactMap(\.effect?.filterID))
         sources.removeAll { !sourceIDs.contains($0.id) }
         filters.removeAll { !filterIDs.contains($0.id) }
     }

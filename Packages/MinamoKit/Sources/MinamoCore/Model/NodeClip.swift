@@ -14,20 +14,20 @@ extension Document {
     public func clip(_ ids: Set<UUID>) -> NodeClip? {
         let nodes = currentScene.graph.nodes.filter { ids.contains($0.id) && $0.kind != .output }
         guard !nodes.isEmpty else { return nil }
-        let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID }), filterIDs = Set(nodes.flatMap(\.stages).map(\.filterID))
-        let values = Set(nodes.flatMap(\.stages).flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
+        let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID }), filterIDs = Set(nodes.compactMap(\.effect?.filterID))
+        let values = Set(nodes.compactMap(\.effect).flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
         return NodeClip(
             nodes: nodes, sources: sources.filter { sourceIDs.contains($0.id) }, filters: filters.filter { filterIDs.contains($0.id) },
             values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.number.map { (id, $0) } }))
     }
 
     /// 今のシーンに貼る。貼ったものどうしの線だけをつなぎ、線の途中に挟めるように、外の映像とはつながない。
-    /// スイッチや設定につないだノードは、同じシーンにあればつないだままにする。
+    /// エフェクトや、スイッチと設定につないだノードは、同じシーンにあればつないだままにする。
     /// - Parameter linked: 設定を元と共有する。元が残っていないものは、新しく作る
     /// - Returns: 貼ったノード
     @discardableResult
     public mutating func paste(_ clip: NodeClip, linked: Bool = false, offset: (x: Double, y: Double)) -> Set<UUID> {
-        let existing = Set(currentScene.graph.nodes.filter(\.isControl).map(\.id))
+        let existing = Set(currentScene.graph.nodes.filter { $0.isControl || $0.isEffect }.map(\.id))
         let copies = Dictionary(clip.nodes.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
         var pasted: Set<UUID> = []
         for original in clip.nodes {
@@ -38,6 +38,7 @@ extension Document {
             node.mapImageInputs { copies[$0] }
             func control(_ id: UUID) -> UUID? { copies[id] ?? (existing.contains(id) ? id : nil) }
             node.switchInput = original.switchInput.flatMap(control)
+            node.effects = original.effects.compactMap(control)
             // 周期を置いてきたノードが、オンのままにならないようにする
             if original.switchInput != nil, node.switchInput == nil { node.isSwitchedOn = false }
             switch node.kind {
@@ -52,25 +53,21 @@ extension Document {
                     item.sourceID = source.id
                 }
                 node.kind = .source(item)
-            case .filter(var stages):
-                for index in stages.indices {
-                    let original = stages[index]
-                    stages[index].id = UUID()
-                    stages[index].valueInputs = original.valueInputs.compactMapValues(control)
-                    guard !linked || filter(original.filterID) == nil,
-                          var filter = clip.filters.first(where: { $0.id == original.filterID }) else { continue }
+            case .effect(var effect):
+                let inputs = effect.valueInputs
+                effect.valueInputs = inputs.compactMapValues(control)
+                if !linked || filter(effect.filterID) == nil {
+                    guard var filter = clip.filters.first(where: { $0.id == effect.filterID }) else { continue }
                     filter.id = UUID()
-                    for (name, id) in original.valueInputs where stages[index].valueInputs[name] == nil {
+                    for (name, id) in inputs where effect.valueInputs[name] == nil {
                         if let value = clip.values[id] { filter.values[name] = value }
                     }
                     filters.append(filter)
-                    stages[index].filterID = filter.id
+                    effect.filterID = filter.id
                 }
-                stages.removeAll { filter($0.filterID) == nil }
-                if stages.isEmpty { continue }
-                node.stages = stages
+                node.kind = .effect(effect)
             case .merge: node.inputs.removeAll { $0 == nil }
-            case .value, .cycle, .switchCycle: break
+            case .stack, .value, .cycle, .switchCycle: break
             case .output: continue
             }
             updateGraph { $0.add(node) }

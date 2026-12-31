@@ -4,7 +4,7 @@ import Testing
 
 struct SwitchTests {
     private var document: Document
-    private let filter: Node
+    private let filter: AppliedFilter
     private let cycle: Node
 
     init() {
@@ -34,11 +34,12 @@ struct SwitchTests {
 
     @Test mutating func 種類の違うものはつなげない() {
         let number = document.addCycle(), value = document.addValue(1), merge = graph.nodes.first { $0.kind == .merge }!
-        #expect(!graph.canConnect(cycle.id, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "strength")))
+        #expect(!graph.canConnect(cycle.id, to: InputSocket(node: filter.effect, parameter: "strength")))
         #expect(!graph.canConnect(cycle.id, to: InputSocket(node: filter.id, index: 0)))
         #expect(!graph.canConnect(number.id, to: InputSocket(switchOf: filter.id)))
         #expect(!graph.canConnect(value.id, to: InputSocket(switchOf: filter.id)))
         #expect(!graph.canConnect(filter.id, to: InputSocket(switchOf: filter.id)))
+        #expect(graph.canConnect(cycle.id, to: InputSocket(switchOf: filter.effect)))
         // ソースと「レイヤー合成」にもスイッチがある。最終出力と、数やオン・オフを出すノードにはない
         #expect(graph.canConnect(cycle.id, to: InputSocket(switchOf: merge.id)))
         #expect(graph.canConnect(cycle.id, to: InputSocket(switchOf: graph.items[0].id)))
@@ -49,7 +50,7 @@ struct SwitchTests {
     @Test mutating func 使われているノードとして数え消すと線も消える() {
         #expect(graph.usedNodes.contains(cycle.id))
         document.updateCycle(cycle.id, .intervalMinimum, to: 5)
-        #expect(graph[cycle.id]?.signal == .toggle && graph[cycle.id]?.cycle?[.intervalMinimum] == 5)
+        #expect(graph[cycle.id]?.outputs == [.toggle] && graph[cycle.id]?.cycle?[.intervalMinimum] == 5)
         document.removeNodes([cycle.id])
         #expect(switchInput == nil && graph[filter.id] != nil)
     }
@@ -73,29 +74,28 @@ struct SwitchTests {
     }
 
     @Test mutating func 元の絵も重ねるかは保存され複製しても引き継ぐ() throws {
-        let id = filter.id, stage = filter.stages[0].id
-        document.updateGraph { $0.updateStage(stage) { $0.overlaysOriginal = false } }
+        let id = filter.effect
+        document.updateGraph { $0.updateEffect(id) { $0.overlaysOriginal = false } }
         let read = try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document))
-        #expect(read.currentScene.graph[id]?.stages[0].overlaysOriginal == false)
+        #expect(read.currentScene.graph[id]?.effect?.overlaysOriginal == false)
         let copy = document.duplicateNodes([id], linked: true).first!
-        #expect(graph[copy]?.stages[0].overlaysOriginal == false)
+        #expect(graph[copy]?.effect?.overlaysOriginal == false)
         // 設定を共有していても、エフェクトごとに選べる
-        let copied = graph[copy]!.stages[0].id
-        document.updateGraph { $0.updateStage(copied) { $0.overlaysOriginal = true } }
-        #expect(graph[id]?.stages[0].overlaysOriginal == false)
+        document.updateGraph { $0.updateEffect(copy) { $0.overlaysOriginal = true } }
+        #expect(graph[id]?.effect?.overlaysOriginal == false)
     }
 
     @Test mutating func コピーした周期につなぎ直し置いてきたらオフにする() throws {
         document.duplicateNodes([filter.id, cycle.id], linked: false)
-        let copied = try #require(graph.nodes.first { $0.isFilter && $0.id != filter.id })
-        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.signal == .toggle)
+        let copied = try #require(graph.nodes.first { $0.isStack && $0.id != filter.id })
+        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.outputs == [.toggle])
 
         let clip = try #require(document.clip([filter.id]))
         document.paste(clip, offset: (0, 0))
         #expect(graph.nodes.last?.switchInput == cycle.id)
         document.addScene()
         document.paste(clip, offset: (0, 0))
-        let pasted = try #require(graph.nodes.first { $0.isFilter })
+        let pasted = try #require(graph.nodes.first { $0.isStack })
         #expect(pasted.switchInput == nil && !pasted.isSwitchedOn)
     }
 
@@ -114,7 +114,7 @@ struct SwitchTests {
 
     @Test mutating func シーンを複製すると複製した周期につながる() throws {
         document.duplicateScene(document.currentSceneID)
-        let copied = try #require(graph.nodes.first { $0.isFilter })
-        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.signal == .toggle)
+        let copied = try #require(graph.nodes.first { $0.isStack })
+        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.outputs == [.toggle])
     }
 }

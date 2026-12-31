@@ -341,19 +341,55 @@ final class Studio {
     /// 足すノードの種類
     enum NewNode {
         case filter(file: String)
+        case stack
         case merge
     }
 
-    /// 選択中のノードのすぐ後に挟む。選んでいなければ、最終出力の直前に挟む。
+    /// 選択中のノードのすぐ後に挟む。選んでいなければ、最終出力の直前に挟む。フィルターは、隣の「エフェクト合成」に加える。
     func insertNode(_ new: NewNode) {
         let graph = document.currentScene.graph
         let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { graph[$0] } : nil
-        addNode(new, after: selected?.isControl != true ? selected?.id ?? graph.output?.id : graph.output?.id)
+        if case .filter(let file) = new, let selected, selected.isEffect { return applyFilter(file, after: selected.id) }
+        guard let previous = selected.flatMap({ $0.kind == .output || graph.isOnImagePath($0.id) ? $0.id : nil }) ?? graph.output?.id else { return }
+        insertNode(new, after: previous)
+    }
+
+    func insertNode(_ new: NewNode, after previous: UUID) {
+        switch new {
+        case .filter(let file): applyFilter(file, after: previous)
+        case .stack: selectedNodeIDs = [document.addStack(after: previous).id]
+        case .merge: selectedNodeIDs = [document.addMerge(after: previous).id]
+        }
+    }
+
+    /// `previous` の映像に、エフェクトを 1 つかける。
+    func applyFilter(_ file: String, after previous: UUID) {
+        beginDrag()
+        defer { endDrag() }
+        let new = document.applyFilter(file, after: previous)
+        tuck(new.effect, beside: new.stack)
+        selectedNodeIDs = [new.effect]
+    }
+
+    /// エフェクトを、「エフェクト合成」の左の列の、空いているところに置く。
+    private func tuck(_ effect: UUID, beside stack: UUID) {
+        let layouts = nodeLayouts
+        guard let size = layouts.first(where: { $0.node.id == effect })?.frame.size,
+              let target = layouts.first(where: { $0.node.id == stack })?.frame else { return }
+        var place = CGRect(origin: CGPoint(x: target.minX - Graph.columnWidth, y: target.minY), size: size)
+        let taken = layouts.filter { $0.node.id != effect }.map { $0.frame.insetBy(dx: -12, dy: -24) }
+        while let bottom = taken.filter({ $0.intersects(place) }).map(\.maxY).max() { place.origin.y = bottom }
+        document.updateGraph {
+            $0.update(effect) {
+                $0.x = place.minX
+                $0.y = place.minY
+            }
+        }
     }
 
     /// 「値」ノードを足す。つなぐ設定があれば、今の値を引き継いで見た目を変えない。
     func addValue(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
-        let filter = socket.flatMap { document.currentScene.graph.stage(at: $0) }.flatMap { document.filter($0.filterID) }
+        let filter = socket.flatMap { document.currentScene.graph[$0.node]?.effect }.flatMap { document.filter($0.filterID) }
         let value = socket.flatMap { parameter(at: $0) }?.value(in: filter?.values ?? [:])
         selectedNodeIDs = [document.addValue(value ?? 0.5, at: point, to: socket).id]
     }
@@ -371,11 +407,13 @@ final class Studio {
     /// 次を待たずに、今すぐ値を選び直すか、オンにする。
     func fireCycle(_ id: UUID) { engine.fireCycle(id) }
 
+    /// 線につながずに置く。フィルターは、エフェクトのノードだけを置く。
     @discardableResult
-    func addNode(_ new: NewNode, after previous: UUID? = nil, at point: CGPoint = .zero) -> UUID {
+    func addNode(_ new: NewNode, at point: CGPoint) -> UUID {
         let node = switch new {
-        case .filter(let file): document.addFilter(file, after: previous, x: point.x, y: point.y)
-        case .merge: document.addMerge(after: previous, x: point.x, y: point.y)
+        case .filter(let file): document.addEffect(file, at: point)
+        case .stack: document.addStack(x: point.x, y: point.y)
+        case .merge: document.addMerge(x: point.x, y: point.y)
         }
         selectedNodeIDs = [node.id]
         return node.id
@@ -421,6 +459,13 @@ final class Studio {
         document.updateGraph { graph in
             for id in ids { graph.update(id) { if $0.hasSwitch, $0.switchInput == nil { $0.isSwitchedOn.toggle() } } }
         }
+    }
+
+    /// エフェクトの設定項目を開け閉めする。1 つでも開いていれば、すべて閉じる。
+    func toggleFolding(_ ids: Set<UUID>) {
+        let graph = document.currentScene.graph
+        let isExpanded = !ids.contains { graph[$0]?.effect?.isExpanded == true }
+        document.updateGraph { graph in for id in ids { graph.updateEffect(id) { $0.isExpanded = isExpanded } } }
     }
 
     /// 整列した回数。変わったら、ノード編集が全体を表示する

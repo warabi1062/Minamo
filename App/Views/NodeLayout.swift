@@ -4,26 +4,27 @@ import SwiftUI
 /// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
 ///
 /// 上から、見出し → 映像の入口 → 出口 → スイッチ → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
-/// フィルターでは、設定項目の代わりに、積んだエフェクトの見出しと設定項目が上から順に並ぶ。
-/// スイッチとフィルターの設定項目は、「値」や周期をつなぐ入口も兼ねる。
+/// エフェクトの出口は、かけた後の映像と、「エフェクト合成」につなぐものの 2 つ。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
         case output(String)
+        /// エフェクトの、かける映像の入口と、かけた後の映像の出口
+        case through
+        /// エフェクトの、「エフェクト合成」につなぐ出口
+        case effectOutput
         /// 知らせ。押すと全文が出る
         case message(String)
         case setting(SourceSetting)
         /// ノードのスイッチ
         case toggle
-        /// 積んだエフェクトの見出し。押すと設定項目を開け閉めし、上下に動かすと順が変わる
-        case stage(FilterStage)
-        /// エフェクトの追加の映像の入口
-        case extra(FilterStage, Int, String)
         /// 後ろに敷くエフェクトの、元の絵も重ねるかのスイッチ
-        case original(FilterStage)
-        case parameter(FilterStage, FilterDefinition.Parameter)
-        /// エフェクトを積むボタン
-        case addStage
+        case original
+        case parameter(FilterDefinition.Parameter)
+        /// 「エフェクト合成」につないだエフェクト。上下に動かすと順が変わる
+        case effect(Int, String)
+        /// 「エフェクト合成」の、最後につなぐ入口。押すと、足すエフェクトを選べる
+        case addEffect
         /// 「値」ノードの数。出口も兼ねる
         case value(String)
         /// 「周期」ノードの、最小と最大がある設定
@@ -48,17 +49,19 @@ struct NodeLayout {
     static let header: CGFloat = 28
     static let row: CGFloat = 24
     static let bottom: CGFloat = 6
-    /// エフェクトの見出しの、スイッチと、設定を共有している数
-    static let stageSwitchWidth: CGFloat = 36
-    static let sharedWidth: CGFloat = 30
+    /// エフェクトの見出しの、左端の開け閉めのボタンと、右端の設定を共有している数
+    static let foldWidth: CGFloat = 24
+    static let sharedWidth: CGFloat = 34
     /// ソースの見出しの右端の、ロックのボタン
     static let lockWidth: CGFloat = 30
 
     let node: Node
     let rows: [Row]
+    private let isShared: Bool
 
     init(_ node: Node, studio: Studio) {
         self.node = node
+        isShared = node.effect.map { studio.document.users(ofFilter: $0.filterID) > 1 } ?? false
         switch node.kind {
         case .source(let item):
             let source = studio.document.source(item.sourceID)
@@ -66,8 +69,12 @@ struct NodeLayout {
             rows += (source.map { Self.settings($0.kind) } ?? []).map { .setting($0) }
             if let message = studio.frameInfo.statuses[item.sourceID]?.message { rows.append(.message(message)) }
             self.rows = rows
-        case .filter(let stages):
-            rows = [.input(0, "映像"), .output("映像"), .toggle] + stages.flatMap { Self.rows($0, studio: studio) } + [.addStage]
+        case .effect(let effect):
+            rows = [.through, .effectOutput, .toggle] + Self.rows(effect, inputs: Array(node.inputs.dropFirst()), studio: studio)
+        case .stack(let effects):
+            let graph = studio.document.currentScene.graph
+            rows = [.input(0, "映像"), .output("映像"), .toggle]
+                + effects.enumerated().map { .effect($0, graph[$1].map { studio.title(of: $0) } ?? "") } + [.addEffect]
         case .merge:
             let graph = studio.document.currentScene.graph
             rows = node.inputs.enumerated().map { index, id in
@@ -94,10 +101,10 @@ struct NodeLayout {
         }
     }
 
-    private static func rows(_ stage: FilterStage, studio: Studio) -> [Row] {
-        let file = studio.document.filter(stage.filterID)?.file
+    private static func rows(_ effect: Effect, inputs: [UUID?], studio: Studio) -> [Row] {
+        let file = studio.document.filter(effect.filterID)?.file
         let entry = file.flatMap(studio.filterEntry), definition = entry?.definition
-        var rows: [Row] = [.stage(stage)]
+        var rows: [Row] = []
         if let error = entry?.error {
             let state = definition == nil ? "エラーのため、このフィルターは効いていません。ファイルを直して保存すると、また効きます。"
                 : "エラーのため、直す前の内容で動いています。ファイルを直して保存すると、反映されます。"
@@ -105,13 +112,13 @@ struct NodeLayout {
         } else if entry == nil, let file, !studio.filterEntries.isEmpty {
             rows.append(.message("\(file) が見つかりません。ファイルを戻すと、また使えます。"))
         }
-        guard stage.isExpanded else { return rows }
+        guard effect.isExpanded else { return rows }
         // 定義が読めない間も、つながっている線は見えるようにする
         let labels = definition?.inputs.map(\.label) ?? []
-        let count = max(labels.count, (stage.inputs.lastIndex { $0 != nil } ?? -1) + 1)
-        rows += (0..<count).map { .extra(stage, $0, labels.indices.contains($0) ? labels[$0] : "入力 \($0 + 2)") }
-        if definition?.drawsBehind == true { rows.append(.original(stage)) }
-        return rows + (definition?.parameters ?? []).map { .parameter(stage, $0) }
+        let count = max(labels.count, (inputs.lastIndex { $0 != nil } ?? -1) + 1)
+        rows += (0..<count).map { .input($0 + 1, labels.indices.contains($0) ? labels[$0] : "入力 \($0 + 2)") }
+        if definition?.drawsBehind == true { rows.append(.original) }
+        return rows + (definition?.parameters ?? []).map { .parameter($0) }
     }
 
     private static func duration(_ seconds: Double) -> String {
@@ -149,27 +156,14 @@ struct NodeLayout {
         return (maximum.offsetBy(dx: -rangeWidth - rangeGap, dy: 0), maximum)
     }
 
-    /// エフェクトの見出しの中の、押せる場所。`row` は左右の余白を除いた行
-    static func stageFrames(in row: CGRect) -> (toggle: CGRect, shared: CGRect) {
-        let toggle = CGRect(x: row.maxX - stageSwitchWidth, y: row.minY, width: stageSwitchWidth, height: row.height)
-        return (toggle, CGRect(x: toggle.minX - sharedWidth, y: row.minY, width: sharedWidth, height: row.height))
+    /// エフェクトの設定項目を開け閉めするところ
+    var foldFrame: CGRect? {
+        node.isEffect ? CGRect(x: node.x, y: node.y, width: Self.foldWidth, height: Self.header) : nil
     }
 
-    /// 積んだエフェクトの上端の高さ。最後に、積むボタンの上端が入る
-    var stageEdges: [CGFloat] {
-        rows.enumerated().compactMap { index, row in
-            switch row {
-            case .stage, .addStage: frame(ofRow: index).minY
-            default: nil
-            }
-        }
-    }
-
-    /// `y` で離したときに、何番目のエフェクトの前に入るか。エフェクトの行より上なら nil
-    func stageIndex(atY y: CGFloat) -> Int? {
-        let edges = stageEdges
-        guard let first = edges.first, y >= first else { return nil }
-        return zip(edges, edges.dropFirst()).count { ($0 + $1) / 2 < y }
+    /// エフェクトの設定をほかでも使っているときの、その数
+    var sharedFrame: CGRect? {
+        isShared ? CGRect(x: frame.maxX - Self.sharedWidth, y: node.y, width: Self.sharedWidth, height: Self.header) : nil
     }
 
     var lockFrame: CGRect? {
@@ -180,26 +174,42 @@ struct NodeLayout {
     /// ノードの名前。ダブルクリックで変えられる
     var nameFrame: CGRect? {
         if node.kind == .output { return nil }
-        let end = lockFrame?.minX ?? frame.maxX - 8
+        let end = (lockFrame ?? sharedFrame)?.minX ?? frame.maxX - 8
         return CGRect(x: node.x + 24, y: node.y, width: end - node.x - 24, height: Self.header)
     }
 
-    /// 「レイヤー合成」の、その高さにある入力の番号。
+    /// 「レイヤー合成」の映像か、「エフェクト合成」のエフェクトの、その高さにあるものの番号。
     func inputIndex(atY y: CGFloat) -> Int {
-        guard let first = rows.firstIndex(where: { if case .input = $0 { true } else { false } }) else { return 0 }
+        let first = rows.firstIndex { row in
+            switch row {
+            case .effect: true
+            case .input: !node.isStack
+            default: false
+            }
+        }
+        guard let first else { return 0 }
         let index = Int(((y - frame(ofRow: first).minY) / Self.row).rounded(.down))
-        return min(max(index, 0), max(node.inputs.count - 1, 0))
+        return min(max(index, 0), max((node.isStack ? node.effects.count : node.inputs.count) - 1, 0))
     }
 
-    var outputSocket: CGPoint? {
-        rows.firstIndex { switch $0 { case .output, .value: true; default: false } }
-            .map { CGPoint(x: frame.maxX, y: frame(ofRow: $0).midY) }
+    var outputSockets: [(signal: Signal, point: CGPoint)] {
+        rows.enumerated().compactMap { index, row in
+            let signal: Signal? = switch row {
+            case .output, .value: node.outputs.first
+            case .through: .image
+            case .effectOutput: .effect
+            default: nil
+            }
+            return signal.map { ($0, CGPoint(x: frame.maxX, y: frame(ofRow: index).midY)) }
+        }
     }
+
+    func point(of signal: Signal) -> CGPoint? { outputSockets.first { $0.signal == signal }?.point }
 
     /// 整列に使う寸法
     var shape: NodeShape {
         NodeShape(
-            height: height, output: outputSocket.map { Double($0.y) - node.y } ?? 0,
+            height: height, outputs: Dictionary(uniqueKeysWithValues: outputSockets.map { ($0.signal, Double($0.point.y) - node.y) }),
             inputs: Dictionary(uniqueKeysWithValues: (inputSockets + foldedSockets).map { ($0.socket.port, Double($0.point.y) - node.y) }))
     }
 
@@ -210,10 +220,12 @@ struct NodeLayout {
             let socket: InputSocket
             switch value {
             case .input(let index, _): socket = InputSocket(node: node.id, index: index)
+            case .through: socket = InputSocket(node: node.id, index: 0)
             case .toggle: socket = InputSocket(switchOf: node.id)
-            case .extra(let stage, let index, _): socket = InputSocket(node: node.id, stage: stage.id, input: index)
-            case .parameter(let stage, let parameter): socket = InputSocket(node: node.id, stage: stage.id, parameter: parameter.name)
-            case .output, .message, .stage, .original, .addStage, .setting, .value, .range, .fire: return nil
+            case .effect(let index, _): socket = InputSocket(node: node.id, effect: index)
+            case .addEffect: socket = InputSocket(node: node.id, effect: node.effects.count)
+            case .parameter(let parameter): socket = InputSocket(node: node.id, parameter: parameter.name)
+            case .output, .effectOutput, .message, .original, .setting, .value, .range, .fire: return nil
             }
             return (socket, CGPoint(x: node.x, y: frame(ofRow: row).midY))
         }
@@ -221,12 +233,10 @@ struct NodeLayout {
 
     /// 設定項目を閉じたエフェクトの、つないである入口。線が見えなくならないように、見出しに集める。開くまでつかめない
     var foldedSockets: [(socket: InputSocket, point: CGPoint)] {
-        rows.enumerated().flatMap { row, value -> [(socket: InputSocket, point: CGPoint)] in
-            guard case .stage(let stage) = value, !stage.isExpanded else { return [] }
-            let sockets = stage.inputs.indices.filter { stage.inputs[$0] != nil }.map { InputSocket(node: node.id, stage: stage.id, input: $0) }
-                + stage.valueInputs.keys.sorted().map { InputSocket(node: node.id, stage: stage.id, parameter: $0) }
-            return sockets.map { ($0, CGPoint(x: node.x, y: frame(ofRow: row).midY)) }
-        }
+        guard let effect = node.effect, !effect.isExpanded else { return [] }
+        let sockets = node.inputs.indices.dropFirst().filter { node.inputs[$0] != nil }.map { InputSocket(node: node.id, index: $0) }
+            + effect.valueInputs.keys.sorted().map { InputSocket(node: node.id, parameter: $0) }
+        return sockets.map { ($0, CGPoint(x: node.x, y: node.y + Self.header / 2)) }
     }
 }
 
@@ -237,7 +247,8 @@ extension Studio {
     func defaultTitle(of node: Node) -> String {
         switch node.kind {
         case .source(let item): document.source(item.sourceID)?.name ?? ""
-        case .filter(let stages): stages.map { filterTitle($0.filterID) }.joined(separator: "・")
+        case .effect(let effect): filterTitle(effect.filterID)
+        case .stack: "エフェクト合成"
         case .merge: "レイヤー合成"
         case .output: "最終出力"
         case .value: "値"
@@ -276,15 +287,15 @@ extension Studio {
 
     /// `socket` が受け取る設定
     func parameter(at socket: InputSocket) -> FilterDefinition.Parameter? {
-        guard case .value(_, let name) = socket.port, let stage = document.currentScene.graph.stage(at: socket),
-              let file = document.filter(stage.filterID)?.file else { return nil }
+        guard case .value(let name) = socket.port, let effect = document.currentScene.graph[socket.node]?.effect,
+              let file = document.filter(effect.filterID)?.file else { return nil }
         return filterEntry(file)?.definition?.parameters.first { $0.name == name }
     }
 
     /// 「赤い札 › 影」のように、元のソースから書いた名前。
     func pathTitle(of node: Node, in graph: Graph) -> String {
         var origin = node
-        while origin.isFilter, let previous = origin.mainInput.flatMap({ graph[$0] }) { origin = previous }
+        while origin.isStack || origin.isEffect, let previous = origin.mainInput.flatMap({ graph[$0] }) { origin = previous }
         return origin.id == node.id ? title(of: node) : "\(title(of: origin)) › \(title(of: node))"
     }
 
@@ -316,22 +327,13 @@ final class NodeEditorState {
     var selectionBox: CGRect?
     /// 離すと挟まる線
     var insertionTarget: NodeLink?
-    /// 上下に動かしている「レイヤー合成」の入力
+    /// 上下に動かしている、「レイヤー合成」の映像か「エフェクト合成」のエフェクト
     var movingInput: InputSocket?
-    /// 上下に動かしているエフェクト
-    var movingStage: UUID?
-    /// 離すとエフェクトが入るところ
-    var stackTarget: StackTarget?
-
-    struct StackTarget: Equatable {
-        var node: UUID
-        /// 何番目のエフェクトの前か
-        var index: Int
-    }
 
     struct PendingLink {
         /// nil なら、入口から逆向きに引いている
         var from: UUID?
+        var signal: Signal
         /// もともとつながっていたところ、または逆向きに引き始めた入口
         var socket: InputSocket?
         var end: CGPoint

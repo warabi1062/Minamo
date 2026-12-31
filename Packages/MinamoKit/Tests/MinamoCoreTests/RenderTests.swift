@@ -98,7 +98,7 @@ struct RenderTests {
         let second = document.addFilter("add.metal", after: first.id)
         // 0.4 / 2 + 0.2 = 0.4
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 102, g: 102, b: 102)))
-        document.updateFilter(second.stages[0].filterID) { $0.values["amount"] = 0.6 }
+        document.updateFilter(second.filterID) { $0.values["amount"] = 0.6 }
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
         document.updateGraph { $0.update(second.id) { $0.isSwitchedOn = false } }
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
@@ -113,7 +113,7 @@ struct RenderTests {
         let item = document.addSource(name: "a", kind: color(0, 0, 1))
         let filter = document.addFilter("red.metal", after: item.id)
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 0, b: 0))
-        let value = document.addValue(0.5, to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "level"))
+        let value = document.addValue(0.5, to: InputSocket(node: filter.effect, parameter: "level"))
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 128, g: 0, b: 0)))
         document.updateValue(value.id, to: 9)
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
@@ -127,7 +127,7 @@ struct RenderTests {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(0, 0, 1))
         let filter = document.addFilter("red.metal", after: item.id)
-        let cycle = document.addCycle(to: InputSocket(node: filter.id, stage: filter.stages[0].id, parameter: "level"))
+        let cycle = document.addCycle(to: InputSocket(node: filter.effect, parameter: "level"))
         document.updateCycle(cycle.id, .intervalMinimum, to: 0.1)
         document.updateCycle(cycle.id, .intervalMaximum, to: 100)
         document.updateCycle(cycle.id, .valueMinimum, to: 0)
@@ -189,7 +189,7 @@ struct RenderTests {
         let pattern = document.addFilter("pattern.metal", after: item.id)
         if let file {
             let filter = document.addFilter(file, after: pattern.id)
-            if let strength { document.updateFilter(filter.stages[0].filterID) { $0.values["strength"] = strength } }
+            if let strength { document.updateFilter(filter.filterID) { $0.values["strength"] = strength } }
         }
         engine.setDocument(document)
         for frame in 0..<30 { _ = engine.drawFrame(time: Double(frame) / 30) }
@@ -237,7 +237,7 @@ struct RenderTests {
         let filter = document.addFilter("blur.metal", after: item.id)
         #expect(try draw(engine, document)[0, 0].isClose(to: Pixel(r: 255, g: 255, b: 255)))
 
-        document.updateFilter(filter.stages[0].filterID) { $0.file = "crop.metal"; $0.values = ["round": 1, "square": 1] }
+        document.updateFilter(filter.filterID) { $0.file = "crop.metal"; $0.values = ["round": 1, "square": 1] }
         let image = try draw(engine, document)
         let white = Pixel(r: 255, g: 255, b: 255), black = Pixel(r: 0, g: 0, b: 0)
         #expect(image[200, 100] == white && image[200, 2] == white && image[102, 100] == white)
@@ -259,20 +259,21 @@ struct RenderTests {
         }
     }
 
-    /// `files` を、直列につないだときと、1 つのノードに積んだときの絵が同じになるか
+    /// `files` を、直列につないだときと、1 つの「エフェクト合成」でかけたときの絵が同じになるか
     @Test(arguments: [
         ["half.metal", "add.metal"], ["add.metal", "half.metal"],
         // 余白を広げるもの、前の絵を使うもの、後ろに敷くものを混ぜる
         ["count.metal", "shadow.metal", "count.metal", "outline.metal"], ["glitch.metal", "hue.metal", "shadow.metal", "speed-lines.metal", "pencil.metal"],
     ])
-    func 積んでも直列につないだのと同じ絵になる(files: [String]) throws {
+    func まとめてかけても直列につないだのと同じ絵になる(files: [String]) throws {
         var serial = Document()
         let item = serial.addSource(name: "a", kind: color(0.2, 0.5, 0.7, width: 200, height: 200), placement: Placement(x: 60, y: 60, scaleX: 1.5, scaleY: 1.5))
         var stacked = serial
         var last = item.id
         for file in files { last = serial.addFilter(file, after: last).id }
         let node = stacked.addFilter(files[0], after: item.id)
-        for file in files.dropFirst() { stacked.addStage(file, to: node.id) }
+        for file in files.dropFirst() { stacked.applyFilter(file, after: node.id) }
+        #expect(stacked.currentScene.graph[node.id]?.effects.count == files.count)
 
         func frames(_ document: Document) throws -> Image {
             let engine = try engine(filters: ["half.metal": half, "add.metal": add, "count.metal": count])
@@ -280,28 +281,59 @@ struct RenderTests {
             for frame in 0..<4 { _ = engine.drawFrame(time: Double(frame) / 30) }
             return Image(try #require(engine.drawFrame(time: 0.2)).buffer)
         }
-        let a = try frames(serial), b = try frames(stacked)
+        // エフェクトを、映像の線に 1 つずつ直接挟む。いつも同じノードのすぐ後に挟むので、最後にかけるものから入れる
+        var direct = stacked
+        direct.updateGraph { graph in
+            for effect in graph[node.id]!.effects.reversed() {
+                graph.disconnectAll(from: effect, .effect)
+                graph.insert(existing: effect, into: graph.links.first { $0.from == node.id }!)
+            }
+        }
+        for effect in stacked.currentScene.graph[node.id]!.effects {
+            #expect(direct.currentScene.graph[effect]?.mainInput != nil)
+        }
+        let a = try frames(serial), b = try frames(stacked), c = try frames(direct)
         var differences = 0
-        for y in stride(from: 0, to: 480, by: 3) { for x in stride(from: 0, to: 480, by: 3) where a[x, y] != b[x, y] { differences += 1 } }
+        for y in stride(from: 0, to: 480, by: 3) { for x in stride(from: 0, to: 480, by: 3) where a[x, y] != b[x, y] || a[x, y] != c[x, y] { differences += 1 } }
         #expect(differences == 0)
         #expect(b[200, 200] != Pixel(r: 0, g: 0, b: 0))
     }
 
-    @Test func 積んだエフェクトは一つずつオフにできる() throws {
+    @Test func エフェクトは一つずつオフにできる() throws {
         let engine = try engine(filters: ["half.metal": half, "add.metal": add, "behind.metal": behind])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0))
-        let node = document.addFilter("half.metal", after: item.id), first = node.stages[0].id
-        let second = document.addStage("add.metal", to: node.id)!
+        let node = document.addFilter("half.metal", after: item.id), first = node.effect
+        let second = document.applyFilter("add.metal", after: node.id).effect
         let both = try draw(engine, document)[50, 50]
-        document.updateGraph { $0.updateStage(first) { $0.isSwitchedOn = false } }
+        document.updateGraph { $0.update(first) { $0.isSwitchedOn = false } }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 51, b: 51))
-        document.updateGraph { $0.updateStage(second.id) { $0.isSwitchedOn = false } }
+        document.updateGraph { $0.update(second) { $0.isSwitchedOn = false } }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
-        document.updateGraph { graph in for id in [first, second.id] { graph.updateStage(id) { $0.isSwitchedOn = true } } }
+        document.updateGraph { graph in for id in [first, second] { graph.update(id) { $0.isSwitchedOn = true } } }
         #expect(try draw(engine, document)[50, 50] == both)
         document.updateGraph { $0.update(node.id) { $0.isSwitchedOn = false } }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+    }
+
+    @Test func 一つのエフェクトをいくつもの映像にかけても前の絵は混ざらない() throws {
+        let engine = try engine(filters: ["count.metal": count])
+        var document = Document()
+        let a = document.addSource(name: "a", kind: color(0, 0, 0)), b = document.addSource(name: "b", kind: color(0.1, 0, 0, width: 60, height: 60), placement: Placement(x: 300))
+        let filter = document.addFilter("count.metal", after: a.id)
+        func frames(_ document: Document) throws -> Image {
+            engine.setDocument(Document())
+            _ = engine.drawFrame(time: 0)
+            engine.setDocument(document)
+            for frame in 0..<3 { _ = engine.drawFrame(time: Double(frame) / 30) }
+            return Image(try #require(engine.drawFrame(time: 0.1)).buffer)
+        }
+        let alone = try frames(document)
+        let stack = document.addStack(after: b.id).id
+        document.updateGraph { $0.connect(filter.effect, to: InputSocket(node: stack, effect: 0)) }
+        let shared = try frames(document)
+        #expect(shared[20, 50] == alone[20, 50] && alone[20, 50] != Pixel(r: 0, g: 0, b: 0))
+        #expect(shared[310, 30].r > alone[310, 30].r)
     }
 
     @Test func 帯ずらしは決めた遅れのうちに今の絵へ追いつく() throws {
@@ -309,7 +341,7 @@ struct RenderTests {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0, width: 400, height: 400))
         let filter = document.addFilter("slit-scan.metal", after: item.id)
-        document.updateFilter(filter.stages[0].filterID) { $0.values = ["delay": 1, "count": 1] }
+        document.updateFilter(filter.filterID) { $0.values = ["delay": 1, "count": 1] }
         engine.setDocument(document)
         for frame in 0..<45 { _ = engine.drawFrame(time: Double(frame) / 30) }
         document.updateSource(item.sourceID) { $0.kind = color(0, 0, 1, width: 400, height: 400) }
@@ -348,7 +380,7 @@ struct RenderTests {
         }
         try expect(51)
         try expect(102)
-        document.updateFilter(filter.stages[0].filterID) { $0.values["pad"] = 20 }
+        document.updateFilter(filter.filterID) { $0.values["pad"] = 20 }
         try expect(153)
 
         // ほかのシーンを見て戻ると、前の絵は残っていない
@@ -362,7 +394,7 @@ struct RenderTests {
         try expect(102)
 
         // オフにして戻したときと、ソースの大きさが変わったとき
-        let copy = document.currentScene.graph.nodes.first { $0.isFilter }!.id
+        let copy = document.currentScene.graph.nodes.first { $0.isEffect }!.id
         document.updateGraph { $0.update(copy) { $0.isSwitchedOn = false } }
         try expect(0)
         document.updateGraph { $0.update(copy) { $0.isSwitchedOn = true } }
@@ -382,7 +414,7 @@ struct RenderTests {
         document.addFilter("trail.metal", after: shape.id)
         for _ in 0..<30 { _ = try draw(engine, document) }
         #expect(try draw(engine, document)[10, 50].b > 250)
-        document.updateFilter(shape.stages[0].filterID) { $0.values["x"] = 1 }
+        document.updateFilter(shape.filterID) { $0.values["x"] = 1 }
         let moved = try draw(engine, document)
         #expect(moved[10, 50].b > 150 && moved[90, 50].b > 100)
         for _ in 0..<150 { _ = try draw(engine, document) }
@@ -396,20 +428,21 @@ struct RenderTests {
         let a = document.addSource(name: "a", kind: color(0.2, 0.2, 0.2))
         let b = document.addSource(name: "b", kind: color(0.4, 0.4, 0.4), placement: Placement(x: 200))
         let filter = document.addFilter("add.metal", after: a.id)
-        let copy = document.duplicateNodes([filter.id], linked: true).first!
+        let copies = document.duplicateNodes([filter.id, filter.effect], linked: true)
+        let copy = copies.first { document.currentScene.graph[$0]!.isStack }!, effect = copies.first { $0 != copy }!
         document.updateGraph { graph in
             graph.moveLink(from: copy, at: nil, to: graph.links.first { $0.from == b.id }!.to)
             graph.links.filter { $0.from == b.id }.forEach { graph.disconnect($0.to) }
             graph.moveLink(from: b.id, at: nil, to: InputSocket(node: copy, index: 0))
         }
-        #expect(document.users(ofFilter: filter.stages[0].filterID) == 2)
-        document.updateFilter(filter.stages[0].filterID) { $0.values["amount"] = 0.4 }
+        #expect(document.users(ofFilter: filter.filterID) == 2)
+        document.updateFilter(filter.filterID) { $0.values["amount"] = 0.4 }
         var image = try draw(engine, document)
         #expect(image[50, 50].isClose(to: Pixel(r: 153, g: 153, b: 153)))
         #expect(image[250, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
 
-        document.makeFilterIndependent(document.currentScene.graph[copy]!.stages[0].id)
-        document.updateFilter(filter.stages[0].filterID) { $0.values["amount"] = 0 }
+        document.makeFilterIndependent(effect)
+        document.updateFilter(filter.filterID) { $0.values["amount"] = 0 }
         image = try draw(engine, document)
         #expect(image[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
         #expect(image[250, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
@@ -429,7 +462,7 @@ struct RenderTests {
             graph.connect(group.id, to: InputSocket(node: main, index: 0))
         }
         let shadow = document.addFilter("shadow.metal", after: group.id)
-        document.updateFilter(shadow.stages[0].filterID) { $0.values = ["offsetX": 30, "offsetY": 30, "blur": 0, "opacity": 1] }
+        document.updateFilter(shadow.filterID) { $0.values = ["offsetX": 30, "offsetY": 30, "blur": 0, "opacity": 1] }
         let image = try draw(try engine(), document)
         #expect(image[395, 350] == Pixel(r: 255, g: 0, b: 0))
         #expect(image[405, 350] == Pixel(r: 0, g: 0, b: 255))
@@ -446,7 +479,7 @@ struct RenderTests {
         let engine = try engine()
         #expect(try draw(engine, document)[150, 150] == Pixel(r: 255, g: 0, b: 0), "つなぐまでは素通し")
 
-        document.updateGraph { $0.connect(shape.id, to: InputSocket(node: mask.id, stage: mask.stages[0].id, input: 0)) }
+        document.updateGraph { $0.connect(shape.id, to: InputSocket(node: mask.effect, index: 1)) }
         let image = try draw(engine, document)
         #expect(image[250, 250] == Pixel(r: 255, g: 0, b: 0))
         for (x, y) in [(150, 150), (190, 250), (310, 250)] { #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)") }
@@ -484,7 +517,7 @@ struct RenderTests {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
         let outline = document.addFilter("outline.metal", after: item.id)
-        document.updateFilter(outline.stages[0].filterID) { $0.values = ["width": 20, "red": 0, "green": 1, "blue": 0] }
+        document.updateFilter(outline.filterID) { $0.values = ["width": 20, "red": 0, "green": 1, "blue": 0] }
         let image = try draw(try engine(), document)
         #expect(image[350, 350] == Pixel(r: 255, g: 0, b: 0))
         #expect(image[301, 350].isClose(to: Pixel(r: 255, g: 0, b: 0)))
@@ -509,7 +542,10 @@ struct RenderTests {
         let filter = document.addFilter("behind.metal", after: item.id)
         let red = Pixel(r: 255, g: 0, b: 0), green = Pixel(r: 0, g: 255, b: 0), white = Pixel(r: 255, g: 255, b: 255)
         func expect(isOn: Bool, overlays: Bool, source: Pixel, overlap: Pixel, shadow: Pixel, line: Int = #line) throws {
-            document.updateGraph { $0.update(filter.id) { $0.isSwitchedOn = isOn; $0.stages[0].overlaysOriginal = overlays } }
+            document.updateGraph { graph in
+                graph.update(filter.id) { $0.isSwitchedOn = isOn }
+                graph.updateEffect(filter.effect) { $0.overlaysOriginal = overlays }
+            }
             let image = try draw(engine, document)
             #expect(image[325, 325] == source && image[375, 375] == overlap && image[425, 425] == shadow, "\(line)行目")
         }
@@ -534,7 +570,7 @@ struct RenderTests {
         let shadow = document.addFilter("behind.metal", after: item.id)
         document.addFilter("blue.metal", after: shadow.id)
         document.updateGraph { graph in
-            graph.update(shadow.id) { $0.stages[0].overlaysOriginal = false }
+            graph.updateEffect(shadow.effect) { $0.overlaysOriginal = false }
             graph.connect(item.id, to: InputSocket(node: graph.output!.mainInput!, index: 1))
             graph.moveInput(of: graph.output!.mainInput!, from: 1, to: 0)
         }
@@ -549,10 +585,10 @@ struct RenderTests {
         let filter = document.addFilter("missing.metal", after: item.id)
         let engine = try engine(filters: ["plain.metal": "float4 filter(float2 uv, Input in) { return in.source(uv); }"])
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
-        document.updateGraph { $0.update(filter.id) { $0.stages[0].overlaysOriginal = false } }
+        document.updateGraph { $0.updateEffect(filter.effect) { $0.overlaysOriginal = false } }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 0, b: 0))
         // `@behind` を消したフィルターでは、前に選んだスイッチを使わない
-        document.updateFilter(filter.stages[0].filterID) { $0.file = "plain.metal" }
+        document.updateFilter(filter.filterID) { $0.file = "plain.metal" }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 

@@ -72,7 +72,7 @@ struct GraphTests {
         var (document, a, b, c) = document()
         let filter = document.addFilter("1.metal", after: a)
         let last = document.addFilter("2.metal", after: document.currentScene.graph.output!.id)
-        document.removeNodes([filter.id, last.id])
+        document.removeNodes([filter.id, last.id, filter.effect, last.effect])
         #expect(order(document) == [a, b, c])
         #expect(document.currentScene.graph.usedNodes.count == 5)
         #expect(document.filters.isEmpty)
@@ -113,7 +113,7 @@ struct GraphTests {
         let merge = try #require(document.currentScene.graph.output?.mainInput)
         document.updateGraph {
             $0.connect(a, to: InputSocket(node: filter, index: 0))
-            $0.disconnectAll(from: a)
+            $0.disconnectAll(from: a, .image)
         }
         #expect(document.currentScene.graph[merge]?.inputs == [])
         #expect(document.currentScene.graph[filter]?.inputs == [nil])
@@ -121,7 +121,7 @@ struct GraphTests {
 
     @Test func 線の途中に挟める() {
         var (document, a, _, _) = document()
-        let filter = document.addFilter("1.metal")
+        let filter = document.addMerge()
         let link = document.currentScene.graph.links.first { $0.from == a }!
         document.updateGraph { let inserted = $0.insert(existing: filter.id, into: link); #expect(inserted) }
         #expect(document.currentScene.graph[filter.id]?.inputs == [a])
@@ -142,8 +142,8 @@ struct GraphTests {
         let filter = document.addFilter("1.metal", after: a)
         document.duplicateScene(document.currentSceneID)
         #expect(document.filters.count == 1)
-        #expect(document.users(ofFilter: filter.stages[0].filterID) == 2)
-        #expect(document.currentScene.graph.usedNodes.count == 6)
+        #expect(document.users(ofFilter: filter.filterID) == 2)
+        #expect(document.currentScene.graph.usedNodes.count == 7)
         #expect(document.currentScene.graph.usedNodes.isDisjoint(with: document.scenes[0].graph.usedNodes))
         #expect(document.currentScene.graph.nodes.allSatisfy { $0.item == nil || $0.item?.id == $0.id })
     }
@@ -161,6 +161,6 @@ struct GraphTests {
         let graph = document.currentScene.graph
         #expect(graph[b] == nil)
         #expect(graph[filter.id]?.mainInput == nil)
-        #expect(graph.links.count == 3)
+        #expect(graph.links.count == 4)
     }
 }

@@ -37,10 +37,16 @@ extension Document {
         return item
     }
 
-    /// 今のシーンから、そのソースだけにかけたフィルターごと外す。どのシーンからも使われなくなったソースは消える。
+    /// 今のシーンから、そのソースだけにかけたエフェクトごと外す。どのシーンからも使われなくなったソースは消える。
     public mutating func removeItem(_ itemID: UUID) {
         guard currentScene.graph[itemID]?.item != nil else { return }
-        removeNodes(Set(currentScene.graph.chain(from: itemID).nodes))
+        let graph = currentScene.graph
+        let chain = Set(graph.chain(from: itemID).nodes)
+        // ほかの映像にもかけているエフェクトは残す
+        removeNodes(chain.union(chain.flatMap { graph[$0]?.effects ?? [] }).filter { id in
+            graph[id]?.isEffect != true
+                || graph.links.allSatisfy { $0.from != id || $0.to.signal == .image && chain.contains(id) || chain.contains($0.to.node) }
+        })
     }
 
     /// 重なりの順を変える。
@@ -74,32 +80,51 @@ extension Document {
         change(&scenes[currentSceneIndex].graph)
     }
 
-    /// フィルターのノードを足す。
+    /// エフェクトのノードを足す。
+    /// - Parameters:
+    ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
+    ///   - socket: つなぐ「エフェクト合成」の入口
+    @discardableResult
+    public mutating func addEffect(_ file: String, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> Node {
+        let filter = FilterInstance(file: file)
+        filters.append(filter)
+        return addControl(.effect(Effect(filterID: filter.id)), at: point, to: socket)
+    }
+
+    /// `previous` の映像に、エフェクトを 1 つかける。
+    ///
+    /// 同じ見た目になるなら、隣の「エフェクト合成」に加え、なければ作る。
+    /// - Parameter previous: 「エフェクト合成」なら、その最後にかける。「エフェクト合成」につないだエフェクトなら、そのすぐ後にかける。出力なら、その直前にかける
+    @discardableResult
+    public mutating func applyFilter(_ file: String, after previous: UUID) -> (stack: UUID, effect: UUID) {
+        let graph = currentScene.graph
+        /// いつもかかっている「エフェクト合成」か
+        func isPlain(_ id: UUID?) -> Bool {
+            id.flatMap { graph[$0] }.map { $0.isStack && $0.switchInput == nil && $0.isSwitchedOn } ?? false
+        }
+        let links = graph.links.filter { $0.from == previous }, users = links.filter { $0.to.signal == .image }
+        let isOnImagePath = graph.isOnImagePath(previous)
+        let socket: InputSocket
+        if let stack = graph[previous], stack.isStack {
+            socket = InputSocket(node: previous, effect: stack.effects.count)
+        } else if !isOnImagePath, let user = links.first(where: { $0.to.signal == .effect }), case .effect(let index) = user.to.port {
+            socket = InputSocket(node: user.to.node, effect: index + 1)
+        } else if let output = graph[previous], output.kind == .output, let last = output.mainInput, isPlain(last) {
+            socket = InputSocket(node: last, effect: graph[last]!.effects.count)
+        } else if users.count == 1, users[0].to.port == .image(0), isPlain(users[0].to.node) {
+            socket = InputSocket(node: users[0].to.node, effect: 0)
+        } else {
+            let place = isOnImagePath ? previous : graph.output?.id
+            socket = InputSocket(node: addStack(after: place).id, effect: 0)
+        }
+        return (socket.node, addEffect(file, to: socket).id)
+    }
+
+    /// 「エフェクト合成」を足す。
     /// - Parameter previous: このノードのすぐ後に挟む。出力なら、その直前に挟む。nil ならつながずに置く
     @discardableResult
-    public mutating func addFilter(_ file: String, after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
-        let filter = FilterInstance(file: file)
-        filters.append(filter)
-        return add(.filter([FilterStage(filterID: filter.id)]), after: previous, x: x, y: y)
-    }
-
-    /// フィルターのノードに、エフェクトを積む。いちばん最後にかかる。
-    @discardableResult
-    public mutating func addStage(_ file: String, to node: UUID) -> FilterStage? {
-        guard currentScene.graph[node]?.isFilter == true else { return nil }
-        let filter = FilterInstance(file: file)
-        filters.append(filter)
-        let stage = FilterStage(filterID: filter.id)
-        updateGraph { $0.update(node) { $0.stages.append(stage) } }
-        return stage
-    }
-
-    /// エフェクトを 1 つ消す。最後の 1 つなら、ノードごと消す。
-    public mutating func removeStage(_ id: UUID, from node: UUID) {
-        guard let stages = currentScene.graph[node]?.stages, stages.contains(where: { $0.id == id }) else { return }
-        guard stages.count > 1 else { return removeNodes([node]) }
-        updateGraph { $0.update(node) { $0.stages.removeAll { $0.id == id } } }
-        removeUnused()
+    public mutating func addStack(after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
+        add(.stack([]), after: previous, x: x, y: y)
     }
 
     @discardableResult
@@ -126,10 +151,10 @@ extension Document {
         addControl(.switchCycle(settings), at: point, to: socket)
     }
 
-    /// 映像ではなく、数やオン・オフを出すノードを足す。
+    /// 映像の線の途中に入らない、数やオン・オフ、エフェクトのノードを足す。
     /// - Parameters:
     ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
-    ///   - socket: つなぐスイッチか、フィルターの設定
+    ///   - socket: つなぐところ
     private mutating func addControl(_ kind: Node.Kind, at point: CGPoint?, to socket: InputSocket?) -> Node {
         let graph = currentScene.graph
         let target = socket.flatMap { graph[$0.node] } ?? graph.output
@@ -137,7 +162,7 @@ extension Document {
         let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
         // 上のノードと重ならないだけ空ける
         let height: Double = switch kind {
-        case .cycle, .switchCycle: 160
+        case .cycle, .switchCycle, .effect: 160
         default: 110
         }
         let node = Node(kind: kind, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - height }.min() ?? target?.y ?? 0)
@@ -168,7 +193,7 @@ extension Document {
             graph.update(id) { node in
                 guard var settings = node.cycle else { return }
                 settings[field] = value
-                node.kind = node.signal == .toggle ? .switchCycle(settings) : .cycle(settings)
+                node.kind = node.outputs == [.toggle] ? .switchCycle(settings) : .cycle(settings)
             }
         }
     }
@@ -220,14 +245,17 @@ extension Document {
         guard currentScene.graph[itemID]?.item != nil else { return nil }
         let (chain, target) = currentScene.graph.chain(from: itemID)
         let before = Set(currentScene.graph.nodes.map(\.id))
+        let original = Set(chain + chain.flatMap { currentScene.graph[$0]?.effects ?? [] })
         let bottom = currentScene.graph.nodes.map(\.y).max() ?? 0
-        let top = chain.compactMap { currentScene.graph[$0]?.y }.min() ?? 0
-        duplicateNodes(Set(chain), linked: false, offset: (0, bottom - top + 240))
+        let top = original.compactMap { currentScene.graph[$0]?.y }.min() ?? 0
+        duplicateNodes(original, linked: false, offset: (0, bottom - top + 240))
         let copied = currentScene.graph.nodes.filter { !before.contains($0.id) }
         guard let item = copied.compactMap(\.item).first else { return nil }
         updateGraph { graph in
             // ほかのノードに使われていないものが、複製した道の終わり
-            guard let end = copied.first(where: { node in !copied.contains { $0.imageInputs.contains(node.id) } }) else { return }
+            guard let end = copied.first(where: { node in
+                node.hasImageOutput && !copied.contains { $0.contentInputs.contains(node.id) }
+            }) else { return }
             let socket = target ?? InputSocket(node: graph.mainMerge(), index: 0)
             graph.connect(end.id, to: socket)
         }
@@ -247,15 +275,15 @@ extension Document {
         return (filters.filter { $0.file == filter.file }.firstIndex { $0.id == id } ?? 0) + 1
     }
 
-    /// 同じ設定を使っているエフェクトの数（全シーン）。
+    /// 同じ設定を使っているエフェクトのノードの数（全シーン）。
     public func users(ofFilter id: UUID) -> Int {
-        scenes.flatMap(\.graph.nodes).flatMap(\.stages).count { $0.filterID == id }
+        scenes.flatMap(\.graph.nodes).count { $0.effect?.filterID == id }
     }
 
     /// 共有をやめ、このエフェクトだけの設定にする。
-    public mutating func makeFilterIndependent(_ stageID: UUID) {
-        guard let id = currentScene.graph.stage(stageID)?.filterID, users(ofFilter: id) > 1, let copy = copyFilter(id) else { return }
-        updateGraph { $0.updateStage(stageID) { $0.filterID = copy } }
+    public mutating func makeFilterIndependent(_ node: UUID) {
+        guard let id = currentScene.graph[node]?.effect?.filterID, users(ofFilter: id) > 1, let copy = copyFilter(id) else { return }
+        updateGraph { $0.updateEffect(node) { $0.filterID = copy } }
     }
 
     private mutating func copyFilter(_ id: UUID) -> UUID? {
