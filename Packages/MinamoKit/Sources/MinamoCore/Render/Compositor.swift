@@ -235,33 +235,36 @@ final class Compositor {
         var time: Float
         /// 前の絵の余白。前の絵がなければ負の数
         var previousPadding: Float
-        /// Metal 側の構造体の大きさに合わせる
-        var reserved: Float = 0
+        /// `@behind` のフィルターで、元の絵を重ねるなら 1
+        var overlaysOriginal: Float
     }
 
     /// 読めないフィルターと、つないでいない入力があるフィルターは、絵をそのまま通す。
+    /// 足した分だけを出すノードでは、元の絵が二重に出ないように、何も出さない。
     private func drawFilter(_ instance: FilterInstance?, node: Node, in frame: inout Frame) -> Layer? {
         guard var layer = node.mainInput.flatMap({ draw($0, in: &frame) }) else { return nil }
-        guard let instance, frame.graph.isOn(node, cycles: frame.cycles), let filter = library.compiled(instance.file) else { return layer }
+        let filter = instance.flatMap { library.compiled($0.file) }
+        let unfiltered = node.overlaysOriginal || filter?.definition.drawsBehind == false ? layer : nil
+        guard let instance, let filter, frame.graph.isOn(node, cycles: frame.cycles) else { return unfiltered }
         let definition = filter.definition
         let settings = frame.graph.values(of: instance, at: node, cycles: frame.cycles)
         let input = layer.texture
 
         var textures = [input]
         for index in definition.inputs.indices.map({ $0 + 1 }) {
-            guard node.inputs.indices.contains(index), let id = node.inputs[index] else { return layer }
-            guard let aligned = align(draw(id, in: &frame), to: layer, commands: frame.commands) else { return layer }
+            guard node.inputs.indices.contains(index), let id = node.inputs[index] else { return unfiltered }
+            guard let aligned = align(draw(id, in: &frame), to: layer, commands: frame.commands) else { return unfiltered }
             textures.append(aligned)
         }
 
         // 重ね終わった絵は、出力の大きさを保つ
         let padding = layer.isCanvas ? 0 : definition.paddingPixels(values: settings)
         guard let target = makeTexture(width: input.width + padding * 2, height: input.height + padding * 2)
-        else { return layer }
+        else { return unfiltered }
 
         var uniforms = FilterUniforms(
             width: Float(input.width), height: Float(input.height), padding: Float(padding), time: Float(frame.time),
-            previousPadding: -1)
+            previousPadding: -1, overlaysOriginal: node.overlaysOriginal ? 1 : 0)
         if definition.usesPrevious {
             let history = histories[node.id].flatMap { $0.filter === filter && $0.inputSize == (input.width, input.height) ? $0 : nil }
             uniforms.previousPadding = history.map { Float($0.padding) } ?? -1

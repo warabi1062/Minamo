@@ -14,6 +14,8 @@ struct NodeLayout {
         case setting(SourceSetting)
         /// ノードのスイッチ
         case toggle
+        /// 後ろに敷くフィルターの、元の絵も重ねるかのスイッチ
+        case original
         case parameter(FilterDefinition.Parameter)
         /// 「値」ノードの数。出口も兼ねる
         case value(String)
@@ -73,6 +75,7 @@ struct NodeLayout {
             } else if let file = studio.document.filter(id)?.file, !studio.filterEntries.isEmpty {
                 rows.append(.message("\(file) が見つかりません。ファイルを戻すと、また使えます。"))
             }
+            if entry?.definition?.drawsBehind == true { rows.append(.original) }
             rows += (entry?.definition?.parameters ?? []).map { .parameter($0) }
             self.rows = rows
         case .merge:
@@ -182,7 +185,7 @@ struct NodeLayout {
             case .input(let index, _): socket = InputSocket(node: node.id, index: index)
             case .toggle: socket = InputSocket(switchOf: node.id)
             case .parameter(let parameter): socket = InputSocket(node: node.id, parameter: parameter.name)
-            case .output, .message, .setting, .value, .range, .fire: return nil
+            case .output, .message, .original, .setting, .value, .range, .fire: return nil
             }
             return (socket, CGPoint(x: node.x, y: frame(ofRow: row).midY))
         }

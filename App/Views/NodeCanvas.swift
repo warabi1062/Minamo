@@ -69,6 +69,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case entry(UUID, index: Int)
         case parameter(NodeLayout, FilterDefinition.Parameter, CGRect)
         case toggle(UUID)
+        case original(UUID)
         /// 「値」ノードの数
         case value(UUID, Double, CGRect)
         /// 「周期」ノードの数
@@ -81,7 +82,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
         var node: UUID? {
             switch self {
-            case .output(let id), .toggle(let id), .shared(let id), .lock(let id), .name(let id, _), .setting(let id, _, _),
+            case .output(let id), .toggle(let id), .original(let id), .shared(let id), .lock(let id), .name(let id, _), .setting(let id, _, _),
                  .message(let id, _, _), .value(let id, _, _), .cycle(let id, _, _), .fire(let id), .entry(let id, _),
                  .node(let id): id
             case .input(let socket): socket.node
@@ -108,6 +109,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 guard frame.contains(point) else { continue }
                 switch row {
                 case .toggle where layout.node.switchInput == nil: return .toggle(layout.node.id)
+                case .original: return .original(layout.node.id)
                 case .parameter(let parameter) where layout.node.valueInputs[parameter.name] == nil:
                     return .parameter(layout, parameter, frame)
                 case .value: return layout.node.value.map { .value(layout.node.id, $0, frame) }
@@ -182,6 +184,9 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case .toggle(let id):
             studio.selectedNodeIDs = [id]
             studio.toggleSwitches([id])
+        case .original(let id):
+            studio.selectedNodeIDs = [id]
+            studio.document.updateGraph { $0.update(id) { $0.overlaysOriginal.toggle() } }
         case .shared(let id): showSharedMenu(id, at: view)
         case .lock(let id): studio.toggleLock(id)
         case .entry(let id, let index):
@@ -721,7 +726,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
             }
             return menu
-        case .output(let node), .toggle(let node), .shared(let node), .node(let node),
+        case .output(let node), .toggle(let node), .original(let node), .shared(let node), .node(let node),
              .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _),
              .value(let node, _, _), .cycle(let node, _, _), .fire(let node), .entry(let node, _): id = node
         case .input(let socket): id = socket.node

@@ -72,6 +72,22 @@ struct SwitchTests {
         #expect(switchInput == nil)
     }
 
+    @Test mutating func 元の絵も重ねるかは保存され複製しても引き継ぐ() throws {
+        let id = filter.id
+        let before = try JSONEncoder().encode(document)
+        #expect(!String(decoding: before, as: UTF8.self).contains("isEffectOnly"))
+        #expect(try JSONDecoder().decode(Document.self, from: before).currentScene.graph[id]?.overlaysOriginal == true)
+
+        document.updateGraph { $0.update(id) { $0.overlaysOriginal = false } }
+        let read = try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document))
+        #expect(read.currentScene.graph[id]?.overlaysOriginal == false)
+        let copy = document.duplicateNodes([id], linked: true).first!
+        #expect(graph[copy]?.overlaysOriginal == false)
+        // 設定を共有していても、ノードごとに選べる
+        document.updateGraph { $0.update(copy) { $0.overlaysOriginal = true } }
+        #expect(graph[id]?.overlaysOriginal == false)
+    }
+
     @Test mutating func コピーした周期につなぎ直し置いてきたらオフにする() throws {
         document.duplicateNodes([filter.id, cycle.id], linked: false)
         let copied = try #require(graph.nodes.first { $0.filterID != nil && $0.id != filter.id })
