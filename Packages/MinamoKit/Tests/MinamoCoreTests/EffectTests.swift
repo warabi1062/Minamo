@@ -161,9 +161,14 @@ struct EffectTests {
 
     @Test mutating func 複製もコピーもシーンの複製もできる() throws {
         let a = first.id, effect = first.effect
-        // 「エフェクト合成」だけを複製すると、同じエフェクトにつなぐ
-        let only = document.duplicateNodes([a], linked: false).first!
-        #expect(graph[only]?.effects == [effect] && document.filters.count == 2)
+        // 「エフェクト合成」だけを複製すると、エフェクトとは切り離す。設定を共有するなら、同じエフェクトにつなぐ
+        let only = document.duplicateNodes([a], linked: false).first!, shared = document.duplicateNodes([a], linked: true).first!
+        #expect(graph[only]?.effects == [] && graph[shared]?.effects == [effect] && document.filters.count == 2)
+        // いっしょに選べば、組ごと独立したコピーになる
+        let clones = document.duplicateNodes([a, effect], linked: false)
+        let clone = clones.first { graph[$0]!.isStack }!
+        #expect(clones.contains(graph[clone]!.effects[0]) && files(clone) == ["a.metal"] && document.filters.count == 3)
+        document.removeNodes(clones)
         let copies = document.duplicateNodes([a, effect], linked: true)
         let stack = copies.first { graph[$0]!.isStack }!
         #expect(graph[stack]?.effects.count == 1 && copies.contains(graph[stack]!.effects[0]))

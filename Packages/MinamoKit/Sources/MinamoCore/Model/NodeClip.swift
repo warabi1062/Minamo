@@ -5,7 +5,7 @@ public struct NodeClip: Codable, Equatable, Sendable {
     public var nodes: [Node]
     public var sources: [Source]
     public var filters: [FilterInstance]
-    /// 選ばずに置いてきた、数を出すノードの数。貼った先に線がなくても、見た目が変わらないようにする
+    /// 選ばなかった、数を出すノードの数。線が切れても、見た目が変わらないようにする
     public var values: [UUID: Double]
 }
 
@@ -21,13 +21,13 @@ extension Document {
             values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.number.map { (id, $0) } }))
     }
 
-    /// 今のシーンに貼る。貼ったものどうしの線だけをつなぎ、線の途中に挟めるように、外の映像とはつながない。
-    /// エフェクトや、スイッチと設定につないだノードは、同じシーンにあればつないだままにする。
-    /// - Parameter linked: 設定を元と共有する。元が残っていないものは、新しく作る
+    /// 今のシーンに貼る。貼ったものどうしの線だけをつなぐ。
+    /// - Parameter linked: 設定を元と共有し、エフェクトや、スイッチと設定につないだノードも、同じシーンにあればつないだままにする。
+    ///   元が残っていない設定は、新しく作る
     /// - Returns: 貼ったノード
     @discardableResult
     public mutating func paste(_ clip: NodeClip, linked: Bool = false, offset: (x: Double, y: Double)) -> Set<UUID> {
-        let existing = Set(currentScene.graph.nodes.filter { $0.isControl || $0.isEffect }.map(\.id))
+        let shared = !linked ? [] : Set(currentScene.graph.nodes.filter { $0.isControl || $0.isEffect }.map(\.id))
         let copies = Dictionary(clip.nodes.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
         var pasted: Set<UUID> = []
         for original in clip.nodes {
@@ -36,10 +36,10 @@ extension Document {
             node.x += offset.x
             node.y += offset.y
             node.mapImageInputs { copies[$0] }
-            func control(_ id: UUID) -> UUID? { copies[id] ?? (existing.contains(id) ? id : nil) }
+            func control(_ id: UUID) -> UUID? { copies[id] ?? (shared.contains(id) ? id : nil) }
             node.switchInput = original.switchInput.flatMap(control)
             node.effects = original.effects.compactMap(control)
-            // 周期を置いてきたノードが、オンのままにならないようにする
+            // 周期から切れたノードが、オンのままにならないようにする
             if original.switchInput != nil, node.switchInput == nil { node.isSwitchedOn = false }
             switch node.kind {
             case .source(var item):
