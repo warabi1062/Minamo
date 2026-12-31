@@ -673,10 +673,11 @@ struct RenderTests {
 
     @Test func 映像が30fpsで出続ける() async throws {
         let engine = try engine()
-        engine.start { _, _ in }
-        try await Task.sleep(for: .seconds(2.5))
-        let info = try #require(engine.latestFrame).info
+        let counter = FrameCounter()
+        engine.start { _, _ in counter.add() }
+        try await Task.sleep(for: .seconds(0.5))
+        let rate = try await counter.rate(over: 2)
         engine.stop()
-        #expect((28...32).contains(info.framesPerSecond), "\(info.framesPerSecond)")
+        #expect((28...32).contains(rate), "\(rate)")
     }
 }

@@ -51,14 +51,16 @@ struct OutputFormatTests {
     @Test(arguments: OutputRate.allCases) func 動かしたままコマ数を変えられる(_ rate: OutputRate) async throws {
         let engine = try engine()
         engine.setFormat(OutputFormat(.fullHD, rate == .smooth ? .standard : .smooth))
-        engine.start { _, _ in }
+        let counter = FrameCounter()
+        engine.start { _, _ in counter.add() }
         try await Task.sleep(for: .seconds(0.5))
         engine.setFormat(OutputFormat(.hd, rate))
-        try await Task.sleep(for: .seconds(2))
+        try await Task.sleep(for: .seconds(0.3))
+        let measured = try await counter.rate(over: 1.5)
         let frame = try #require(engine.latestFrame)
         engine.stop()
         #expect(CVPixelBufferGetHeight(frame.buffer) == 720)
-        #expect(abs(frame.info.framesPerSecond - rate.rawValue) <= rate.rawValue / 10, "\(frame.info.framesPerSecond)")
+        #expect(abs(measured - Double(rate.rawValue)) <= Double(rate.rawValue) / 10, "\(measured)")
     }
 
     private func sample(width: Int, height: Int, duration: CMTime) throws -> CMSampleBuffer {

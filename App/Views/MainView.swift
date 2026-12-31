@@ -76,7 +76,7 @@ struct CameraNotice: View {
 
     private var isWarning: Bool {
         switch studio.cameraExtension.state {
-        case .notInstalled, .installing, .removing: false
+        case .notInstalled, .installing: false
         default: true
         }
     }
@@ -88,7 +88,6 @@ struct CameraNotice: View {
         case .installing: return "仮想カメラをインストールしています"
         case .needsApproval:
             return "システム設定の「一般」→「ログイン項目」→「機能拡張」で、\(AppInfo.name)の ⓘ を押してオンにしてください"
-        case .removing: return "仮想カメラを削除しています"
         case .needsRestart: return "Macを再起動すると完了します"
         case .failed(let reason): return "仮想カメラをインストールできませんでした。\(reason)"
         case .installed:
@@ -106,14 +105,12 @@ struct CameraNotice: View {
 
 /// タイトルバーの右端に出す、出力の大きさとコマ数・並べ方を選ぶボタン。
 struct TitlebarStatus: View {
-    static let size = CGSize(width: 260, height: 28)
+    static let size = CGSize(width: 190, height: 28)
     @Bindable var studio: Studio
     @Bindable var layout: WindowLayout
 
     var body: some View {
         HStack(spacing: 6) {
-            // 流したままになっているのに気づけるようにする
-            if studio.showsTestPattern { Text("テスト映像").foregroundStyle(.orange) }
             Menu {
                 Picker("大きさ", selection: $studio.outputSize) {
                     ForEach(OutputSize.allCases, id: \.self) { Text($0.label) }

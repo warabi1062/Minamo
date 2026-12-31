@@ -73,19 +73,5 @@ enum ShaderSource {
         float4 c = texture.sample(smooth, in.uv);
         return float4(minamo_encode(c.rgb), 1.0);
     }
-
-    // テスト映像：カラーバーと、左右に動く白い帯
-    fragment float4 minamo_test_pattern(MinamoVertex in [[stage_in]], constant float &time [[buffer(0)]]) {
-        const float3 bars[7] = {
-            float3(0.75, 0.75, 0.75), float3(0.75, 0.75, 0.0), float3(0.0, 0.75, 0.75), float3(0.0, 0.75, 0.0),
-            float3(0.75, 0.0, 0.75), float3(0.75, 0.0, 0.0), float3(0.0, 0.0, 0.75)
-        };
-        float3 c = bars[min(int(in.uv.x * 7.0), 6)];
-        if (in.uv.y > 0.75) {
-            float center = 0.5 + 0.45 * sin(time * 2.0);
-            c = abs(in.uv.x - center) < 0.04 ? float3(1.0) : float3(0.06);
-        }
-        return float4(c, 1.0);
-    }
     """
 }

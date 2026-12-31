@@ -9,8 +9,6 @@ public final class RenderEngine: @unchecked Sendable {
         /// ソースの元の大きさ。映像がまだないソースは含まない
         public var sourceSizes: [UUID: CGSize] = [:]
         public var statuses: [UUID: SourceStatus] = [:]
-        /// 直近 1 秒に出したフレーム数
-        public var framesPerSecond = 0
         /// 「周期」ノードの今の様子
         public var cycles: [UUID: CycleReading] = [:]
 
@@ -30,7 +28,6 @@ public final class RenderEngine: @unchecked Sendable {
     private let queue = DispatchQueue(label: "minamo.render", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private let startTime = ProcessInfo.processInfo.systemUptime
-    private var frameTimes: [TimeInterval] = []
     private var clock = CycleClock()
     private var frames: FramePool
     /// `frames` と `timer` を合わせてある形式
@@ -38,7 +35,6 @@ public final class RenderEngine: @unchecked Sendable {
 
     private let lock = NSLock()
     private var document = Document()
-    private var showsTestPattern = false
     private var format = OutputFormat.standard
     private var firedCycles: Set<UUID> = []
     private var latest: (buffer: CVPixelBuffer, info: FrameInfo)?
@@ -61,7 +57,6 @@ public final class RenderEngine: @unchecked Sendable {
     public func setDocument(_ document: Document) { lock.withLock { self.document = document } }
     /// 次のフレームから、大きさとコマ数を変える。
     public func setFormat(_ format: OutputFormat) { lock.withLock { self.format = format } }
-    public func setShowsTestPattern(_ shows: Bool) { lock.withLock { showsTestPattern = shows } }
     /// 「周期」ノードを、次のフレームで 1 回起こす。
     public func fireCycle(_ id: UUID) { lock.withLock { _ = firedCycles.insert(id) } }
 
@@ -103,15 +98,12 @@ public final class RenderEngine: @unchecked Sendable {
     }
 
     private func renderFrame() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let (buffer, infos, cycles) = drawFrame(time: now - startTime) else { return }
+        let time = ProcessInfo.processInfo.systemUptime - startTime
+        guard let (buffer, infos, cycles) = drawFrame(time: time) else { return }
 
-        frameTimes.append(now)
-        frameTimes.removeAll { $0 <= now - 1 }
         var info = FrameInfo()
         info.sourceSizes = infos.compactMapValues(\.size)
         info.statuses = infos.mapValues(\.status)
-        info.framesPerSecond = frameTimes.count
         info.cycles = cycles
 
         let handler = lock.withLock { () -> (@Sendable (CVPixelBuffer, OutputFormat) -> Void)? in
@@ -122,18 +114,16 @@ public final class RenderEngine: @unchecked Sendable {
     }
 
     func drawFrame(time: Double) -> (buffer: CVPixelBuffer, sources: [UUID: Compositor.SourceInfo], cycles: [UUID: CycleReading])? {
-        let (document, showsTestPattern, fired) = lock.withLock {
+        let (document, fired) = lock.withLock {
             defer { firedCycles = [] }
-            return (self.document, self.showsTestPattern, firedCycles)
+            return (self.document, firedCycles)
         }
         applyFormat()
         let cycles = clock.advance(document, to: time, firing: fired)
         guard let frame = frames.next(), let commands = commandQueue.makeCommandBuffer() else { return nil }
 
-        // テスト映像の間も、ソースの状態は更新し続ける
         let infos = compositor.render(
             document, cycles: cycles, time: time, canvas: PlacementEditing.canvas, into: frame.texture, commands: commands)
-        if showsTestPattern { compositor.renderTestPattern(time: time, into: frame.texture, commands: commands) }
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed else { return nil }
