@@ -215,6 +215,70 @@ struct RenderTests {
         #expect(on[5, 5].isClose(to: Pixel(r: 255, g: 255, b: 255)), "\(on[5, 5])")
     }
 
+    @Test func 同梱のフィルターはどれも強さが0なら元の絵のまま() throws {
+        let engine = try engine(filters: ["pattern.metal": pattern])
+        let original = try patternImage(engine, filter: nil)
+        let files = engine.filters.entries.filter { $0.definition?.parameters.contains { $0.name == "strength" } == true }.map(\.id)
+        #expect(files.count >= 28)
+        for file in files {
+            let image = try patternImage(engine, filter: file, strength: 0)
+            var differences = 0
+            for y in stride(from: 0, to: 480, by: 7) {
+                for x in stride(from: 0, to: 640, by: 7) where image[x, y] != original[x, y] { differences += 1 }
+            }
+            #expect(differences == 0, "\(file)")
+        }
+    }
+
+    @Test func ぼかしは絵の端を透明にせず切り抜きは角だけを落とす() throws {
+        let engine = try engine()
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 1, 1, width: 400, height: 200))
+        let filter = document.addFilter("blur.metal", after: item.id)
+        #expect(try draw(engine, document)[0, 0].isClose(to: Pixel(r: 255, g: 255, b: 255)))
+
+        document.updateFilter(filter.filterID!) { $0.file = "crop.metal"; $0.values = ["round": 1, "square": 1] }
+        let image = try draw(engine, document)
+        let white = Pixel(r: 255, g: 255, b: 255), black = Pixel(r: 0, g: 0, b: 0)
+        #expect(image[200, 100] == white && image[200, 2] == white && image[102, 100] == white)
+        #expect(image[90, 100] == black && image[110, 10] == black && image[0, 0] == black)
+    }
+
+    @Test func クロマキーは緑を消しほかの色を残す() throws {
+        let engine = try engine()
+        func center(_ r: Double, _ g: Double, _ b: Double) throws -> Pixel {
+            var document = Document()
+            let item = document.addSource(name: "a", kind: color(r, g, b))
+            document.addFilter("chroma-key.metal", after: item.id)
+            return try draw(engine, document)[50, 50]
+        }
+        // 影になって暗くなった緑も消える
+        for green in [(0.0, 1.0, 0.0), (0.1, 0.8, 0.15)] { #expect(try center(green.0, green.1, green.2) == Pixel(r: 0, g: 0, b: 0)) }
+        for (r, g, b) in [(1.0, 0.8, 0.7), (0.5, 0.5, 0.5), (0.2, 0.3, 0.9), (0.0, 0.0, 0.0)] {
+            #expect(try center(r, g, b).isClose(to: Pixel(r: Int(r * 255), g: Int(g * 255), b: Int(b * 255))))
+        }
+    }
+
+    @Test func 帯ずらしは決めた遅れのうちに今の絵へ追いつく() throws {
+        let engine = try engine()
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0, width: 400, height: 400))
+        let filter = document.addFilter("slit-scan.metal", after: item.id)
+        document.updateFilter(filter.filterID!) { $0.values = ["delay": 1, "count": 1] }
+        engine.setDocument(document)
+        for frame in 0..<45 { _ = engine.drawFrame(time: Double(frame) / 30) }
+        document.updateSource(item.sourceID) { $0.kind = color(0, 0, 1, width: 400, height: 400) }
+        engine.setDocument(document)
+        func blueRows(until end: Int, from start: Int) throws -> Int {
+            for frame in start..<end { _ = engine.drawFrame(time: Double(frame) / 30) }
+            let image = Image(try #require(engine.drawFrame(time: Double(end) / 30)).buffer)
+            return stride(from: 0, to: 400, by: 10).count { image[200, $0] == Pixel(r: 0, g: 0, b: 255) }
+        }
+        let half = try blueRows(until: 60, from: 45)
+        #expect((15...28).contains(half), "\(half)")
+        #expect(try blueRows(until: 80, from: 61) == 40)
+    }
+
     /// 描くたびに 0.2 ずつ明るくなる。余白が変わっても、前の絵の位置はずれない
     private let count = """
         // @previous

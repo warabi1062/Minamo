@@ -3,14 +3,16 @@ import SwiftUI
 
 /// 追加の一覧の 1 項目。
 struct AddEntry: Identifiable {
-    enum Section: CaseIterable {
-        case source, otherScenes, filter, merge, value, file
+    enum Section: Hashable {
+        case source, otherScenes, merge, value, file
+        /// 分類ごとに分ける。分類のないものは nil
+        case filter(String?)
 
         var title: String {
             switch self {
             case .source: "ソース"
             case .otherScenes: "ほかのシーンのソース"
-            case .filter: "フィルター"
+            case .filter(let category): "フィルター › \(category ?? "その他")"
             case .merge: "合成"
             case .value: "値と周期"
             case .file: "フィルターのファイル"
@@ -18,7 +20,22 @@ struct AddEntry: Identifiable {
         }
 
         /// 数が増えやすいので、右クリックのメニューでは 1 段下げる
-        var isNested: Bool { self == .otherScenes }
+        var isNested: Bool {
+            switch self {
+            case .otherScenes, .filter: true
+            case .source, .merge, .value, .file: false
+            }
+        }
+    }
+
+    /// 見出しごとにまとめて、出す順に並べる
+    static func grouped(_ entries: [AddEntry]) -> [(section: Section, entries: [AddEntry])] {
+        let groups = Dictionary(grouping: entries, by: \.content.section)
+        let categories = groups.keys.compactMap { section -> String?? in
+            if case .filter(let category) = section { .some(category) } else { nil }
+        }
+        let order: [Section] = [.source, .otherScenes] + FilterLibrary.orderedCategories(categories).map { .filter($0) } + [.merge, .value, .file]
+        return order.compactMap { section in groups[section].map { (section, $0) } }
     }
 
     /// 何を足すか。名前と説明は、どこから足すときも同じものを出す
@@ -56,8 +73,8 @@ struct AddEntry: Identifiable {
         /// - Parameter parameter: つなぐ設定まで選ぶときの、その設定
         static func filter(_ entry: FilterLibrary.Entry, parameter: FilterDefinition.Parameter? = nil) -> Content {
             Content(
-                title: parameter.map { "\(entry.name) › \($0.label)" } ?? entry.name, section: .filter, symbol: "camera.filters",
-                keyword: entry.id, about: about(entry), sample: entry.definition == nil ? nil : entry.id)
+                title: parameter.map { "\(entry.name) › \($0.label)" } ?? entry.name, section: .filter(entry.definition?.category),
+                symbol: "camera.filters", keyword: "\(entry.id) \(entry.definition?.category ?? "")", about: about(entry), sample: entry.definition == nil ? nil : entry.id)
         }
 
         private static func about(_ entry: FilterLibrary.Entry) -> String {
@@ -98,10 +115,8 @@ struct AddMenu: View {
     private static let minimumHeight: CGFloat = 320
 
     private var matches: [AddEntry] {
-        AddEntry.Section.allCases.flatMap { section in
-            entries.filter {
-                $0.content.section == section && SearchText.matches(query, in: [$0.content.title, $0.content.keyword, $0.content.about])
-            }
+        AddEntry.grouped(entries).flatMap(\.entries).filter {
+            SearchText.matches(query, in: [$0.content.title, $0.content.keyword, $0.content.about])
         }
     }
 
@@ -122,7 +137,7 @@ struct AddMenu: View {
     var body: some View {
         let matches = matches
         // 絞り込んでも大きさが変わらないように、全部を並べたときの高さにする
-        let full = Self.searchHeight + 1 + (Self.rowEnds(entries).last ?? 0) + Self.bottom
+        let full = Self.searchHeight + 1 + (Self.rowEnds(AddEntry.grouped(entries).flatMap(\.entries)).last ?? 0) + Self.bottom
         let height = min(max(full, Self.minimumHeight), max(maximumHeight, Self.minimumHeight))
         HStack(spacing: 0) {
             list(matches, height: height).frame(width: 240)

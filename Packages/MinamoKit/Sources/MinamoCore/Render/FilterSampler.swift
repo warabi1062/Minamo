@@ -76,9 +76,10 @@ public final class FilterSampler: @unchecked Sendable {
     func draw(_ file: String, time: Double) -> Frame? {
         guard let definition = filters.compiled(file)?.definition,
               let original = frames.next(), let filtered = frames.next(), let commands = commandQueue.makeCommandBuffer() else { return nil }
-        let before = originalCompositor.render(scene.document(at: time), time: time, into: original.texture, commands: commands)
+        let isLifted = definition.drawsBehind && definition.padding != .pixels(0)
+        let before = originalCompositor.render(scene.document(at: time, isLifted: isLifted), time: time, into: original.texture, commands: commands)
         let after = filteredCompositor.render(
-            scene.document(at: time, filter: (file, definition)),
+            scene.document(at: time, isLifted: isLifted, filter: (file, definition)),
             time: time, into: filtered.texture, commands: commands)
         commands.commit()
         commands.waitUntilCompleted()
@@ -112,10 +113,13 @@ private struct SampleScene {
         shapeItem = SceneItem(sourceID: shape.id)
     }
 
-    func document(at time: Double, filter: (file: String, definition: FilterDefinition)? = nil) -> Document {
+    /// - Parameter isLifted: 下にも描くフィルターのために、キャラクターを小さくして持ち上げる
+    func document(at time: Double, isLifted: Bool = false, filter: (file: String, definition: FilterDefinition)? = nil) -> Document {
         let sway = sin(time * 2 * .pi / 4)
         var item = characterItem
-        item.placement = Placement(x: 200 + sway * 110, y: 92 + abs(cos(time * 2 * .pi / 2)) * 8)
+        let hop = abs(cos(time * 2 * .pi / 2)) * 8
+        item.placement = isLifted
+            ? Placement(x: 230 + sway * 110, y: 56 + hop, scaleX: 0.72, scaleY: 0.72) : Placement(x: 200 + sway * 110, y: 92 + hop)
 
         var document = Document()
         document.sources = [background, character]
@@ -133,6 +137,16 @@ private struct SampleScene {
             guard let filter, let instance else { return }
 
             graph.add(Node(id: filterNodeID, kind: .filter(instance.id), x: 0, y: 0))
+            if filter.definition.drawsBehind, filter.definition.padding == .pixels(0) {
+                // 後ろ全体に描くフィルターは、背景を入れる前の、画面いっぱいの絵にかける
+                let front = Node(kind: .merge, x: 0, y: 0)
+                graph.add(front)
+                graph.disconnect(InputSocket(node: merge, index: 0))
+                graph.connect(item.id, to: InputSocket(node: front.id, index: 0))
+                graph.connect(front.id, to: InputSocket(node: filterNodeID, index: 0))
+                graph.connect(filterNodeID, to: InputSocket(node: merge, index: 0))
+                return
+            }
             // 外側にも描くフィルターは、切り抜かれた絵にかけないと効果が見えない
             if filter.definition.paddingPixels(values: instance.values) > 0 {
                 graph.connect(item.id, to: InputSocket(node: filterNodeID, index: 0))

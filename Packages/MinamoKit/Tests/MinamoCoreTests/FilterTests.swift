@@ -119,7 +119,13 @@ struct FilterLibraryTests {
         #expect(Set(library.entries.map(\.name)) == [
             "色調補正", "縁取り", "ビネット", "影", "マスク", "グリッチ", "走査線", "モザイク", "色相", "波打ち", "ネオン",
             "残像", "フィードバック", "色収差",
+            "ぼかし", "切り抜き・角丸", "クロマキー", "シャープ", "端をなじませる", "反射",
+            "発光", "リムライト", "光の筋", "きらめき", "オーラ",
+            "2色刷り", "網点", "ドット絵", "VHS", "ホログラム", "文字アート", "鉛筆画", "サーモグラフィ",
+            "万華鏡", "ミラー", "タイル", "ズームブラー", "渦", "ディゾルブ", "帯ずらし",
+            "プラズマ", "集中線", "トンネル", "光の粒",
         ])
+        #expect(Set(library.entries.map { $0.definition?.category }) == Set(FilterLibrary.categories))
         for entry in library.entries {
             #expect(entry.error == nil, "\(entry.name)")
             #expect(entry.definition?.parameters.isEmpty == false)
@@ -166,12 +172,12 @@ struct FilterLibraryTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = FilterLibrary(device: device, userFolder: folder)
         library.reloadAndWait()
-        let entry = try #require(library.entries.first)
+        let entry = try #require(library.entries.first), builtIn = library.entries.count
         let first = try library.copyForEditing(entry), second = try library.copyForEditing(entry)
         #expect(first != second)
         _ = try library.createNew()
         library.reloadAndWait()
-        #expect(library.entries.count == 17)
+        #expect(library.entries.count == builtIn + 3)
         #expect(library.entries.allSatisfy { $0.error == nil })
         #expect(library.entries.map(\.id).filter { $0.contains { !$0.isASCII } } == [])
         let names = library.entries.map(\.name)
