@@ -388,6 +388,14 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         set { parameterLinks = newValue.isEmpty ? nil : newValue }
     }
 
+    /// 前の版で保存した設定にはないので、Optional で持つ
+    private var isEffectOnly: Bool?
+    /// 影のように後ろに敷くフィルターで、元の絵も重ねて出すか。オフなら、足した分だけを出す
+    public var overlaysOriginal: Bool {
+        get { isEffectOnly != true }
+        set { isEffectOnly = newValue ? nil : true }
+    }
+
     init(id: UUID = UUID(), kind: Kind, x: Double, y: Double) {
         self.id = id
         self.kind = kind

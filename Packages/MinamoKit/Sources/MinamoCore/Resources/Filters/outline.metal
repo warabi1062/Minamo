@@ -8,6 +8,11 @@
 //   「@padding ピクセル数」で広げる。数の代わりに @param の名前を書くと、その値と同じだけ広がる。
 //   広げたところでは uv が 0 より小さく、または 1 より大きくなり、in.source(uv) は透明を返す。
 
+// ■ 後ろに敷く
+//   「@behind」と書くと、後ろに敷くものだけを返せばよい。元の絵は、アプリが上に重ねる。
+//   線は輪ではなく、元の絵の裏まで塗る。線だけを出して動かしても、穴が見えないようにするため。
+
+// @behind
 // @param width "太さ"     0.0 40.0 8.0
 // @param red   "線の赤"   0.0 1.0  1.0
 // @param green "線の緑"   0.0 1.0  1.0
@@ -15,8 +20,7 @@
 // @padding width
 
 float4 filter(float2 uv, Input in) {
-    float4 c = in.source(uv);
-    if (width <= 0.0) { return c; }
+    if (width <= 0.0) { return float4(0.0); }
 
     // まわりを輪の形に調べ、いちばん濃い不透明度を線の濃さにする
     // in.size はソースの大きさ（ピクセル）。割ると、ピクセル数を uv の幅に直せる
@@ -32,10 +36,5 @@ float4 filter(float2 uv, Input in) {
             line = max(line, in.source(uv + offset / in.size).a);
         }
     }
-
-    // 線の上に元の絵を重ねる
-    float a = c.a + line * (1.0 - c.a);
-    if (a <= 0.0) { return float4(0.0); }
-    float3 color = (c.rgb * c.a + float3(red, green, blue) * line * (1.0 - c.a)) / a;
-    return float4(color, a);
+    return float4(red, green, blue, line);
 }

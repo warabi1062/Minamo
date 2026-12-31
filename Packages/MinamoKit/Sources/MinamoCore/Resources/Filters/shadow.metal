@@ -8,6 +8,11 @@
 //   ぼかしは、まわりの色をたくさん調べて平均するとできる。ここでは不透明度だけを平均している。
 //   調べる場所は、うずまき状に散らすと少ない回数でもきれいに見える。
 
+// ■ 後ろに敷く
+//   「@behind」と書くと、後ろに敷くものだけを返せばよい。元の絵は、アプリが上に重ねる。
+//   ノードの「元の絵も重ねる」をオフにすると、返したものだけが出るので、影だけに別のフィルターをかけられる。
+
+// @behind
 // @param offsetX "横のずれ" -60.0 60.0 12.0
 // @param offsetY "縦のずれ" -60.0 60.0 12.0
 // @param blur    "ぼかし"    0.0 40.0 14.0
@@ -19,9 +24,6 @@
 // @padding 100
 
 float4 filter(float2 uv, Input in) {
-    float4 c = in.source(uv);
-    if (c.a >= 1.0) { return c; }
-
     const int samples = 48;
     float shadow = 0.0;
     for (int i = 0; i < samples; i++) {
@@ -30,11 +32,5 @@ float4 filter(float2 uv, Input in) {
         float2 offset = float2(offsetX, offsetY) + float2(cos(angle), sin(angle)) * radius;
         shadow += in.source(uv - offset / in.size).a;
     }
-    shadow = shadow / float(samples) * opacity;
-
-    // 影の上に元の絵を重ねる
-    float a = c.a + shadow * (1.0 - c.a);
-    if (a <= 0.0) { return float4(0.0); }
-    float3 color = (c.rgb * c.a + float3(red, green, blue) * shadow * (1.0 - c.a)) / a;
-    return float4(color, a);
+    return float4(red, green, blue, shadow / float(samples) * opacity);
 }

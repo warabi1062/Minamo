@@ -61,6 +61,8 @@ public struct FilterDefinition: Equatable, Sendable {
     public var padding: Padding = .pixels(0)
     /// 1 つ前のフレームで自分が出した絵を読む
     public var usesPrevious = false
+    /// 元の絵の後ろに敷くものだけを返す。元の絵を重ねるかどうかは、ノードごとに選べる
+    public var drawsBehind = false
 
     public init() {}
 
@@ -82,7 +84,7 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public static func parse(_ text: String) throws -> FilterDefinition {
         var definition = FilterDefinition()
-        var paddingLine = 0, previousInputLine = 0, sampleLines: [String: Int] = [:]
+        var paddingLine = 0, previousInputLine = 0, behindLine = 0, sampleLines: [String: Int] = [:]
         for (index, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = index + 1
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -129,6 +131,9 @@ public struct FilterDefinition: Equatable, Sendable {
                 if input.name == "previous" { previousInputLine = line }
             } else if directive("@previous", in: body) != nil {
                 definition.usesPrevious = true
+            } else if directive("@behind", in: body) != nil {
+                definition.drawsBehind = true
+                behindLine = line
             } else if let rest = directive("@padding", in: body) {
                 let word = rest.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
                 if let pixels = Double(word), pixels.isFinite, pixels >= 0 {
@@ -151,6 +156,10 @@ public struct FilterDefinition: Equatable, Sendable {
         // この名前の入力を使っている今までのフィルターは、@previous を書かない限りそのまま動く
         if definition.usesPrevious, previousInputLine > 0 {
             throw ParseError(line: previousInputLine, message: "@previous を使うときは、@input に previous という名前を付けられません")
+        }
+        // 前の絵が、返したものなのか、元の絵を重ねたものなのかがあいまいになる
+        if definition.drawsBehind, definition.usesPrevious {
+            throw ParseError(line: behindLine, message: "@behind と @previous は一緒に使えません")
         }
         return definition
     }

@@ -370,6 +370,68 @@ struct RenderTests {
         #expect(image[275, 350] == Pixel(r: 0, g: 0, b: 0))
     }
 
+    /// 半分だけ重なる、緑の影
+    private let behind = """
+        // @behind
+        // @padding 50
+        float4 filter(float2 uv, Input in) { return float4(0, 1, 0, in.source(uv - 50.0 / in.size).a); }
+        """
+
+    @Test func 後ろに敷くフィルターは足した分だけも出せる() throws {
+        let engine = try engine(filters: ["behind.metal": behind])
+        var document = Document()
+        document.addSource(name: "背景", kind: color(1, 1, 1, width: 1920, height: 1080))
+        let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
+        let filter = document.addFilter("behind.metal", after: item.id)
+        let red = Pixel(r: 255, g: 0, b: 0), green = Pixel(r: 0, g: 255, b: 0), white = Pixel(r: 255, g: 255, b: 255)
+        func expect(isOn: Bool, overlays: Bool, source: Pixel, overlap: Pixel, shadow: Pixel, line: Int = #line) throws {
+            document.updateGraph { $0.update(filter.id) { $0.isSwitchedOn = isOn; $0.overlaysOriginal = overlays } }
+            let image = try draw(engine, document)
+            #expect(image[325, 325] == source && image[375, 375] == overlap && image[425, 425] == shadow, "\(line)行目")
+        }
+        try expect(isOn: true, overlays: true, source: red, overlap: red, shadow: green)
+        // 元の絵に隠れていたところも、穴にならない
+        try expect(isOn: true, overlays: false, source: white, overlap: green, shadow: green)
+        try expect(isOn: false, overlays: true, source: red, overlap: red, shadow: white)
+        try expect(isOn: false, overlays: false, source: white, overlap: white, shadow: white)
+
+        // オン・オフの周期をつなぐと、足した分だけがときどき出る
+        document.updateGraph { $0.update(filter.id) { $0.isSwitchedOn = true } }
+        let cycle = document.addSwitchCycle(to: InputSocket(switchOf: filter.id))
+        #expect(try draw(engine, document)[425, 425] == white)
+        engine.fireCycle(cycle.id)
+        #expect(try draw(engine, document)[425, 425] == green)
+    }
+
+    @Test func 影だけにかけたフィルターは元の絵を変えない() throws {
+        let engine = try engine(filters: ["behind.metal": behind, "blue.metal": "float4 filter(float2 uv, Input in) { return float4(0, 0, 1, in.source(uv).a); }"])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
+        let shadow = document.addFilter("behind.metal", after: item.id)
+        document.addFilter("blue.metal", after: shadow.id)
+        document.updateGraph { graph in
+            graph.update(shadow.id) { $0.overlaysOriginal = false }
+            graph.connect(item.id, to: InputSocket(node: graph.output!.mainInput!, index: 1))
+            graph.moveInput(of: graph.output!.mainInput!, from: 1, to: 0)
+        }
+        let image = try draw(engine, document)
+        #expect(image[325, 325] == Pixel(r: 255, g: 0, b: 0) && image[375, 375] == Pixel(r: 255, g: 0, b: 0))
+        #expect(image[425, 425] == Pixel(r: 0, g: 0, b: 255))
+    }
+
+    @Test func 足した分だけを出すノードはフィルターがなくなっても元の絵を出さない() throws {
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0))
+        let filter = document.addFilter("missing.metal", after: item.id)
+        let engine = try engine(filters: ["plain.metal": "float4 filter(float2 uv, Input in) { return in.source(uv); }"])
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+        document.updateGraph { $0.update(filter.id) { $0.overlaysOriginal = false } }
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 0, b: 0))
+        // `@behind` を消したフィルターでは、前に選んだスイッチを使わない
+        document.updateFilter(filter.filterID!) { $0.file = "plain.metal" }
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+    }
+
     @Test func 重ねた後のフィルターは全体にかかり大きさは変わらない() throws {
         let engine = try engine(filters: [
             "invert.metal": "// @padding 50\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb = 1.0 - c.rgb; return c; }",

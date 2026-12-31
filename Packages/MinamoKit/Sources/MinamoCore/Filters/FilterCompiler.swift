@@ -104,7 +104,7 @@ public struct FilterCompiler: Sendable {
         };
         #line 1 "minamo"
 
-        struct MinamoUniforms { float2 size; float padding; float time; float previousPadding; };
+        struct MinamoUniforms { float2 size; float padding; float time; float previousPadding; float overlaysOriginal; };
 
         fragment float4 minamo_fragment(MinamoVertex vertexOut [[stage_in]],
                                         constant MinamoUniforms &uniforms [[buffer(0)]],
@@ -116,12 +116,24 @@ public struct FilterCompiler: Sendable {
             float2 uv = (vertexOut.position.xy - uniforms.padding) / uniforms.size;
             float4 c = minamo.filter(uv, input);
             if (any(isnan(c)) || any(isinf(c))) { return float4(0.0); }
+            \(definition.drawsBehind ? overlay : "")
             float a = saturate(c.a);
             // 16 ビット小数に切り捨てられても、色を変えないフィルターなら元の値に戻るように、最小の桁の半分より小さく足しておく
             return float4(minamo_decode(saturate(c.rgb)) * a, a) * (1.0 + 1.0 / 8192.0);
         }
         """
     }
+
+    /// `@behind` のフィルターが返したものの上に、元の絵を重ねる
+    private static let overlay = """
+        if (uniforms.overlaysOriginal > 0.0) {
+                c = saturate(c);
+                float4 original = input.source(uv);
+                float behind = c.a * (1.0 - original.a);
+                float total = original.a + behind;
+                c = total > 0.0 ? float4((original.rgb * original.a + c.rgb * behind) / total, total) : float4(0.0);
+            }
+        """
 
     /// Metal のエラー文から、書いた人のファイルの行だけを読みやすく取り出す。
     static func readable(_ description: String) -> String {

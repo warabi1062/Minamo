@@ -31,6 +31,7 @@ struct FilterDefinitionTests {
         "\n// @input source \"A\"",
         "\n// @padding ???",
         "\n// @padding nothing",
+        "// @previous\n// @behind",
     ])
     func 書き間違いは行番号付きで知らせる(text: String) {
         #expect { try FilterDefinition.parse(text) } throws: { ($0 as? FilterDefinition.ParseError)?.line == 2 }
