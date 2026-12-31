@@ -245,6 +245,31 @@ struct RenderTests {
         #expect(image[90, 100] == black && image[110, 10] == black && image[0, 0] == black)
     }
 
+    @Test func 外枠は切り抜いた形に付き透けたところだけを背景の色で埋める() throws {
+        let engine = try engine()
+        var document = Document()
+        document.addSource(name: "後ろ", kind: color(0, 0, 1, width: 1920, height: 1080))
+        let source = document.addSource(name: "a", kind: color(1, 0, 0, width: 400, height: 300), placement: Placement(x: 100))
+        document.updateItem(source.id) { $0.crop = Crop(left: 100, right: 100) }
+        let frame = document.addFilter("frame.metal", after: source.id)
+        document.updateFilter(frame.filterID) {
+            $0.values = ["width": 20, "round": 0.5, "red": 1, "green": 1, "blue": 1, "backRed": 0, "backGreen": 1, "backBlue": 0]
+        }
+        let white = Pixel(r: 255, g: 255, b: 255), blue = Pixel(r: 0, g: 0, b: 255)
+        // 残した 200×300 の端に枠が付き、角の外には後ろの絵が見える
+        let opaque = try draw(engine, document)
+        for (x, y) in [(110, 150), (290, 150), (200, 10), (200, 290)] { #expect(opaque[x, y] == white, "\(x), \(y)") }
+        for (x, y) in [(103, 3), (296, 296), (95, 150), (305, 150)] { #expect(opaque[x, y] == blue, "\(x), \(y)") }
+        #expect(opaque[200, 150] == Pixel(r: 255, g: 0, b: 0))
+
+        document.updateSource(document.sources[1].id) { $0.kind = color(1, 0, 0, 0, width: 400, height: 300) }
+        #expect(try draw(engine, document)[200, 150] == Pixel(r: 0, g: 255, b: 0))
+        document.updateFilter(frame.filterID) { $0.values["opacity"] = 0; $0.values["width"] = 0 }
+        let empty = try draw(engine, document)
+        #expect(empty[200, 150] == blue)
+        #expect(empty[100, 150] == blue)
+    }
+
     @Test func クロマキーは緑を消しほかの色を残す() throws {
         let engine = try engine()
         func center(_ r: Double, _ g: Double, _ b: Double) throws -> Pixel {
