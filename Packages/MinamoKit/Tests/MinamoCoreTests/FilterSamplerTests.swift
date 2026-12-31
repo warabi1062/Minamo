@@ -33,7 +33,7 @@ struct FilterSamplerTests {
         let library = FilterLibrary(device: try #require(MTLCreateSystemDefaultDevice()), userFolder: folder)
         library.reloadAndWait()
         let sampler = try FilterSampler(device: try #require(MTLCreateSystemDefaultDevice()), filters: library)
-        #expect(library.entries.count >= 44)
+        #expect(library.entries.count >= 45)
         for entry in library.entries {
             #expect(entry.definition?.about != nil, "\(entry.id) に説明がない")
             // 見本の絵は、別のスレッドで読み込まれる
