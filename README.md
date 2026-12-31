@@ -29,9 +29,12 @@ OBS から仮想カメラに要らないものを抜き、フィルターの自�
 
 ## 使い方
 
-1. 「アプリケーション」フォルダの Minamo を開き、「仮想カメラをインストール」を押す
-2. システム設定の「一般」→「ログイン項目」→「機能拡張」で、Minamo の ⓘ を押してオンにする
-3. 会議アプリのカメラで Minamo を選ぶ
+1. [Releases](https://github.com/warabi1062/Minamo/releases) の DMG を開き、Minamo を「アプリケーション」にドラッグする
+2. 「アプリケーション」フォルダの Minamo を開き、「仮想カメラをインストール」を押す
+3. システム設定の「一般」→「ログイン項目」→「機能拡張」で、Minamo の ⓘ を押してオンにする
+4. 会議アプリのカメラで Minamo を選ぶ
+
+新しい版にするときは、通話中を避け、Minamo を終了してから、同じようにドラッグして置き換える。
 
 やめるときは、Minamo を終了してゴミ箱に入れる。カメラの拡張も、macOS がいっしょに消す。
 
@@ -149,7 +152,7 @@ Scripts/build.sh --install --skip-notarize
 
 ### リリース
 
-GitHub Actions の「Release」をバージョンを指定して実行すると、公証済みのアプリを作り、Releases に下書きで置く。準備と手順は [docs/release.md](docs/release.md) を参照。
+GitHub Actions の「Release」をバージョンを指定して実行すると、公証済みの DMG を作り、Releases に下書きで置く。手元で DMG を作るときは `Scripts/build.sh --dmg` を使う。準備と手順は [docs/release.md](docs/release.md) を参照。
 
 ### テスト
 
@@ -167,5 +170,6 @@ cd Packages/MinamoKit && swift test
 | `Packages/MinamoKit/Sources/MinamoShared/` | アプリと拡張で共有する ID と映像の大きさ |
 | `Packages/MinamoKit/Sources/Syphon/` | [Syphon](https://github.com/Syphon/Syphon-Framework) の受信部分（同じフォルダの License.txt に従う）。ライセンス文はアプリにも同梱し、「Minamo」メニューの「ライセンス」で読める |
 | `Config/` | 表示名、Info.plist、権限 |
+| `Design/` | アイコン、フィルターの見本、DMG の窓のもとになる絵 |
 
 設定は `~/Library/Application Support/Minamo/document.json` に保存する。

@@ -5,7 +5,8 @@
 #   Scripts/build.sh --install       さらに /Applications に入れて起動する
 #   Scripts/build.sh --install --skip-notarize
 #                                    公証を省いて素早く試す（拡張に変更がないときだけ使える）
-#   Scripts/build.sh --version 0.2.0 アプリのバージョンを指定する（CI が使う）
+#   Scripts/build.sh --dmg --version 0.2.0
+#                                    配布用の DMG も dist/ に作る（CI が使う）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,20 +23,39 @@ else
 fi
 
 INSTALL=false
+DMG=false
+DMG_PATH=
 NOTARIZE=true
 APP_VERSION=
 while [ $# -gt 0 ]; do
   case "$1" in
     --install) INSTALL=true ;;
+    --dmg) DMG=true ;;
     --skip-notarize) NOTARIZE=false ;;
     --version) APP_VERSION="${2:?--version の後にバージョンを書いてください}"; shift ;;
-    *) echo "使い方: $0 [--install] [--skip-notarize] [--version バージョン]" >&2; exit 2 ;;
+    *) echo "使い方: $0 [--install] [--dmg] [--skip-notarize] [--version バージョン]" >&2; exit 2 ;;
   esac
   shift
 done
 
 fail() { echo "エラー: $*" >&2; exit 1; }
 step() { echo "==> $*"; }
+
+# notarize <送るファイル> <結果を付けるもの>
+notarize() {
+  # notarytool は不合格でも成功扱いで終わるので、結果の文字を確かめる
+  xcrun notarytool submit "$1" "${NOTARY_AUTH[@]}" --wait 2>&1 | tee .build/notary.log
+  if ! grep -q 'status: Accepted' .build/notary.log; then
+    ID=$(awk '/^ *id:/ {print $2; exit}' .build/notary.log)
+    [ -z "$ID" ] || xcrun notarytool log "$ID" "${NOTARY_AUTH[@]}" >&2 || true
+    fail "公証に通りませんでした"
+  fi
+  for attempt in 1 2 3 4 5; do
+    xcrun stapler staple "$2" && break
+    [ "$attempt" = 5 ] && fail "公証の結果を付けられませんでした: $2"
+    sleep 15
+  done
+}
 
 [ -f "$PROFILE" ] || fail "プロビジョニングプロファイルがありません: $PROFILE"
 
@@ -89,19 +109,30 @@ codesign --verify --deep --strict "$APP"
 if $NOTARIZE; then
   step "公証（数分かかります）"
   ditto -c -k --keepParent "$APP" .build/Minamo.zip
-  # notarytool は不合格でも成功扱いで終わるので、結果の文字を確かめる
-  xcrun notarytool submit .build/Minamo.zip "${NOTARY_AUTH[@]}" --wait 2>&1 | tee .build/notary.log
-  if ! grep -q 'status: Accepted' .build/notary.log; then
-    ID=$(awk '/^ *id:/ {print $2; exit}' .build/notary.log)
-    [ -z "$ID" ] || xcrun notarytool log "$ID" "${NOTARY_AUTH[@]}" >&2 || true
-    fail "公証に通りませんでした"
-  fi
-  for attempt in 1 2 3 4 5; do
-    xcrun stapler staple "$APP" && break
-    [ "$attempt" = 5 ] && fail "公証の結果をアプリに付けられませんでした"
-    sleep 15
-  done
+  notarize .build/Minamo.zip "$APP"
   spctl --assess --type execute --verbose=2 "$APP"
+fi
+
+if $DMG; then
+  DMG_PATH=dist/Minamo-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist").dmg
+  step "DMG（${DMG_PATH}）"
+  # 開いた窓に、アプリと「アプリケーション」を並べる。背景と並びは Scripts/make-dmg-layout.sh で作ったもの
+  rm -rf .build/dmg
+  mkdir .build/dmg
+  ditto "$APP" .build/dmg/Minamo.app
+  ln -s /Applications .build/dmg/Applications
+  cp Design/dmg/background.tiff .build/dmg/.background.tiff
+  cp Design/dmg/window.dsstore .build/dmg/.DS_Store
+  # 背景は「ボリューム名と場所」で探されるので、ボリューム名にバージョンを入れない
+  hdiutil create -quiet -ov -volname Minamo -fs HFS+ -format UDZO -srcfolder .build/dmg "$DMG_PATH"
+  hdiutil verify -quiet "$DMG_PATH"
+  codesign --force --timestamp --sign "$IDENTITY" --identifier "$APP_ID.dmg" "$DMG_PATH"
+  if $NOTARIZE; then
+    # 中のアプリにも結果を付けてあるので、取り出した後はネットにつながっていなくても開ける
+    step "DMG の公証（数分かかります）"
+    notarize "$DMG_PATH" "$DMG_PATH"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
+  fi
 fi
 
 if $INSTALL; then
@@ -114,4 +145,4 @@ if $INSTALL; then
   touch "$INSTALLED"
   open "$INSTALLED"
 fi
-step "できました: $($INSTALL && echo "$INSTALLED" || echo "$APP")"
+step "できました: $($INSTALL && echo "$INSTALLED" || echo "$APP")${DMG_PATH:+ と $DMG_PATH}"
