@@ -38,7 +38,6 @@ public final class RenderEngine: @unchecked Sendable {
 
     private let lock = NSLock()
     private var document = Document()
-    private var showsTestPattern = false
     private var format = OutputFormat.standard
     private var firedCycles: Set<UUID> = []
     private var latest: (buffer: CVPixelBuffer, info: FrameInfo)?
@@ -61,7 +60,6 @@ public final class RenderEngine: @unchecked Sendable {
     public func setDocument(_ document: Document) { lock.withLock { self.document = document } }
     /// 次のフレームから、大きさとコマ数を変える。
     public func setFormat(_ format: OutputFormat) { lock.withLock { self.format = format } }
-    public func setShowsTestPattern(_ shows: Bool) { lock.withLock { showsTestPattern = shows } }
     /// 「周期」ノードを、次のフレームで 1 回起こす。
     public func fireCycle(_ id: UUID) { lock.withLock { _ = firedCycles.insert(id) } }
 
@@ -122,18 +120,16 @@ public final class RenderEngine: @unchecked Sendable {
     }
 
     func drawFrame(time: Double) -> (buffer: CVPixelBuffer, sources: [UUID: Compositor.SourceInfo], cycles: [UUID: CycleReading])? {
-        let (document, showsTestPattern, fired) = lock.withLock {
+        let (document, fired) = lock.withLock {
             defer { firedCycles = [] }
-            return (self.document, self.showsTestPattern, firedCycles)
+            return (self.document, firedCycles)
         }
         applyFormat()
         let cycles = clock.advance(document, to: time, firing: fired)
         guard let frame = frames.next(), let commands = commandQueue.makeCommandBuffer() else { return nil }
 
-        // テスト映像の間も、ソースの状態は更新し続ける
         let infos = compositor.render(
             document, cycles: cycles, time: time, canvas: PlacementEditing.canvas, into: frame.texture, commands: commands)
-        if showsTestPattern { compositor.renderTestPattern(time: time, into: frame.texture, commands: commands) }
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed else { return nil }

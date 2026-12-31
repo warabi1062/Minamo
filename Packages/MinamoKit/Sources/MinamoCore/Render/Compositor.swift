@@ -15,7 +15,6 @@ final class Compositor {
     private let imagePipeline: MTLRenderPipelineState
     private let quadPipeline: MTLRenderPipelineState
     private let outputPipeline: MTLRenderPipelineState
-    private let testPipeline: MTLRenderPipelineState
 
     private struct Slot {
         var provider: SourceProvider
@@ -70,7 +69,6 @@ final class Compositor {
         imagePipeline = try pipeline("minamo_vertex", "minamo_import_image", Self.workingFormat)
         quadPipeline = try pipeline("minamo_quad_vertex", "minamo_quad_fragment", Self.workingFormat, blends: true)
         outputPipeline = try pipeline("minamo_vertex", "minamo_output", outputFormat)
-        testPipeline = try pipeline("minamo_vertex", "minamo_test_pattern", outputFormat)
     }
 
     /// ソースの状態。画面の選択枠や一覧の表示に使う。
@@ -112,13 +110,6 @@ final class Compositor {
         let final = layer.flatMap { $0.isCanvas ? $0 : merge([$0], in: frame) } ?? merge([], in: frame)
         if let final { encode(outputPipeline, into: output, textures: [final.texture], commands: commands) }
         return infos
-    }
-
-    func renderTestPattern(time: Double, into output: MTLTexture, commands: MTLCommandBuffer) {
-        var time = Float(time)
-        encode(testPipeline, into: output, textures: [], commands: commands) {
-            $0.setFragmentBytes(&time, length: 4, index: 0)
-        }
     }
 
     // MARK: ソース

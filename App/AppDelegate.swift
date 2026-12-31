@@ -9,7 +9,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let layout = WindowLayout()
     private var viewMenu: ViewMenu?
     private var sceneMenu: SceneMenu?
-    private var cameraMenu: CameraMenu?
     private var window: NSWindow?
     private var licenseWindow: NSWindow?
 
@@ -20,11 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let studio = try Studio()
             self.studio = studio
             let viewMenu = ViewMenu(layout: layout, studio: studio)
-            let sceneMenu = SceneMenu(studio: studio), cameraMenu = CameraMenu(studio: studio)
+            let sceneMenu = SceneMenu(studio: studio)
             self.viewMenu = viewMenu
             self.sceneMenu = sceneMenu
-            self.cameraMenu = cameraMenu
-            NSApp.mainMenu = MainMenu.make(view: viewMenu.menu, scene: sceneMenu.menu, camera: cameraMenu.menu)
+            NSApp.mainMenu = MainMenu.make(view: viewMenu.menu, scene: sceneMenu.menu)
             statusMenu = StatusMenu(studio: studio) { [weak self] in self?.showWindow() }
             studio.start()
             if !Self.launchedAtLogin, !Studio.isHidden { showWindow() }

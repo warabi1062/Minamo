@@ -36,7 +36,6 @@ final class Studio {
     private(set) var needsRestart = false
     private(set) var filterEntries: [FilterLibrary.Entry] = []
     private(set) var syphonServers: [SyphonServer] = []
-    var showsTestPattern = false { didSet { engine.setShowsTestPattern(showsTestPattern) } }
     /// 仮想カメラに出す大きさとコマ数。シーンの切り替えで通話の映像が途切れないように、アプリ全体で 1 つにする
     var outputSize = UserDefaults.standard.string(forKey: outputSizeKey).flatMap(OutputSize.init) ?? .fullHD {
         didSet {

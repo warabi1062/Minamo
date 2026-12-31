@@ -73,19 +73,19 @@ public final class CameraSink: @unchecked Sendable {
     private func connect(to device: CMIOObjectID) {
         // クライアントから見て出力向き（0）のストリームが、拡張の入力用
         guard let stream = CMIOProperties.streams(of: device).first(where: { CMIOProperties.direction(of: $0) == 0 }) else {
-            setState(.failed("仮想カメラに映像を送れません。メニューバーの「仮想カメラ」から、再インストールしてください"))
+            setState(.failed("仮想カメラに映像を送れません。Macを再起動してください"))
             return
         }
         var created: Unmanaged<CMSimpleQueue>?
         let copied = CMIOStreamCopyBufferQueue(stream, { _, _, _ in }, nil, &created)
         guard copied == noErr, let created else {
-            setState(.failed("仮想カメラにつなげません。メニューバーの「仮想カメラ」から、再インストールしてください（\(copied)）"))
+            setState(.failed("仮想カメラにつなげません。Macを再起動してください（\(copied)）"))
             return
         }
         let bufferQueue = created.takeRetainedValue()
         let started = CMIODeviceStartStream(device, stream)
         guard started == noErr else {
-            setState(.failed("仮想カメラに映像を送れません。メニューバーの「仮想カメラ」から、再インストールしてください（\(started)）"))
+            setState(.failed("仮想カメラに映像を送れません。Macを再起動してください（\(started)）"))
             return
         }
         self.device = device

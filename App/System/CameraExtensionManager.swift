@@ -3,7 +3,7 @@ import MinamoShared
 import Observation
 import SystemExtensions
 
-/// Camera Extension のインストールと削除。
+/// Camera Extension のインストールと入れ替え。
 @MainActor
 @Observable
 final class CameraExtensionManager: NSObject {
@@ -13,7 +13,6 @@ final class CameraExtensionManager: NSObject {
         case installing
         case needsApproval
         case installed
-        case removing
         /// Mac の再起動が必要
         case needsRestart
         case failed(String)
@@ -24,7 +23,7 @@ final class CameraExtensionManager: NSObject {
     @ObservationIgnored private var approvalWatch: Task<Void, Never>?
     @ObservationIgnored private var kinds: [ObjectIdentifier: Kind] = [:]
 
-    private enum Kind { case install, remove, check }
+    private enum Kind { case install, check }
 
     @ObservationIgnored private let retirement = ExtensionRetirement()
 
@@ -70,11 +69,6 @@ final class CameraExtensionManager: NSObject {
     private static let retirementTime = Duration.seconds(1)
     /// 新しい拡張が起動し、カメラを登録し終えるまで待つ時間
     private static let registrationTime = Duration.seconds(2)
-
-    func remove() {
-        state = .removing
-        submit(.deactivationRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .remove)
-    }
 
     func openSystemSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
@@ -131,7 +125,6 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
                     try? await Task.sleep(for: Self.registrationTime)
                     if state == .installing { state = .installed }
                 }
-            case .remove: state = result == .willCompleteAfterReboot ? .needsRestart : .notInstalled
             case .check, nil: break
             }
         }
@@ -150,7 +143,7 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
         MainActor.assumeIsolated {
             kinds[ObjectIdentifier(request)] = nil
             // インストールの途中なら、その結果を待つ
-            guard state != .installing, state != .removing else { return }
+            guard state != .installing else { return }
             let current = properties.filter { !$0.isUninstalling }
             if current.contains(where: \.isAwaitingUserApproval) {
                 state = .needsApproval
