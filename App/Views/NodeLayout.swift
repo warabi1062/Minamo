@@ -3,7 +3,8 @@ import SwiftUI
 
 /// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
 ///
-/// 上から、見出し → 出口 → 設定項目 → 入口。フィルターの設定項目は、「値」をつなぐ入口も兼ねる。
+/// 上から、見出し → 映像の入口 → 出口 → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
+/// フィルターの設定項目は、「値」をつなぐ入口も兼ねる。
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
@@ -63,7 +64,7 @@ struct NodeLayout {
             self.rows = rows
         case .filter(let id):
             let entry = studio.document.filter(id).flatMap { studio.filterEntry($0.file) }
-            var rows: [Row] = [.output("映像")]
+            var rows = inputs(["映像"] + (entry?.definition?.inputs.map(\.label) ?? [])) + [.output("映像")]
             if let entry {
                 if let error = entry.error {
                     let state = entry.definition == nil ? "エラーのため、このフィルターは効いていません。ファイルを直して保存すると、また効きます。"
@@ -74,13 +75,12 @@ struct NodeLayout {
                 rows.append(.message("\(file) が見つかりません。ファイルを戻すと、また使えます。"))
             }
             rows += (entry?.definition?.parameters ?? []).map { .parameter($0) }
-            rows += inputs(["映像"] + (entry?.definition?.inputs.map(\.label) ?? []))
             self.rows = rows
         case .merge:
             let graph = studio.document.currentScene.graph
-            rows = [.output("映像")] + node.inputs.enumerated().map { index, id in
+            rows = node.inputs.enumerated().map { index, id in
                 .input(index, id.flatMap { graph[$0] }.map { studio.pathTitle(of: $0, in: graph) } ?? "")
-            } + [.input(node.inputs.count, node.inputs.isEmpty ? "ここにつなぐ" : "いちばん後ろに追加")]
+            } + [.input(node.inputs.count, node.inputs.isEmpty ? "ここにつなぐ" : "いちばん後ろに追加"), .output("映像")]
         case .output:
             rows = inputs(["映像"])
         case .value(let value):
@@ -163,6 +163,13 @@ struct NodeLayout {
     var outputSocket: CGPoint? {
         rows.firstIndex { switch $0 { case .output, .value: true; default: false } }
             .map { CGPoint(x: frame.maxX, y: frame(ofRow: $0).midY) }
+    }
+
+    /// 整列に使う寸法
+    var shape: NodeShape {
+        NodeShape(
+            height: height, output: outputSocket.map { Double($0.y) - node.y } ?? 0,
+            inputs: Dictionary(uniqueKeysWithValues: inputSockets.map { ($0.socket.port, Double($0.point.y) - node.y) }))
     }
 
     func point(of socket: InputSocket) -> CGPoint? { inputSockets.first { $0.socket == socket }?.point }

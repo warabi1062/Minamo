@@ -5,6 +5,9 @@ import Foundation
 ///
 /// どのノードも出口は 1 つで、線はつなぎ先のノードが持つ。線を流れるのは映像か、「値」「周期」ノードの数。
 public struct Graph: Codable, Equatable, Sendable {
+    /// ノードを並べるときの、列と列の間隔
+    public static let columnWidth: Double = 280
+
     public private(set) var nodes: [Node]
 
     /// 「レイヤー合成」と「出力」がつながった、最初の状態
@@ -273,40 +276,6 @@ public struct Graph: Codable, Equatable, Sendable {
             id = socket.node
         }
         return nil
-    }
-
-    // MARK: 整列
-
-    public static let columnWidth: Double = 280
-    private static let gap: Double = 24
-
-    /// 出力を右端に、手前のソースほど上に来るように並べる。
-    public mutating func arrange(height: (Node) -> Double) {
-        var depths: [UUID: Int] = [:]
-        var order: [UUID] = []
-        func visit(_ id: UUID, _ depth: Int) {
-            guard let node = self[id] else { return }
-            if depths[id] == nil { order.append(id) }
-            if let known = depths[id], known >= depth { return }
-            depths[id] = depth
-            node.inputs.forEach { $0.map { visit($0, depth + 1) } }
-            node.valueInputs.sorted { $0.key < $1.key }.forEach { visit($0.value, depth + 1) }
-        }
-        if let output { visit(output.id, 0) }
-        // つながっていないものは、行き止まりから順に下へ並べる
-        let used = Set(links.map(\.from))
-        for node in nodes where depths[node.id] == nil && !used.contains(node.id) { visit(node.id, 1) }
-
-        var bottoms: [Int: Double] = [:]
-        for id in order {
-            guard let depth = depths[id], let node = self[id] else { continue }
-            let y = bottoms[depth] ?? 0
-            update(id) {
-                $0.x = -Double(depth) * Self.columnWidth
-                $0.y = y
-            }
-            bottoms[depth] = y + height(node) + Self.gap
-        }
     }
 
     // MARK: 修復と複製

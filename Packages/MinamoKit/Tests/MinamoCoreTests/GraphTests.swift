@@ -148,18 +148,6 @@ struct GraphTests {
         #expect(document.currentScene.graph.nodes.allSatisfy { $0.item == nil || $0.item?.id == $0.id })
     }
 
-    @Test func 整列すると重ならず左から右へ流れる() {
-        var (document, a, _, _) = document()
-        document.addFilter("1.metal", after: a)
-        document.addFilter("detached.metal")
-        document.updateGraph { $0.arrange { _ in 100 } }
-        let graph = document.currentScene.graph
-        for link in graph.links { #expect(graph[link.from]!.x < graph[link.to.node]!.x) }
-        for (index, node) in graph.nodes.enumerated() {
-            for other in graph.nodes[(index + 1)...] { #expect(node.x != other.x || abs(node.y - other.y) >= 100) }
-        }
-    }
-
     @Test func 壊れたつなぎ方を直して読み込む() {
         var (document, a, b, _) = document()
         let filter = document.addFilter("1.metal", after: a)

@@ -133,7 +133,7 @@ struct ValueNodeTests {
     @Test func シーンの複製と整列でも線は残る() throws {
         var (document, _, _, _) = document()
         document.duplicateScene(document.currentSceneID)
-        document.updateGraph { $0.arrange { _ in 100 } }
+        document.updateGraph { $0.arrange { _ in NodeShape(height: 100, output: 40, inputs: [:]) } }
         let graph = document.currentScene.graph
         let value = try #require(graph.nodes.first { $0.value != nil }), filter = try #require(graph.nodes.first { $0.filterID != nil })
         #expect(filter.valueInputs == ["strength": value.id])
