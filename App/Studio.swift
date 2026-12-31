@@ -345,8 +345,7 @@ final class Studio {
 
     /// 「数値の周期」ノードを足す。つなぐ設定があれば、その範囲に合わせる。
     func addCycle(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
-        let settings = socket.flatMap { parameter(at: $0) }.map { CycleSettings(for: $0) } ?? CycleSettings()
-        selectedNodeIDs = [document.addCycle(settings, at: point, to: socket).id]
+        selectedNodeIDs = [document.addCycle(CycleSettings(for: socket.flatMap { parameter(at: $0) }), at: point, to: socket).id]
     }
 
     /// 「オン・オフの周期」ノードを足す。
@@ -354,7 +353,7 @@ final class Studio {
         selectedNodeIDs = [document.addSwitchCycle(at: point, to: socket).id]
     }
 
-    /// 次を待たずに、今すぐ 1 回起こす。
+    /// 次を待たずに、今すぐ値を選び直すか、オンにする。
     func fireCycle(_ id: UUID) { engine.fireCycle(id) }
 
     @discardableResult

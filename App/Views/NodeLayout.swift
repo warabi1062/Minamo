@@ -19,9 +19,8 @@ struct NodeLayout {
         case value(String)
         /// 「周期」ノードの、最小と最大がある設定
         case range(String, CycleSettings.Field, CycleSettings.Field)
-        case field(String, CycleSettings.Field)
-        /// 「周期」ノードを今すぐ起こすボタン
-        case fire
+        /// 「周期」ノードの次の回を、今すぐ始めるボタン
+        case fire(String, symbol: String)
         case input(Int, String)
     }
 
@@ -87,17 +86,17 @@ struct NodeLayout {
             rows = [.value(value.formatted(.number.precision(studio.isCoarseValue(node.id) ? .fractionLength(0...2) : .fractionLength(2...3))))]
         case .cycle:
             let reading = studio.cycles[node.id]
-            let status = reading.map { $0.isActive ? "起きています" : "あと\(Self.duration($0.remaining))" } ?? ""
+            let status = reading.map { "あと\(Self.duration($0.remaining))" } ?? ""
             rows = [
-                .output(status), .range("間隔（秒）", .intervalMinimum, .intervalMaximum), .range("長さ（秒）", .lengthMinimum, .lengthMaximum),
-                .range("起きたときの値", .peakMinimum, .peakMaximum), .field("ふだんの値", .rest), .field("なめらかさ", .smoothness), .fire,
+                .output(status), .range("間隔（秒）", .intervalMinimum, .intervalMaximum), .range("値", .valueMinimum, .valueMaximum),
+                .fire("今すぐ選び直す", symbol: "arrow.clockwise"),
             ]
         case .switchCycle:
             let reading = studio.cycles[node.id]
             let status = reading.map { $0.isActive ? "オン" : "オフ・あと\(Self.duration($0.remaining))" } ?? ""
             rows = [
                 .output(status), .range("間隔（秒）", .intervalMinimum, .intervalMaximum), .range("長さ（秒）", .lengthMinimum, .lengthMaximum),
-                .fire,
+                .fire("今すぐ試す", symbol: "play.fill"),
             ]
         }
     }
@@ -183,7 +182,7 @@ struct NodeLayout {
             case .input(let index, _): socket = InputSocket(node: node.id, index: index)
             case .toggle: socket = InputSocket(switchOf: node.id)
             case .parameter(let parameter): socket = InputSocket(node: node.id, parameter: parameter.name)
-            case .output, .message, .setting, .value, .range, .field, .fire: return nil
+            case .output, .message, .setting, .value, .range, .fire: return nil
             }
             return (socket, CGPoint(x: node.x, y: frame(ofRow: row).midY))
         }
@@ -211,8 +210,7 @@ extension Studio {
         let digits = switch field {
         case .intervalMinimum, .intervalMaximum: 0...1
         case .lengthMinimum, .lengthMaximum: 0...2
-        case .peakMinimum, .peakMaximum, .rest: isCoarseValue(node) ? 0...1 : 2...2
-        case .smoothness: 2...2
+        case .valueMinimum, .valueMaximum: isCoarseValue(node) ? 0...1 : 2...2
         }
         return settings[field].formatted(.number.precision(.fractionLength(digits)).grouping(.never))
     }
@@ -222,8 +220,7 @@ extension Studio {
         switch field {
         case .intervalMinimum, .intervalMaximum: value < 10 ? (20, 0.1) : (200, 1)
         case .lengthMinimum, .lengthMaximum: (10, 0.1)
-        case .peakMinimum, .peakMaximum, .rest: (valueSpan(node), isCoarseValue(node) ? 1 : 0.01)
-        case .smoothness: (1, 0.01)
+        case .valueMinimum, .valueMaximum: (valueSpan(node), isCoarseValue(node) ? 1 : 0.01)
         }
     }
 

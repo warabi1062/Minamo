@@ -212,7 +212,7 @@ public struct Graph: Codable, Equatable, Sendable {
     }
 
     /// 数のノードがつながっている設定は、その数に置き換えた設定値。
-    /// - Parameter cycles: 「周期」ノードの、今の様子。なければ、ふだんの値を使う
+    /// - Parameter cycles: 「周期」ノードの、今の様子。なければ、幅の真ん中の値を使う
     public func values(of filter: FilterInstance, at node: Node, cycles: [UUID: CycleReading] = [:]) -> [String: Double] {
         filter.values.merging(node.valueInputs.compactMapValues { cycles[$0]?.value ?? self[$0]?.number }) { $1 }
     }
@@ -409,8 +409,8 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         default: nil
         }
     }
-    /// 数を出すノードの、時間で変わらない数。周期では、ふだんの値。数を出さないノードなら nil
-    public var number: Double? { signal == .number ? value ?? cycle?.rest : nil }
+    /// 数を出すノードの、時間で変わらない数。数値の周期では、幅の真ん中の値。数を出さないノードなら nil
+    public var number: Double? { signal == .number ? value ?? cycle.map { ($0.valueMinimum + $0.valueMaximum) / 2 } : nil }
     public var isSource: Bool { item != nil }
 
     /// 出口から出るもの。出口がなければ nil

@@ -299,10 +299,8 @@ private struct NodeView: View {
                 numberBox(maximum)
             }
             .padding(.leading, 17 * zoom).padding(.trailing, 10 * zoom)
-        case .field(let label, let field):
-            valueBar(label, text(field), ratio: field == .smoothness ? node.cycle?[.smoothness] ?? 0 : 0)
-        case .fire:
-            Label("今すぐ試す", systemImage: "play.fill")
+        case .fire(let label, let symbol):
+            Label(label, systemImage: symbol)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.primary.opacity(0.14)).clipShape(.rect(cornerRadius: 4 * zoom))
                 .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)

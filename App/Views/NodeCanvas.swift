@@ -115,7 +115,6 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                     let frames = NodeLayout.rangeFrames(in: frame)
                     if frames.minimum.contains(point) { return .cycle(layout.node.id, minimum, frames.minimum) }
                     if frames.maximum.contains(point) { return .cycle(layout.node.id, maximum, frames.maximum) }
-                case .field(_, let field): return .cycle(layout.node.id, field, frame)
                 case .fire: return .fire(layout.node.id)
                 case .setting(let setting): return .setting(layout.node.id, setting, frame)
                 case .message(let text): return .message(layout.node.id, text, frame)

@@ -101,7 +101,7 @@ extension Document {
 
     @discardableResult
     public mutating func addCycle(
-        _ settings: CycleSettings = CycleSettings(), at point: CGPoint? = nil, to socket: InputSocket? = nil
+        _ settings: CycleSettings = CycleSettings(for: nil), at point: CGPoint? = nil, to socket: InputSocket? = nil
     ) -> Node {
         addControl(.cycle(settings), at: point, to: socket)
     }
@@ -124,8 +124,7 @@ extension Document {
         let column = graph.nodes.filter { abs($0.x - x) < Graph.columnWidth / 2 }
         // 上のノードと重ならないだけ空ける
         let height: Double = switch kind {
-        case .cycle: 230
-        case .switchCycle: 160
+        case .cycle, .switchCycle: 160
         default: 110
         }
         let node = Node(kind: kind, x: x, y: point.map { Double($0.y) } ?? column.map { $0.y - height }.min() ?? target?.y ?? 0)

@@ -119,7 +119,7 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
-    @Test func 周期が起きている間だけフィルターに効く() throws {
+    @Test func 数値の周期が選び直した値がフィルターに効く() throws {
         let engine = try engine(filters: ["red.metal": """
             // @param level "強さ" 0 1 1
             float4 filter(float2 uv, Input in) { return float4(level, 0, 0, 1); }
@@ -128,14 +128,17 @@ struct RenderTests {
         let item = document.addSource(name: "a", kind: color(0, 0, 1))
         let filter = document.addFilter("red.metal", after: item.id)
         let cycle = document.addCycle(to: InputSocket(node: filter.id, parameter: "level"))
-        for field in [CycleSettings.Field.peakMaximum, .peakMinimum, .lengthMaximum, .lengthMinimum] { document.updateCycle(cycle.id, field, to: 1) }
+        document.updateCycle(cycle.id, .intervalMinimum, to: 0.1)
+        document.updateCycle(cycle.id, .intervalMaximum, to: 100)
+        document.updateCycle(cycle.id, .valueMinimum, to: 0)
+        document.updateCycle(cycle.id, .valueMaximum, to: 1)
         engine.setDocument(document)
         func red(at time: Double) throws -> Int { Image(try #require(engine.drawFrame(time: time)).buffer)[50, 50].r }
-        #expect(try red(at: 0) == 0)
-        engine.fireCycle(cycle.id)
-        #expect(try red(at: 1) == 255)
-        #expect(try red(at: 1.9) == 255)
-        #expect(try red(at: 2.1) == 0)
+        let values = try (0..<8).map { step in
+            engine.fireCycle(cycle.id)
+            return try red(at: Double(step))
+        }
+        #expect(Set(values).count > 3)
     }
 
     @Test func オンオフの周期が起きている間だけフィルターがかかる() throws {
