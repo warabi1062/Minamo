@@ -224,7 +224,10 @@ final class Studio {
         frameInfo.sourceSizes[sourceID] ?? PlacementEditing.canvas
     }
 
-    func frame(of item: SceneItem) -> CGRect { item.placement.frame(for: size(of: item.sourceID)) }
+    /// 切り抜いて残る大きさ
+    func croppedSize(of item: SceneItem) -> CGSize { item.crop.size(of: size(of: item.sourceID)) }
+
+    func frame(of item: SceneItem) -> CGRect { item.placement.frame(for: croppedSize(of: item)) }
 
     // MARK: ソースの操作
 
@@ -296,17 +299,28 @@ final class Studio {
     }
 
     func fitToScreen(_ item: SceneItem) {
-        let size = size(of: item.sourceID)
+        let size = croppedSize(of: item)
         document.updateItem(item.id) { $0.placement = PlacementEditing.fit(size) }
     }
 
     func center(_ item: SceneItem) {
-        let size = size(of: item.sourceID)
+        let size = croppedSize(of: item)
         document.updateItem(item.id) { $0.placement = PlacementEditing.center($0.placement, size: size) }
     }
 
     func resetPlacement(_ item: SceneItem) {
-        document.updateItem(item.id) { $0.placement = Placement() }
+        document.updateItem(item.id) {
+            $0.placement = Placement()
+            $0.crop = Crop()
+        }
+    }
+
+    func removeCrop(_ item: SceneItem) {
+        let size = size(of: item.sourceID)
+        document.updateItem(item.id) {
+            $0.placement = PlacementEditing.uncrop($0.crop, placement: $0.placement, size: size)
+            $0.crop = Crop()
+        }
     }
 
     /// 今、映っているか

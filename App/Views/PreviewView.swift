@@ -23,6 +23,8 @@ final class PreviewCanvas: NSView {
     private let studio: Studio
     private let video = CALayer()
     private let outline = CAShapeLayer()
+    /// 切り抜いた辺
+    private let croppedEdges = CAShapeLayer()
     private let handles = CAShapeLayer()
     private var refresh: CADisplayLink?
     private var drag: Drag?
@@ -30,6 +32,7 @@ final class PreviewCanvas: NSView {
     private struct Drag {
         var item: SceneItem
         var frame: CGRect
+        /// 切り抜いたあとの大きさ
         var size: CGSize
         var start: CGPoint
         /// nil なら移動
@@ -49,8 +52,12 @@ final class PreviewCanvas: NSView {
         outline.fillColor = nil
         outline.strokeColor = NSColor.systemRed.cgColor
         outline.lineWidth = 1.5
+        croppedEdges.fillColor = nil
+        croppedEdges.strokeColor = NSColor.systemGreen.cgColor
+        croppedEdges.lineWidth = 2
+        croppedEdges.lineDashPattern = [6, 4]
         handles.fillColor = NSColor.systemRed.cgColor
-        for sublayer in [video, outline, handles] {
+        for sublayer in [video, outline, croppedEdges, handles] {
             sublayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "lineDashPattern": NSNull()]
             layer?.addSublayer(sublayer)
         }
@@ -106,11 +113,19 @@ final class PreviewCanvas: NSView {
         }
         guard let item = studio.selectedItem, studio.isPlaceable(item) else {
             outline.path = nil
+            croppedEdges.path = nil
             handles.path = nil
             return
         }
         let frame = toView(studio.frame(of: item))
-        outline.path = CGPath(rect: frame, transform: nil)
+        let corners = [CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY),
+                       CGPoint(x: frame.maxX, y: frame.maxY), CGPoint(x: frame.minX, y: frame.maxY)]
+        let edges = CGMutablePath(), cropped = CGMutablePath()
+        for (index, amount) in [item.crop.top, item.crop.right, item.crop.bottom, item.crop.left].enumerated() {
+            (amount > 0 ? cropped : edges).addLines(between: [corners[index], corners[(index + 1) % 4]])
+        }
+        outline.path = edges
+        croppedEdges.path = cropped
         outline.lineDashPattern = item.isLocked ? [5, 4] : nil
         let path = CGMutablePath()
         if !item.isLocked {
@@ -174,7 +189,7 @@ final class PreviewCanvas: NSView {
 
     private func begin(_ item: SceneItem, at point: CGPoint, handle: ResizeHandle?, clicked: UUID? = nil) {
         studio.beginDrag()
-        drag = Drag(item: item, frame: studio.frame(of: item), size: studio.size(of: item.sourceID),
+        drag = Drag(item: item, frame: studio.frame(of: item), size: studio.croppedSize(of: item),
                     start: toCanvas(point), handle: handle, clicked: clicked)
     }
 
@@ -184,6 +199,17 @@ final class PreviewCanvas: NSView {
         let delta = CGSize(width: location.x - drag.start.x, height: location.y - drag.start.y)
         guard drag.isMoved || hypot(delta.width, delta.height) * scale >= Self.dragThreshold else { return }
         self.drag?.isMoved = true
+        // OBS と同じく、Option を押している間は切り抜く。途中で放したら、つかんだときの切り抜きに戻る
+        if let handle = drag.handle, event.modifierFlags.contains(.option) {
+            // 映像が届くまでは、元の大きさがわからないので切り抜けない
+            guard let size = studio.frameInfo.sourceSizes[drag.item.sourceID] else { return }
+            let new = PlacementEditing.crop(drag.item.crop, placement: drag.item.placement, size: size, handle: handle, by: delta)
+            studio.document.updateItem(drag.item.id) {
+                $0.crop = new.crop
+                $0.placement = new.placement
+            }
+            return
+        }
         // Command を押している間は吸着しない
         let snap = event.modifierFlags.contains(.command) ? nil : SnapLines(
             canvas: PlacementEditing.canvas,
@@ -193,12 +219,15 @@ final class PreviewCanvas: NSView {
         let frame: CGRect
         if let handle = drag.handle {
             frame = PlacementEditing.resize(
-                drag.frame, handle: handle, by: delta, keepsAspect: !event.modifierFlags.contains(.shift),
+                drag.frame, handle: handle, by: delta, aspect: event.modifierFlags.contains(.shift) ? nil : drag.size.width / drag.size.height,
                 snap: snap, distance: distance)
         } else {
             frame = PlacementEditing.move(drag.frame, by: delta, snap: snap, distance: distance)
         }
-        studio.document.updateItem(drag.item.id) { $0.placement = Placement(frame: frame, size: drag.size) }
+        studio.document.updateItem(drag.item.id) {
+            $0.crop = drag.item.crop
+            $0.placement = Placement(frame: frame, size: drag.size)
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -262,8 +291,8 @@ extension NSMenu {
         let moves = [
             ClosureMenuItem(title: "画面に合わせる") { studio.fitToScreen(item) },
             ClosureMenuItem(title: "中央に置く") { studio.center(item) },
-            ClosureMenuItem(title: "位置と大きさをリセット") { studio.resetPlacement(item) },
-        ]
+            ClosureMenuItem(title: "位置・大きさ・切り抜きをリセット") { studio.resetPlacement(item) },
+        ] + (item.crop == Crop() ? [] : [ClosureMenuItem(title: "切り抜きを解除") { studio.removeCrop(item) }])
         for move in moves {
             move.isEnabled = !item.isLocked
             addItem(move)

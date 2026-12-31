@@ -452,6 +452,21 @@ struct RenderTests {
         for (x, y) in [(150, 150), (190, 250), (310, 250)] { #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)") }
     }
 
+    @Test func 切り抜いたソースは残りだけが映りフィルターはその形にかかる() throws {
+        let engine = try engine(filters: ["left.metal": "float4 filter(float2 uv, Input in) { return uv.x < 0.5 ? float4(0, 0, 1, 1) : in.source(uv); }"])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 200, y: 100, scaleX: 2, scaleY: 2))
+        document.updateItem(item.id) { $0.crop = Crop(left: 10, top: 20, right: 40, bottom: 30) }
+        let red = Pixel(r: 255, g: 0, b: 0), black = Pixel(r: 0, g: 0, b: 0)
+        var image = try draw(engine, document)
+        // 100×100 から 50×50 が残り、2 倍で置く
+        #expect(image[202, 102] == red && image[297, 197] == red)
+        #expect(image[303, 150] == black && image[250, 203] == black && image[197, 150] == black)
+        document.addFilter("left.metal", after: item.id)
+        image = try draw(engine, document)
+        #expect(image[240, 150] == Pixel(r: 0, g: 0, b: 255) && image[260, 150] == red)
+    }
+
     @Test func レイヤー合成を通さず出力につないでも置いた場所に出る() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 0))

@@ -195,7 +195,7 @@ final class Compositor {
         switch node.kind {
         case .source(let item):
             layer = frame.graph.isOn(node, cycles: frame.cycles)
-                ? frame.sources[item.sourceID].map { Layer(texture: $0, placement: item.placement) } : nil
+                ? frame.sources[item.sourceID].flatMap { cropped($0, by: item.crop, commands: frame.commands) }.map { Layer(texture: $0, placement: item.placement) } : nil
         case .filter(let stages):
             let isOn = frame.graph.isOn(node, cycles: frame.cycles)
             var current = node.mainInput.flatMap { draw($0, in: &frame) }
@@ -214,6 +214,21 @@ final class Compositor {
         }
         frame.finished[id] = .some(layer)
         return layer
+    }
+
+    /// 後ろのフィルターが、切り抜いた形にかかるように、ソースから出すときに切り抜く。
+    private func cropped(_ texture: MTLTexture, by crop: Crop, commands: MTLCommandBuffer) -> MTLTexture? {
+        guard crop != Crop() else { return texture }
+        let size = CGSize(width: texture.width, height: texture.height)
+        let origin = crop.clamped(to: size), rest = crop.size(of: size)
+        let width = Int(rest.width), height = Int(rest.height)
+        guard let target = makeTexture(width: width, height: height), let blit = commands.makeBlitCommandEncoder() else { return nil }
+        blit.copy(
+            from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: origin.left, y: origin.top, z: 0),
+            sourceSize: MTLSize(width: width, height: height, depth: 1),
+            to: target, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+        blit.endEncoding()
+        return target
     }
 
     /// 先頭が手前になるように、透明な 1 枚に重ねる。
