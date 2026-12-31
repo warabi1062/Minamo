@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var studio: Studio?
     private var statusMenu: StatusMenu?
     private let layout = WindowLayout()
+    private let editMenu = EditMenu()
     private var viewMenu: ViewMenu?
     private var sceneMenu: SceneMenu?
     private var window: NSWindow?
@@ -15,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !waitForPreviousInstance(), activateRunningInstance() { return }
         AppAppearance.current.apply()
+        // タブは使わないので、macOS が「表示」メニューにタブの項目を足さないようにする
+        NSWindow.allowsAutomaticWindowTabbing = false
         do {
             let studio = try Studio()
             self.studio = studio
@@ -22,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let sceneMenu = SceneMenu(studio: studio)
             self.viewMenu = viewMenu
             self.sceneMenu = sceneMenu
-            NSApp.mainMenu = MainMenu.make(view: viewMenu.menu, scene: sceneMenu.menu)
+            NSApp.mainMenu = MainMenu.make(edit: editMenu.menu, view: viewMenu.menu, scene: sceneMenu.menu)
             statusMenu = StatusMenu(studio: studio) { [weak self] in self?.showWindow() }
             studio.start()
             if !Self.launchedAtLogin, !Studio.isHidden { showWindow() }
