@@ -1,6 +1,6 @@
 # Usage guide
 
-The preview works like OBS, and the node editor works like Blender. Minamo stays in the menu bar and keeps sending video even when its window is closed.
+Minamo stays in the menu bar and keeps sending video even when its window is closed.
 
 The interface is in Japanese, so this guide gives the Japanese labels where you need to find them.
 

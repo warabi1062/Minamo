@@ -1,6 +1,6 @@
 # Minamo
 
-A virtual camera for Mac. Arrange your sources as you would in OBS, connect effects as nodes, and pick Minamo as the camera in Zoom, Google Meet and other apps.
+A virtual camera for Mac. Arrange your sources, connect effects as nodes, and pick Minamo as the camera in Zoom, Google Meet and other apps.
 
 It does one thing: make the picture your camera shows. There is no streaming, recording or audio.
 
