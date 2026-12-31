@@ -4,16 +4,16 @@ import Testing
 @testable import MinamoCore
 
 struct FilterDefinitionTests {
-    @Test func 設定項目と余白を読む() throws {
+    @Test func readsParametersAndPadding() throws {
         let definition = try FilterDefinition.parse("""
-        // 説明
-        // @param strength "強さ" 0.0 1.0 0.5
-        //   @param width "太さ" -5 40 8
+        // Description
+        // @param strength "Strength" 0.0 1.0 0.5
+        //   @param width "Width" -5 40 8
         // @padding width
         """)
         #expect(definition.parameters == [
-            .init(name: "strength", label: "強さ", minimum: 0, maximum: 1, defaultValue: 0.5),
-            .init(name: "width", label: "太さ", minimum: -5, maximum: 40, defaultValue: 8),
+            .init(name: "strength", label: "Strength", minimum: 0, maximum: 1, defaultValue: 0.5),
+            .init(name: "width", label: "Width", minimum: -5, maximum: 40, defaultValue: 8),
         ])
         #expect(definition.paddingPixels(values: [:]) == 8)
         #expect(definition.paddingPixels(values: ["width": 12.2]) == 13)
@@ -33,16 +33,16 @@ struct FilterDefinitionTests {
         "\n// @padding nothing",
         "// @previous\n// @behind",
     ])
-    func 書き間違いは行番号付きで知らせる(text: String) {
+    func reportsMistakesWithLineNumbers(text: String) {
         #expect { try FilterDefinition.parse(text) } throws: { ($0 as? FilterDefinition.ParseError)?.line == 2 }
     }
 
-    @Test func 余白には上限がある() throws {
+    @Test func paddingIsLimited() throws {
         let definition = try FilterDefinition.parse("// @padding 99999")
         #expect(definition.paddingPixels(values: [:]) == FilterDefinition.maximumPadding)
     }
 
-    @Test func 保存値は範囲に収める() {
+    @Test func savedValuesAreClamped() {
         let parameter = FilterDefinition.Parameter(name: "a", label: "", minimum: 0, maximum: 1, defaultValue: 0.5)
         #expect(parameter.value(in: ["a": 5]) == 1)
         #expect(parameter.value(in: [:]) == 0.5)
@@ -53,43 +53,43 @@ struct FilterDefinitionTests {
 struct FilterCompilerTests {
     private let compiler = FilterCompiler(device: MTLCreateSystemDefaultDevice()!)
 
-    @Test func 足した関数からも設定項目を使える() throws {
+    @Test func helperFunctionsCanUseParameters() throws {
         _ = try compiler.compile("""
-        // @param strength "強さ" 0 1 0.5
+        // @param strength "Strength" 0 1 0.5
         float helper(float x) { return x * strength; }
         float4 filter(float2 uv, Input in) { return in.source(uv) * helper(in.time) + in.size.x * 0.0; }
         """)
     }
 
-    @Test func 入力を増やせる() throws {
+    @Test func inputsCanBeAdded() throws {
         let filter = try compiler.compile("""
-        // @input mask "マスク"
-        // @input other "もう1枚"
+        // @input mask "Mask"
+        // @input other "Another"
         float4 filter(float2 uv, Input in) { return in.source(uv) * in.mask(uv).a + in.other(uv); }
         """)
-        #expect(filter.definition.inputs.map(\.label) == ["マスク", "もう1枚"])
+        #expect(filter.definition.inputs.map(\.label) == ["Mask", "Another"])
     }
 
-    @Test func 前の絵は宣言したときだけ読める() throws {
+    @Test func previousImageNeedsADeclaration() throws {
         let text = "float4 filter(float2 uv, Input in) { return in.previous(uv); }"
         #expect(try compiler.compile("// @previous\n" + text).definition.usesPrevious)
-        #expect(try compiler.compile("// @input mask \"マスク\"\n// @previous\n" + text).definition.usesPrevious)
+        #expect(try compiler.compile("// @input mask \"Mask\"\n// @previous\n" + text).definition.usesPrevious)
         #expect { try compiler.compile(text) } throws: { ($0 as? FilterError)?.message.contains("// @previous") == true }
-        // 同じ名前の入力を使っている今までのフィルターは、そのまま動く
-        #expect(try compiler.compile("// @input previous \"前\"\n" + text).definition.inputs.count == 1)
-        #expect { try compiler.compile("// @input previous \"前\"\n// @previous\n" + text) } throws: {
+        // Existing filters with an input of the same name keep working
+        #expect(try compiler.compile("// @input previous \"Previous\"\n" + text).definition.inputs.count == 1)
+        #expect { try compiler.compile("// @input previous \"Previous\"\n// @previous\n" + text) } throws: {
             ($0 as? FilterError)?.message.hasPrefix("1行目") == true
         }
     }
 
-    @Test func コンパイルエラーは元のファイルの行番号で知らせる() {
+    @Test func compileErrorsUseLineNumbersOfTheOriginalFile() {
         #expect {
-            try compiler.compile("// @param a \"A\" 0 1 0\n// メモ\nfloat4 filter(float2 uv, Input in) {\n    return nothing;\n}")
+            try compiler.compile("// @param a \"A\" 0 1 0\n// Note\nfloat4 filter(float2 uv, Input in) {\n    return nothing;\n}")
         } throws: { ($0 as? FilterError)?.message.hasPrefix("4行目: ") == true }
     }
 
     @Test(arguments: ["", "float4 other(float2 uv, Input in) { return 0.0; }"])
-    func filterがなければ書き方を知らせる(text: String) {
+    func explainsHowToWriteAMissingFilterFunction(text: String) {
         #expect { try compiler.compile(text) } throws: { ($0 as? FilterError)?.message.contains("float4 filter") == true }
     }
 
@@ -97,7 +97,7 @@ struct FilterCompilerTests {
         "float4 filter(float2 uv, Input in) {\n    return in.source(uv);\n",
         "float4 filter(float2 uv, Input in) {\n    return in.source(uv);\n}\n}",
     ])
-    func 括弧の過不足を知らせる(text: String) {
+    func reportsUnbalancedBraces(text: String) {
         #expect { try compiler.compile(text) } throws: { ($0 as? FilterError)?.message.contains(/{ }|行目/) == true }
     }
 }
@@ -113,7 +113,7 @@ struct FilterLibraryTests {
 
     private func source(_ value: String) -> String { "float4 filter(float2 uv, Input in) { return \(value); }" }
 
-    @Test func 同梱の見本はすべて使える() {
+    @Test func everyBuiltInFilterCompiles() {
         let library = FilterLibrary(device: device, userFolder: folder)
         library.reloadAndWait()
         #expect(Set(library.entries.map(\.name)) == [
@@ -134,7 +134,7 @@ struct FilterLibraryTests {
         #expect(library.entries.first { $0.id == "outline.metal" }?.definition?.padding == .parameter("width"))
     }
 
-    @Test func エラーの間は直前の版で動き続ける() throws {
+    @Test func keepsTheLastWorkingVersionDuringErrors() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = FilterLibrary(device: device, userFolder: folder, builtInFolder: nil)
         try write(source("in.source(uv)"), "a.metal")
@@ -157,7 +157,7 @@ struct FilterLibraryTests {
     }
 
     @Test(arguments: [true, false])
-    func フォルダの変更にすぐ気づく(atomically: Bool) async throws {
+    func noticesFolderChangesQuickly(atomically: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = FilterLibrary(device: device, userFolder: folder, builtInFolder: nil)
         library.start { _ in }
@@ -168,7 +168,7 @@ struct FilterLibraryTests {
         try await waitUntil { library.compiled("a.metal") !== first }
     }
 
-    @Test func コピーして編集すると別のファイルになる() throws {
+    @Test func copyingForEditingMakesASeparateFile() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = FilterLibrary(device: device, userFolder: folder)
         library.reloadAndWait()
@@ -185,7 +185,7 @@ struct FilterLibraryTests {
         #expect(names.contains("新しいフィルター"))
     }
 
-    @Test func 取り込むとコピーされ元を消しても使える() throws {
+    @Test func importedFiltersSurviveRemovingTheOriginal() throws {
         let outside = folder.appending(path: "outside"), user = folder.appending(path: "user")
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
@@ -200,26 +200,26 @@ struct FilterLibraryTests {
 
         let red = try file("red.metal", source("float4(1, 0, 0, 1)"))
         #expect(try library.importFile(red) == "red.metal")
-        // もう一度取り込んでも増えない
+        // Importing it again adds nothing
         #expect(try library.importFile(red) == "red.metal")
         try FileManager.default.removeItem(at: red)
         library.reloadAndWait()
         #expect(library.compiled("red.metal") != nil)
 
-        // 中身の違う同じ名前のファイルと、同梱と同じ名前のファイルは、別のものになる
+        // A file with the same name but different contents, or the name of a built-in filter, becomes a separate one
         #expect(try library.importFile(file("red.metal", source("float4(0.5, 0, 0, 1)"))) == "red-2.metal")
         #expect(name("red.metal") == "red" && name("red-2.metal") == "red 2")
         #expect(try library.importFile(file("Shadow.metal", source("float4(0.0)"))) == "Shadow-2.metal")
         #expect(library.entries.first { $0.id == "shadow.metal" }?.isBuiltIn == true)
 
-        // 日本語のファイル名は、画面の名前に残す
+        // A Japanese file name is kept as the display name
         #expect(try library.importFile(file("赤い光.metal", source("float4(0.2)"))) == "imported-filter.metal")
         #expect(name("imported-filter.metal") == "赤い光")
         #expect(try library.importFile(file("青い光.metal", "// @name \"青\"\n" + source("float4(0.3)"))) == "imported-filter-2.metal")
         #expect(name("imported-filter-2.metal") == "青")
     }
 
-    @Test func 使えないファイルは理由を知らせて取り込まない() throws {
+    @Test func unusableFilesAreRejectedWithAReason() throws {
         let user = folder.appending(path: "user")
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = FilterLibrary(device: device, userFolder: user, builtInFolder: nil)
@@ -235,33 +235,33 @@ struct FilterLibraryTests {
         #expect((try? FileManager.default.contentsOfDirectory(atPath: user.path)) ?? [] == [])
     }
 
-    @Test func Windowsの改行でも読める() throws {
-        let text = "// @name \"赤\"\r\n// @param level \"強さ\" 0 1 0.5\r\n" + source("float4(level)") + "\r\n"
+    @Test func readsWindowsLineEndings() throws {
+        let text = "// @name \"赤\"\r\n// @param level \"Strength\" 0 1 0.5\r\n" + source("float4(level)") + "\r\n"
         let definition = try FilterCompiler(device: device).compile(text).definition
         #expect(definition.name == "赤")
         #expect(definition.parameters.map(\.name) == ["level"])
         #expect(FilterDefinition.settingName("青", in: text).hasPrefix("// @name \"青\"\n// @param"))
     }
 
-    @Test(arguments: ["if", "void", "constant"]) func 予約語は名前に使えないと知らせる(_ word: String) {
+    @Test(arguments: ["if", "void", "constant"]) func reservedWordsAreRejectedAsNames(_ word: String) {
         let error = #expect(throws: FilterDefinition.ParseError.self) {
             try FilterDefinition.parse("// @param \(word) \"a\" 0 1 0")
         }
         #expect(error?.message.contains("予約") == true)
     }
 
-    @Test func 定数はdefineで書ける() throws {
+    @Test func constantsCanBeDefinedWithDefine() throws {
         _ = try FilterCompiler(device: device).compile("#define PI 3.14159\n" + source("float4(PI / 4.0)"))
     }
 
-    @Test func 名前を書かなければファイル名が出る() throws {
+    @Test func fileNameIsShownWithoutAName() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = FilterLibrary(device: device, userFolder: folder, builtInFolder: nil)
         try write(source("in.source(uv)"), "plain.metal")
-        try write("// @name \"赤くする\"\n" + source("in.source(uv)"), "red.metal")
+        try write("// @name \"Make it red\"\n" + source("in.source(uv)"), "red.metal")
         library.reloadAndWait()
-        #expect(Set(library.entries.map(\.name)) == ["plain", "赤くする"])
-        #expect(throws: FilterDefinition.ParseError.self) { try FilterDefinition.parse("// @name 赤くする") }
+        #expect(Set(library.entries.map(\.name)) == ["plain", "Make it red"])
+        #expect(throws: FilterDefinition.ParseError.self) { try FilterDefinition.parse("// @name Make it red") }
         #expect(throws: FilterDefinition.ParseError.self) { try FilterDefinition.parse("// @name \"a\"\n// @name \"b\"") }
     }
 
@@ -270,6 +270,6 @@ struct FilterLibraryTests {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(50))
         }
-        Issue.record("5秒待っても反映されない")
+        Issue.record("not reflected after 5 seconds")
     }
 }

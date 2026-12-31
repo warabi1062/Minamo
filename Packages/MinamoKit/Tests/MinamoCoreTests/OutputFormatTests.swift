@@ -14,7 +14,7 @@ struct OutputFormatTests {
         return engine
     }
 
-    /// 等間隔に選んだ点の色
+    /// The colors of evenly spaced points
     private func colors(_ buffer: CVPixelBuffer, columns: Int, rows: Int) -> [[Int]] {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
@@ -29,13 +29,13 @@ struct OutputFormatTests {
         }
     }
 
-    @Test func 大きさを変えても配置とフィルターの見た目は変わらない() throws {
+    @Test func outputSizeDoesNotChangeTheLook() throws {
         let engine = try engine()
         var document = Document()
-        document.addSource(name: "背景", kind: .color(ColorSettings(red: 0.2, green: 0.4, blue: 0.1, width: 1920, height: 1080)))
-        document.addSource(name: "手前", kind: .color(ColorSettings(red: 0.9, green: 0.1, blue: 0.5, width: 600, height: 300)),
+        document.addSource(name: "Background", kind: .color(ColorSettings(red: 0.2, green: 0.4, blue: 0.1, width: 1920, height: 1080)))
+        document.addSource(name: "Front", kind: .color(ColorSettings(red: 0.9, green: 0.1, blue: 0.5, width: 600, height: 300)),
                            placement: Placement(x: 480, y: 270, scaleX: 1.5, scaleY: 1.2))
-        // ぼかす幅はピクセル数なので、出力の大きさで描くと見た目が変わってしまう
+        // The blur radius is in pixels, so drawing at the output size would change how it looks
         document.addFilter("blur.metal", after: document.currentScene.graph.output!.id)
         engine.setDocument(document)
         let full = try #require(engine.drawFrame(time: 0)).buffer
@@ -44,11 +44,11 @@ struct OutputFormatTests {
         #expect(CVPixelBufferGetWidth(full) == 1920 && CVPixelBufferGetHeight(full) == 1080)
         #expect(CVPixelBufferGetWidth(small) == 1280 && CVPixelBufferGetHeight(small) == 720)
         let expected = colors(full, columns: 32, rows: 18), actual = colors(small, columns: 32, rows: 18)
-        #expect(Set(expected).count > 2, "ぼけていない")
+        #expect(Set(expected).count > 2, "not blurred")
         #expect(zip(expected.joined(), actual.joined()).allSatisfy { abs($0 - $1) <= 3 })
     }
 
-    @Test(arguments: OutputRate.allCases) func 動かしたままコマ数を変えられる(_ rate: OutputRate) async throws {
+    @Test(arguments: OutputRate.allCases) func frameRateCanChangeWhileRunning(_ rate: OutputRate) async throws {
         let engine = try engine()
         engine.setFormat(OutputFormat(.fullHD, rate == .smooth ? .standard : .smooth))
         let counter = FrameCounter()
@@ -74,7 +74,7 @@ struct OutputFormatTests {
         return try #require(sample)
     }
 
-    @Test func 届いた映像から大きさとコマ数を読み取る() throws {
+    @Test func readsTheFormatFromReceivedVideo() throws {
         for size in OutputSize.allCases {
             for rate in OutputRate.allCases {
                 let format = OutputFormat(size, rate)

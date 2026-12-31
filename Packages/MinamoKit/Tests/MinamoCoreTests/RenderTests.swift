@@ -50,13 +50,13 @@ struct RenderTests {
         .color(ColorSettings(red: r, green: g, blue: b, alpha: a, width: width, height: height))
     }
 
-    @Test func 何もなければ黒() throws {
+    @Test func emptySceneIsBlack() throws {
         let image = try draw(try engine(), Document())
         #expect(image[0, 0] == Pixel(r: 0, g: 0, b: 0))
         #expect(image[1919, 1079] == Pixel(r: 0, g: 0, b: 0))
     }
 
-    @Test func 指定した色と位置と大きさで描く() throws {
+    @Test func drawsTheGivenColorPositionAndSize() throws {
         var document = Document()
         document.addSource(name: "a", kind: color(0.5, 0.25, 1), placement: Placement(x: 200, y: 100, scaleX: 2, scaleY: 1))
         let image = try draw(try engine(), document)
@@ -68,10 +68,10 @@ struct RenderTests {
         }
     }
 
-    @Test func 一覧の上が手前で非表示は出ない() throws {
+    @Test func firstItemIsInFrontAndHiddenOnesAreSkipped() throws {
         var document = Document()
-        document.addSource(name: "後ろ", kind: color(1, 0, 0))
-        let front = document.addSource(name: "手前", kind: color(0, 1, 0))
+        document.addSource(name: "Back", kind: color(1, 0, 0))
+        let front = document.addSource(name: "Front", kind: color(0, 1, 0))
         let engine = try engine()
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 255, b: 0))
         document.updateItem(front.id) { $0.isVisible = false }
@@ -81,17 +81,17 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
-    @Test func 半透明の白を白に重ねても暗くならない() throws {
+    @Test func translucentWhiteOverWhiteStaysWhite() throws {
         var document = Document()
-        document.addSource(name: "背景", kind: color(1, 1, 1))
-        document.addSource(name: "半透明", kind: color(1, 1, 1, 0.5))
+        document.addSource(name: "Background", kind: color(1, 1, 1))
+        document.addSource(name: "Translucent", kind: color(1, 1, 1, 0.5))
         #expect(try draw(try engine(), document)[50, 50] == Pixel(r: 255, g: 255, b: 255))
     }
 
     private let half = "float4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb *= 0.5; return c; }"
-    private let add = "// @param amount \"量\" 0 1 0.2\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb += amount; return c; }"
+    private let add = "// @param amount \"Amount\" 0 1 0.2\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb += amount; return c; }"
 
-    @Test func フィルターはつないだ順にかかる() throws {
+    @Test func filtersApplyInConnectionOrder() throws {
         let engine = try engine(filters: ["half.metal": half, "add.metal": add])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(0.4, 0.4, 0.4))
@@ -105,9 +105,9 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
     }
 
-    @Test func つないだ値がフィルターに効き範囲も守られる() throws {
+    @Test func connectedValuesDriveFiltersWithinRange() throws {
         let engine = try engine(filters: ["red.metal": """
-            // @param level "強さ" 0 1 0
+            // @param level "Strength" 0 1 0
             float4 filter(float2 uv, Input in) { return float4(level, 0, 0, 1); }
             """])
         var document = Document()
@@ -120,9 +120,9 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
-    @Test func 数値の周期が選び直した値がフィルターに効く() throws {
+    @Test func numberCyclesDriveFilters() throws {
         let engine = try engine(filters: ["red.metal": """
-            // @param level "強さ" 0 1 1
+            // @param level "Strength" 0 1 1
             float4 filter(float2 uv, Input in) { return float4(level, 0, 0, 1); }
             """])
         var document = Document()
@@ -142,7 +142,7 @@ struct RenderTests {
         #expect(Set(values).count > 3)
     }
 
-    @Test func オンオフの周期が起きている間だけフィルターがかかる() throws {
+    @Test func filtersApplyOnlyWhileTheCycleIsOn() throws {
         let engine = try engine(filters: ["half.metal": half])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 1, 1))
@@ -158,35 +158,35 @@ struct RenderTests {
         #expect(try red(at: 2.1) == 255)
     }
 
-    @Test func ソースとレイヤー合成も周期で切り替わる() throws {
+    @Test func sourcesAndMergesFollowCyclesToo() throws {
         let engine = try engine()
         var document = Document()
-        document.addSource(name: "後ろ", kind: color(1, 0, 0))
-        let front = document.addSource(name: "手前", kind: color(0, 1, 0))
+        document.addSource(name: "Back", kind: color(1, 0, 0))
+        let front = document.addSource(name: "Front", kind: color(0, 1, 0))
         let cycle = document.addSwitchCycle(to: InputSocket(switchOf: front.id))
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
         engine.fireCycle(cycle.id)
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 255, b: 0))
 
-        // 「レイヤー合成」は、オフの間いちばん上の入力だけを通す
+        // While off, a merge node passes only its top input
         document = Document()
-        document.addSource(name: "後ろ", kind: color(1, 0, 0, width: 200))
-        document.addSource(name: "手前", kind: color(0, 1, 0))
+        document.addSource(name: "Back", kind: color(1, 0, 0, width: 200))
+        document.addSource(name: "Front", kind: color(0, 1, 0))
         document.addSwitchCycle(to: InputSocket(switchOf: document.currentScene.graph.output!.mainInput!))
         let image = try draw(engine, document)
         #expect(image[50, 50] == Pixel(r: 0, g: 255, b: 0) && image[150, 50] == Pixel(r: 0, g: 0, b: 0))
     }
 
-    /// 色と不透明度がなめらかに変わる絵。左上の角のあたりは透明
+    /// An image whose color and opacity change smoothly. Transparent around the top left corner
     private let pattern = """
         float4 filter(float2 uv, Input in) { return float4(uv.x, uv.y, 1.0 - uv.x, smoothstep(0.3, 0.8, uv.x + uv.y)); }
         """
 
-    /// 白い背景に重ねた模様に、フィルターをかけて 1 秒動かした絵
+    /// A pattern on a white background, with a filter applied and run for 1 second
     private func patternImage(_ engine: RenderEngine, filter file: String?, strength: Double? = nil) throws -> Image {
         var document = Document()
-        document.addSource(name: "白", kind: color(1, 1, 1, width: 640, height: 480))
-        let item = document.addSource(name: "模様", kind: color(0, 0, 0, width: 640, height: 480))
+        document.addSource(name: "White", kind: color(1, 1, 1, width: 640, height: 480))
+        let item = document.addSource(name: "Pattern", kind: color(0, 0, 0, width: 640, height: 480))
         let pattern = document.addFilter("pattern.metal", after: item.id)
         if let file {
             let filter = document.addFilter(file, after: pattern.id)
@@ -198,7 +198,7 @@ struct RenderTests {
     }
 
     @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon", "trail", "feedback", "chromatic-aberration"])
-    func 強さが0なら元の絵のままで効かせても透明なところは黒くならない(_ name: String) throws {
+    func zeroStrengthKeepsTheImageAndTransparencyNeverTurnsBlack(_ name: String) throws {
         let engine = try engine(filters: ["pattern.metal": pattern])
         let original = try patternImage(engine, filter: nil)
         let off = try patternImage(engine, filter: name + ".metal", strength: 0)
@@ -211,12 +211,12 @@ struct RenderTests {
             }
         }
         #expect(differences == 0)
-        // 残像は、動かない絵を変えない
+        // A trail doesn't change a still image
         #expect(name == "trail" ? changed == 0 : changed > 300, "\(changed)")
         #expect(on[5, 5].isClose(to: Pixel(r: 255, g: 255, b: 255)), "\(on[5, 5])")
     }
 
-    @Test func 同梱のフィルターはどれも強さが0なら元の絵のまま() throws {
+    @Test func builtInFiltersKeepTheImageAtZeroStrength() throws {
         let engine = try engine(filters: ["pattern.metal": pattern])
         let original = try patternImage(engine, filter: nil)
         let files = engine.filters.entries.filter { $0.definition?.parameters.contains { $0.name == "strength" } == true }.map(\.id)
@@ -231,7 +231,7 @@ struct RenderTests {
         }
     }
 
-    @Test func ぼかしは絵の端を透明にせず切り抜きは角だけを落とす() throws {
+    @Test func blurKeepsOpaqueEdgesAndCropOnlyCutsCorners() throws {
         let engine = try engine()
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 1, 1, width: 400, height: 200))
@@ -245,10 +245,10 @@ struct RenderTests {
         #expect(image[90, 100] == black && image[110, 10] == black && image[0, 0] == black)
     }
 
-    @Test func 外枠は切り抜いた形に付き透けたところだけを背景の色で埋める() throws {
+    @Test func frameFollowsTheCropAndFillsOnlyTransparentAreas() throws {
         let engine = try engine()
         var document = Document()
-        document.addSource(name: "後ろ", kind: color(0, 0, 1, width: 1920, height: 1080))
+        document.addSource(name: "Back", kind: color(0, 0, 1, width: 1920, height: 1080))
         let source = document.addSource(name: "a", kind: color(1, 0, 0, width: 400, height: 300), placement: Placement(x: 100))
         document.updateItem(source.id) { $0.crop = Crop(left: 100, right: 100) }
         let frame = document.addFilter("frame.metal", after: source.id)
@@ -256,7 +256,7 @@ struct RenderTests {
             $0.values = ["width": 20, "round": 0.5, "red": 1, "green": 1, "blue": 1, "backRed": 0, "backGreen": 1, "backBlue": 0]
         }
         let white = Pixel(r: 255, g: 255, b: 255), blue = Pixel(r: 0, g: 0, b: 255)
-        // 残した 200×300 の端に枠が付き、角の外には後ろの絵が見える
+        // The frame follows the edges of the remaining 200×300, and the image behind shows outside the corners
         let opaque = try draw(engine, document)
         for (x, y) in [(110, 150), (290, 150), (200, 10), (200, 290)] { #expect(opaque[x, y] == white, "\(x), \(y)") }
         for (x, y) in [(103, 3), (296, 296), (95, 150), (305, 150)] { #expect(opaque[x, y] == blue, "\(x), \(y)") }
@@ -270,7 +270,7 @@ struct RenderTests {
         #expect(empty[100, 150] == blue)
     }
 
-    @Test func クロマキーは緑を消しほかの色を残す() throws {
+    @Test func chromaKeyRemovesOnlyGreen() throws {
         let engine = try engine()
         func center(_ r: Double, _ g: Double, _ b: Double) throws -> Pixel {
             var document = Document()
@@ -278,20 +278,20 @@ struct RenderTests {
             document.addFilter("chroma-key.metal", after: item.id)
             return try draw(engine, document)[50, 50]
         }
-        // 影になって暗くなった緑も消える
+        // Green darkened by shadow is removed too
         for green in [(0.0, 1.0, 0.0), (0.1, 0.8, 0.15)] { #expect(try center(green.0, green.1, green.2) == Pixel(r: 0, g: 0, b: 0)) }
         for (r, g, b) in [(1.0, 0.8, 0.7), (0.5, 0.5, 0.5), (0.2, 0.3, 0.9), (0.0, 0.0, 0.0)] {
             #expect(try center(r, g, b).isClose(to: Pixel(r: Int(r * 255), g: Int(g * 255), b: Int(b * 255))))
         }
     }
 
-    /// `files` を、直列につないだときと、1 つの「エフェクト合成」でかけたときの絵が同じになるか
+    /// Whether applying `files` in series gives the same image as applying them in one stack node
     @Test(arguments: [
         ["half.metal", "add.metal"], ["add.metal", "half.metal"],
-        // 余白を広げるもの、前の絵を使うもの、後ろに敷くものを混ぜる
+        // Mix filters that extend the margin, use the previous image, and draw behind
         ["count.metal", "shadow.metal", "count.metal", "outline.metal"], ["glitch.metal", "hue.metal", "shadow.metal", "speed-lines.metal", "pencil.metal"],
     ])
-    func まとめてかけても直列につないだのと同じ絵になる(files: [String]) throws {
+    func stackedEffectsMatchEffectsInSeries(files: [String]) throws {
         var serial = Document()
         let item = serial.addSource(name: "a", kind: color(0.2, 0.5, 0.7, width: 200, height: 200), placement: Placement(x: 60, y: 60, scaleX: 1.5, scaleY: 1.5))
         var stacked = serial
@@ -307,7 +307,7 @@ struct RenderTests {
             for frame in 0..<4 { _ = engine.drawFrame(time: Double(frame) / 30) }
             return Image(try #require(engine.drawFrame(time: 0.2)).buffer)
         }
-        // エフェクトを、映像の線に 1 つずつ直接挟む。いつも同じノードのすぐ後に挟むので、最後にかけるものから入れる
+        // Insert the effects directly into the video link one by one. Each goes right after the same node, so start with the last one
         var direct = stacked
         direct.updateGraph { graph in
             for effect in graph[node.id]!.effects.reversed() {
@@ -325,7 +325,7 @@ struct RenderTests {
         #expect(b[200, 200] != Pixel(r: 0, g: 0, b: 0))
     }
 
-    @Test func エフェクトは一つずつオフにできる() throws {
+    @Test func effectsCanBeTurnedOffOneByOne() throws {
         let engine = try engine(filters: ["half.metal": half, "add.metal": add, "behind.metal": behind])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0))
@@ -342,7 +342,7 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
-    @Test func 一つのエフェクトをいくつもの映像にかけても前の絵は混ざらない() throws {
+    @Test func sharedEffectsKeepPreviousImagesSeparate() throws {
         let engine = try engine(filters: ["count.metal": count])
         var document = Document()
         let a = document.addSource(name: "a", kind: color(0, 0, 0)), b = document.addSource(name: "b", kind: color(0.1, 0, 0, width: 60, height: 60), placement: Placement(x: 300))
@@ -362,7 +362,7 @@ struct RenderTests {
         #expect(shared[310, 30].r > alone[310, 30].r)
     }
 
-    @Test func 帯ずらしは決めた遅れのうちに今の絵へ追いつく() throws {
+    @Test func slitScanCatchesUpWithinTheDelay() throws {
         let engine = try engine()
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0, width: 400, height: 400))
@@ -382,10 +382,10 @@ struct RenderTests {
         #expect(try blueRows(until: 80, from: 61) == 40)
     }
 
-    /// 描くたびに 0.2 ずつ明るくなる。余白が変わっても、前の絵の位置はずれない
+    /// Gets brighter by 0.2 every time. The previous image stays aligned even if the margin changes
     private let count = """
         // @previous
-        // @param pad "余白" 0 20 0
+        // @param pad "Padding" 0 20 0
         // @padding pad
         float4 filter(float2 uv, Input in) {
             if (any(uv < 0.0) || any(uv > 1.0)) { return float4(0.0); }
@@ -393,7 +393,7 @@ struct RenderTests {
         }
         """
 
-    @Test func 前の絵を読めて描かれなかった後は透明から始まる() throws {
+    @Test func previousImageStartsTransparentAfterAGap() throws {
         let engine = try engine(filters: ["count.metal": count])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(0, 0, 0))
@@ -402,14 +402,14 @@ struct RenderTests {
         func expect(_ red: Int, line: Int = #line) throws {
             let image = try draw(engine, document)
             let values = [image[2, 50].r, image[47, 50].r, image[52, 50].r]
-            #expect(zip(values, [red, red, 0]).allSatisfy { abs($0 - $1) <= 1 }, "\(line)行目: \(values)")
+            #expect(zip(values, [red, red, 0]).allSatisfy { abs($0 - $1) <= 1 }, "line \(line): \(values)")
         }
         try expect(51)
         try expect(102)
         document.updateFilter(filter.filterID) { $0.values["pad"] = 20 }
         try expect(153)
 
-        // ほかのシーンを見て戻ると、前の絵は残っていない
+        // After visiting another scene, no previous image remains
         document.duplicateScene(first)
         let second = document.currentSceneID
         try expect(51)
@@ -419,7 +419,7 @@ struct RenderTests {
         try expect(51)
         try expect(102)
 
-        // オフにして戻したときと、ソースの大きさが変わったとき
+        // After turning it off and on again, and after the source changes size
         let copy = document.currentScene.graph.nodes.first { $0.isEffect }!.id
         document.updateGraph { $0.update(copy) { $0.isSwitchedOn = false } }
         try expect(0)
@@ -429,9 +429,9 @@ struct RenderTests {
         try expect(51)
     }
 
-    @Test func 残像は動いた跡に残って消えていく() throws {
+    @Test func trailsStayAndFade() throws {
         let engine = try engine(filters: ["pattern.metal": """
-            // @param x "位置" 0 1 0
+            // @param x "Position" 0 1 0
             float4 filter(float2 uv, Input in) { return abs(uv.x - x) < 0.2 ? float4(0, 0, 1, 1) : float4(0.0); }
             """])
         var document = Document()
@@ -448,7 +448,7 @@ struct RenderTests {
         #expect(last[10, 50].b == 0 && last[90, 50].b > 250)
     }
 
-    @Test func 同じ設定を複数のソースと最終出力で共有できる() throws {
+    @Test func settingsCanBeSharedBySourcesAndTheOutput() throws {
         let engine = try engine(filters: ["add.metal": add])
         var document = Document()
         let a = document.addSource(name: "a", kind: color(0.2, 0.2, 0.2))
@@ -474,9 +474,9 @@ struct RenderTests {
         #expect(image[250, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
     }
 
-    @Test func まとめてからかけた影は全体の輪郭に1つだけ付く() throws {
+    @Test func shadowAfterAMergeFollowsTheCombinedOutline() throws {
         var document = Document()
-        document.addSource(name: "背景", kind: color(1, 1, 1, width: 1920, height: 1080))
+        document.addSource(name: "Background", kind: color(1, 1, 1, width: 1920, height: 1080))
         let a = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
         let b = document.addSource(name: "b", kind: color(0, 0, 1), placement: Placement(x: 400, y: 300))
         let group = document.addMerge()
@@ -496,14 +496,14 @@ struct RenderTests {
         #expect(image[315, 415].isClose(to: Pixel(r: 255, g: 255, b: 255)))
     }
 
-    @Test func マスクは画面で重なって見える位置で切り抜く() throws {
+    @Test func masksLineUpAsSeenOnScreen() throws {
         var document = Document()
         let a = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 100, y: 100, scaleX: 4, scaleY: 4))
-        let shape = document.addSource(name: "形", kind: color(1, 1, 1), placement: Placement(x: 200, y: 200))
+        let shape = document.addSource(name: "Shape", kind: color(1, 1, 1), placement: Placement(x: 200, y: 200))
         let mask = document.addFilter("mask.metal", after: a.id)
         document.updateGraph { graph in graph.links.filter { $0.from == shape.id }.forEach { graph.disconnect($0.to) } }
         let engine = try engine()
-        #expect(try draw(engine, document)[150, 150] == Pixel(r: 255, g: 0, b: 0), "つなぐまでは素通し")
+        #expect(try draw(engine, document)[150, 150] == Pixel(r: 255, g: 0, b: 0), "passes through until connected")
 
         document.updateGraph { $0.connect(shape.id, to: InputSocket(node: mask.effect, index: 1)) }
         let image = try draw(engine, document)
@@ -511,14 +511,14 @@ struct RenderTests {
         for (x, y) in [(150, 150), (190, 250), (310, 250)] { #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)") }
     }
 
-    @Test func 切り抜いたソースは残りだけが映りフィルターはその形にかかる() throws {
+    @Test func filtersApplyToTheCroppedShape() throws {
         let engine = try engine(filters: ["left.metal": "float4 filter(float2 uv, Input in) { return uv.x < 0.5 ? float4(0, 0, 1, 1) : in.source(uv); }"])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 200, y: 100, scaleX: 2, scaleY: 2))
         document.updateItem(item.id) { $0.crop = Crop(left: 10, top: 20, right: 40, bottom: 30) }
         let red = Pixel(r: 255, g: 0, b: 0), black = Pixel(r: 0, g: 0, b: 0)
         var image = try draw(engine, document)
-        // 100×100 から 50×50 が残り、2 倍で置く
+        // 50×50 remains out of 100×100, placed at double size
         #expect(image[202, 102] == red && image[297, 197] == red)
         #expect(image[303, 150] == black && image[250, 203] == black && image[197, 150] == black)
         document.addFilter("left.metal", after: item.id)
@@ -526,7 +526,7 @@ struct RenderTests {
         #expect(image[240, 150] == Pixel(r: 0, g: 0, b: 255) && image[260, 150] == red)
     }
 
-    @Test func レイヤー合成を通さず出力につないでも置いた場所に出る() throws {
+    @Test func sourcesConnectedDirectlyToTheOutputKeepTheirPlacement() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 0))
         let output = document.currentScene.graph.output!
@@ -539,7 +539,7 @@ struct RenderTests {
         #expect(try draw(engine, document)[350, 50] == Pixel(r: 0, g: 0, b: 0))
     }
 
-    @Test func 縁取りはソースの端で切れず元の絵はずれない() throws {
+    @Test func outlinesExtendBeyondTheSourceWithoutShiftingIt() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
         let outline = document.addFilter("outline.metal", after: item.id)
@@ -553,17 +553,17 @@ struct RenderTests {
         #expect(image[275, 350] == Pixel(r: 0, g: 0, b: 0))
     }
 
-    /// 半分だけ重なる、緑の影
+    /// A green shadow that overlaps halfway
     private let behind = """
         // @behind
         // @padding 50
         float4 filter(float2 uv, Input in) { return float4(0, 1, 0, in.source(uv - 50.0 / in.size).a); }
         """
 
-    @Test func 後ろに敷くフィルターは足した分だけも出せる() throws {
+    @Test func behindFiltersCanOutputOnlyTheAddition() throws {
         let engine = try engine(filters: ["behind.metal": behind])
         var document = Document()
-        document.addSource(name: "背景", kind: color(1, 1, 1, width: 1920, height: 1080))
+        document.addSource(name: "Background", kind: color(1, 1, 1, width: 1920, height: 1080))
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
         let filter = document.addFilter("behind.metal", after: item.id)
         let red = Pixel(r: 255, g: 0, b: 0), green = Pixel(r: 0, g: 255, b: 0), white = Pixel(r: 255, g: 255, b: 255)
@@ -573,15 +573,15 @@ struct RenderTests {
                 graph.updateEffect(filter.effect) { $0.overlaysOriginal = overlays }
             }
             let image = try draw(engine, document)
-            #expect(image[325, 325] == source && image[375, 375] == overlap && image[425, 425] == shadow, "\(line)行目")
+            #expect(image[325, 325] == source && image[375, 375] == overlap && image[425, 425] == shadow, "line \(line)")
         }
         try expect(isOn: true, overlays: true, source: red, overlap: red, shadow: green)
-        // 元の絵に隠れていたところも、穴にならない
+        // No hole is left where the original covered it
         try expect(isOn: true, overlays: false, source: white, overlap: green, shadow: green)
         try expect(isOn: false, overlays: true, source: red, overlap: red, shadow: white)
         try expect(isOn: false, overlays: false, source: white, overlap: white, shadow: white)
 
-        // オン・オフの周期をつなぐと、足した分だけがときどき出る
+        // With an on/off cycle connected, only the addition appears now and then
         document.updateGraph { $0.update(filter.id) { $0.isSwitchedOn = true } }
         let cycle = document.addSwitchCycle(to: InputSocket(switchOf: filter.id))
         #expect(try draw(engine, document)[425, 425] == white)
@@ -589,7 +589,7 @@ struct RenderTests {
         #expect(try draw(engine, document)[425, 425] == green)
     }
 
-    @Test func 影だけにかけたフィルターは元の絵を変えない() throws {
+    @Test func filtersOnTheShadowDoNotChangeTheOriginal() throws {
         let engine = try engine(filters: ["behind.metal": behind, "blue.metal": "float4 filter(float2 uv, Input in) { return float4(0, 0, 1, in.source(uv).a); }"])
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0), placement: Placement(x: 300, y: 300))
@@ -605,7 +605,7 @@ struct RenderTests {
         #expect(image[425, 425] == Pixel(r: 0, g: 0, b: 255))
     }
 
-    @Test func 足した分だけを出すノードはフィルターがなくなっても元の絵を出さない() throws {
+    @Test func additionOnlyNodesNeverShowTheOriginal() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0))
         let filter = document.addFilter("missing.metal", after: item.id)
@@ -613,18 +613,18 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
         document.updateGraph { $0.updateEffect(filter.effect) { $0.overlaysOriginal = false } }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 0, b: 0))
-        // `@behind` を消したフィルターでは、前に選んだスイッチを使わない
+        // Once `@behind` is removed from the filter, the switch chosen earlier isn't used
         document.updateFilter(filter.filterID) { $0.file = "plain.metal" }
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
-    @Test func 重ねた後のフィルターは全体にかかり大きさは変わらない() throws {
+    @Test func filtersAfterAMergeCoverTheCanvasWithoutResizing() throws {
         let engine = try engine(filters: [
             "invert.metal": "// @padding 50\nfloat4 filter(float2 uv, Input in) { float4 c = in.source(uv); c.rgb = 1.0 - c.rgb; return c; }",
         ])
         var document = Document()
         document.addSource(name: "a", kind: color(1, 0, 0))
-        document.addSource(name: "背景", kind: color(0, 0, 0, width: 1920, height: 1080))
+        document.addSource(name: "Background", kind: color(0, 0, 0, width: 1920, height: 1080))
         document.updateGraph { $0.moveInput(of: $0.output!.mainInput!, from: 0, to: 1) }
         document.addFilter("invert.metal", after: document.currentScene.graph.output!.id)
         let image = try draw(engine, document)
@@ -634,15 +634,15 @@ struct RenderTests {
         #expect(image[0, 0] == Pixel(r: 0, g: 255, b: 255))
     }
 
-    @Test func ないフィルターは飛ばす() throws {
+    @Test func missingFiltersAreSkipped() throws {
         var document = Document()
         let item = document.addSource(name: "a", kind: color(1, 0, 0))
         document.addFilter("missing.metal", after: item.id)
         #expect(try draw(try engine(), document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
-    @Test func 画像は上下が正しく半透明の縁がにごらない() async throws {
-        // 上半分は不透明の青、下半分は半透明の白
+    @Test func imagesAreUprightWithCleanTranslucentEdges() async throws {
+        // The top half is opaque blue, and the bottom half is translucent white
         let url = folder.appending(path: "image.png")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let context = CGContext(data: nil, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
@@ -657,8 +657,8 @@ struct RenderTests {
         #expect(CGImageDestinationFinalize(destination))
 
         var document = Document()
-        document.addSource(name: "白", kind: color(1, 1, 1))
-        let item = document.addSource(name: "画像", kind: .image(ImageSettings(path: url.path)))
+        document.addSource(name: "White", kind: color(1, 1, 1))
+        let item = document.addSource(name: "Image", kind: .image(ImageSettings(path: url.path)))
         let engine = try engine()
         engine.setDocument(document)
         for _ in 0..<100 where engine.drawFrame(time: 0)?.1[item.sourceID]?.status != .ready {
@@ -671,9 +671,9 @@ struct RenderTests {
         #expect(image[20, 35].isClose(to: Pixel(r: 255, g: 255, b: 255)))
     }
 
-    /// 縮めて読むほど大きい画像と、横倒しに記録された画像
+    /// An image large enough to be scaled down when loading, and one recorded sideways
     @Test(arguments: [(width: 6000, height: 4000, orientation: 1), (width: 3000, height: 2000, orientation: 6)])
-    func 大きな画像は最初から画面に収まる(_ image: (width: Int, height: Int, orientation: Int)) async throws {
+    func largeImagesFitTheCanvasFromTheStart(_ image: (width: Int, height: Int, orientation: Int)) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: "large-\(image.orientation).jpg")
         let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -685,7 +685,7 @@ struct RenderTests {
         #expect(CGImageDestinationFinalize(destination))
 
         var document = Document()
-        let item = document.addSource(name: "画像", kind: .image(ImageSettings(path: url.path)))
+        let item = document.addSource(name: "Image", kind: .image(ImageSettings(path: url.path)))
         let engine = try engine()
         engine.setDocument(document)
         for _ in 0..<250 where engine.drawFrame(time: 0)?.1[item.sourceID]?.status != .ready {
@@ -696,7 +696,7 @@ struct RenderTests {
         #expect(PlacementEditing.initial(forImageAt: url) == PlacementEditing.fit(size))
     }
 
-    @Test func 映像が30fpsで出続ける() async throws {
+    @Test func videoKeepsRunningAt30fps() async throws {
         let engine = try engine()
         let counter = FrameCounter()
         engine.start { _, _ in counter.add() }

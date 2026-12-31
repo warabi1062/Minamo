@@ -5,21 +5,21 @@ import Testing
 struct DocumentTests {
     private let red = SourceKind.color(ColorSettings(red: 1, green: 0, blue: 0))
 
-    @Test func 新しいソースは最前面に入る() {
+    @Test func newSourcesGoInFront() {
         var document = Document()
         document.addSource(name: "A", kind: red)
         document.addSource(name: "B", kind: red)
         #expect(document.currentScene.items.map { document.source($0.sourceID)!.name } == ["B", "A"])
     }
 
-    @Test func 同じ名前には番号が付く() {
+    @Test func duplicateNamesAreNumbered() {
         var document = Document()
-        for _ in 0..<3 { document.addSource(name: "単色", kind: red) }
-        #expect(document.sources.map(\.name) == ["単色", "単色 2", "単色 3"])
-        #expect(document.uniqueSourceName("単色 2") == "単色 4")
+        for _ in 0..<3 { document.addSource(name: "Color", kind: red) }
+        #expect(document.sources.map(\.name) == ["Color", "Color 2", "Color 3"])
+        #expect(document.uniqueSourceName("Color 2") == "Color 4")
     }
 
-    @Test func 複製したソースは別々に設定できる() throws {
+    @Test func duplicatedSourcesAreIndependent() throws {
         var document = Document()
         let item = document.addSource(name: "A", kind: red)
         let filter = document.addFilter("a.metal", after: item.id)
@@ -33,7 +33,7 @@ struct DocumentTests {
         #expect(document.filters.count == 2)
     }
 
-    @Test func ソースを消すとそのソースだけのフィルターも消える() {
+    @Test func removingASourceRemovesItsOwnFilters() {
         var document = Document()
         let a = document.addSource(name: "A", kind: red)
         document.addSource(name: "B", kind: red)
@@ -45,20 +45,20 @@ struct DocumentTests {
         #expect(document.currentScene.graph.nodes.count == 5)
     }
 
-    @Test func ソースは全シーンで共有され配置はシーンごと() throws {
+    @Test func sourcesAreSharedButPlacementIsPerScene() throws {
         var document = Document()
         let item = document.addSource(name: "A", kind: red)
         let first = document.currentSceneID
         let second = try unwrap(document.duplicateScene(first))
         document.updateItem(second.items[0].id) { $0.placement.x = 100 }
-        document.updateSource(item.sourceID) { $0.name = "変更" }
+        document.updateSource(item.sourceID) { $0.name = "Changed" }
 
         #expect(document.scenes[0].items[0].placement.x == 0)
         #expect(document.scenes[1].items[0].placement.x == 100)
         #expect(document.sources.count == 1)
     }
 
-    @Test func どのシーンからも使われなくなったソースは消える() throws {
+    @Test func unusedSourcesAreDeleted() throws {
         var document = Document()
         document.addSource(name: "A", kind: red)
         let first = document.currentSceneID
@@ -70,26 +70,26 @@ struct DocumentTests {
         #expect(document.currentSceneID == second.id)
     }
 
-    @Test func 最後のシーンは消せない() {
+    @Test func lastSceneCannotBeRemoved() {
         var document = Document()
         document.removeScene(document.currentSceneID)
         #expect(document.scenes.count == 1)
     }
 
-    @Test func シーンの名前と並びを変えられる() {
+    @Test func scenesCanBeRenamedAndReordered() {
         var document = Document()
         let first = document.currentSceneID
         let second = document.addScene().id
-        document.renameScene(first, to: " 会議 ")
+        document.renameScene(first, to: " Meeting ")
         document.renameScene(second, to: "  ")
-        #expect(document.scenes.map(\.name) == ["会議", "シーン 2"])
+        #expect(document.scenes.map(\.name) == ["Meeting", "シーン 2"])
         document.moveScene(second, by: -1)
         document.moveScene(second, by: -1)
         #expect(document.scenes.map(\.id) == [second, first])
         #expect(document.currentSceneID == second)
     }
 
-    @Test func コピーしたノードを別のシーンに貼れる() throws {
+    @Test func copiedNodesCanBePastedIntoAnotherScene() throws {
         var document = Document()
         let item = document.addSource(name: "A", kind: red)
         document.updateItem(item.id) { $0.placement.x = 50 }
@@ -111,7 +111,7 @@ struct DocumentTests {
         #expect(graph.nodes.contains { $0.inputs == [copy.id] && pasted.contains($0.id) })
     }
 
-    @Test func コピーした後に元を消しても貼れる() throws {
+    @Test func pastingWorksAfterRemovingTheOriginal() throws {
         var document = Document()
         let item = document.addSource(name: "A", kind: red)
         let clip = try #require(document.clip([item.id]))
@@ -121,7 +121,7 @@ struct DocumentTests {
         #expect(document.clip([]) == nil)
     }
 
-    @Test func 重なりの順を動かせる() {
+    @Test func stackingOrderCanBeChanged() {
         var document = Document()
         let ids = ["A", "B", "C"].map { document.addSource(name: $0, kind: red).id }
         document.addFilter("a.metal", after: ids[0])
@@ -138,13 +138,13 @@ struct DocumentTests {
         #expect(names() == "BAC")
     }
 
-    @Test func 一つしかないソースの順は変えられない() {
+    @Test func singleSourceCannotBeReordered() {
         var document = Document()
         let item = document.addSource(name: "A", kind: red)
         #expect(document.currentScene.graph.layer(of: item.id) == nil)
     }
 
-    @Test func 名前で絞り込める() {
+    @Test func filtersByName() {
         #expect(SearchText.matches("", in: ["影"]))
         #expect(SearchText.matches("びね", in: ["ビネット", "vignette"]))
         #expect(SearchText.matches("ＳＨＡ", in: ["影", "shadow"]))
@@ -152,7 +152,7 @@ struct DocumentTests {
         #expect(!SearchText.matches("影 縁", in: ["影"]))
     }
 
-    @Test func 保存して読み直すと同じ状態になる() throws {
+    @Test func savingAndLoadingKeepsTheState() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = DocumentStore(url: folder.appending(path: "document.json"))
@@ -160,7 +160,7 @@ struct DocumentTests {
 
         var document = Document()
         let item = document.addSource(name: "Glemir", kind: .syphon(SyphonSettings(appName: "Glemir", serverName: "S")))
-        document.addSource(name: "背景", kind: .image(ImageSettings(path: "/a.png")))
+        document.addSource(name: "Background", kind: .image(ImageSettings(path: "/a.png")))
         document.updateItem(item.id) { $0.isLocked = true; $0.placement = Placement(x: 1, y: 2, scaleX: 3, scaleY: 4) }
         let filter = document.addFilter("a.metal", after: item.id)
         document.updateFilter(filter.filterID) { $0.values["x"] = 0.5 }
@@ -169,7 +169,7 @@ struct DocumentTests {
         #expect(store.load() == .loaded(document))
     }
 
-    @Test func ホットキーがあったころの設定も失わずに読める() throws {
+    @Test func readsSettingsThatStillHaveHotkeys() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = DocumentStore(url: folder.appending(path: "document.json"))
@@ -185,17 +185,17 @@ struct DocumentTests {
         #expect(store.load() == .loaded(document))
     }
 
-    @Test func 壊れた設定は退避して元のファイルを失わない() throws {
+    @Test func brokenSettingsAreBackedUp() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let store = DocumentStore(url: folder.appending(path: "document.json"))
-        try "{ 壊れている".write(to: store.url, atomically: true, encoding: .utf8)
-        guard case .broken(let backup) = store.load() else { Issue.record("退避されていない"); return }
-        #expect(try String(contentsOf: backup, encoding: .utf8) == "{ 壊れている")
+        try "{ broken".write(to: store.url, atomically: true, encoding: .utf8)
+        guard case .broken(let backup) = store.load() else { Issue.record("not backed up"); return }
+        #expect(try String(contentsOf: backup, encoding: .utf8) == "{ broken")
     }
 
-    @Test func 壊れた設定を退避できないときは保存を止めさせる() throws {
+    @Test func savingIsLockedWhenBackupFails() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
@@ -203,12 +203,12 @@ struct DocumentTests {
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let store = DocumentStore(url: folder.appending(path: "document.json"))
-        try "{ 壊れている".write(to: store.url, atomically: true, encoding: .utf8)
+        try "{ broken".write(to: store.url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
         #expect(store.load() == .locked)
-        #expect(try String(contentsOf: store.url, encoding: .utf8) == "{ 壊れている")
+        #expect(try String(contentsOf: store.url, encoding: .utf8) == "{ broken")
     }
 }
 
-/// `#require` の中では mutating メソッドを呼べないため
+/// Mutating methods can't be called inside `#require`
 private func unwrap<T>(_ value: T?) throws -> T { try #require(value) }

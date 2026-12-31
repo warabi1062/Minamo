@@ -5,7 +5,7 @@ import Testing
 struct ValueNodeTests {
     private let red = SourceKind.color(ColorSettings(red: 1, green: 0, blue: 0))
 
-    /// ソース → フィルター → レイヤー合成 に、`strength` へ「値」をつないだシーン
+    /// A scene of source → filter → merge, with a value connected to `strength`
     private func document() -> (Document, item: UUID, filter: AppliedFilter, value: UUID) {
         var document = Document()
         let item = document.addSource(name: "A", kind: red).id
@@ -22,7 +22,7 @@ struct ValueNodeTests {
 
     private func expectRefused(_ connected: Bool) { #expect(!connected) }
 
-    @Test func つなぐと値が優先され外すと元に戻る() {
+    @Test func connectedValueWinsUntilDisconnected() {
         var (document, _, filter, value) = document()
         #expect(strength(document, filter.effect) == 0.8)
         document.updateValue(value, to: 0.3)
@@ -32,7 +32,7 @@ struct ValueNodeTests {
         #expect(strength(document, filter.effect) == 0.1)
     }
 
-    @Test func 映像と値は互いにつなげない() {
+    @Test func videoAndValuesDoNotConnect() {
         var (document, item, filter, value) = document()
         let before = document
         document.updateGraph { graph in
@@ -47,7 +47,7 @@ struct ValueNodeTests {
         #expect(document == before)
     }
 
-    @Test func 線をつなぎ替えられる() {
+    @Test func linksCanBeMoved() {
         var (document, _, filter, value) = document()
         document.updateGraph {
             $0.moveLink(from: value, at: InputSocket(node: filter.effect, parameter: "strength"), to: InputSocket(node: filter.effect, parameter: "blur"))
@@ -55,7 +55,7 @@ struct ValueNodeTests {
         #expect(document.currentScene.graph[filter.effect]?.effect?.valueInputs == ["blur": value])
     }
 
-    @Test func 値を消すか外すと線だけがなくなる() {
+    @Test func removingOrDetachingAValueOnlyRemovesLinks() {
         let (document, item, filter, value) = document()
         var removed = document, detached = document, disconnected = document
         removed.removeNodes([value])
@@ -68,7 +68,7 @@ struct ValueNodeTests {
         #expect(removed.currentScene.graph[value] == nil && detached.currentScene.graph[value] != nil)
     }
 
-    @Test func フィルターを消しても値は残る() {
+    @Test func removingAFilterKeepsTheValue() {
         var (document, _, filter, value) = document()
         document.removeNodes([filter.effect])
         #expect(document.currentScene.graph[filter.id]?.effects == [])
@@ -76,34 +76,34 @@ struct ValueNodeTests {
         #expect(!document.currentScene.graph.links.contains { $0.from == value })
     }
 
-    @Test func 保存して読み直せて前の版の設定も読める() throws {
+    @Test func savesLoadsAndReadsEarlierVersions() throws {
         let (document, _, filter, value) = document()
         var read = try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document))
         read.repair()
         #expect(read == document)
     }
 
-    @Test func 読み込むと参照切れの値の線は外れる() {
+    @Test func danglingValueLinksAreRemovedWhenLoading() {
         var (document, item, filter, _) = document()
         document.updateGraph { $0.updateEffect(filter.effect) { $0.valueInputs = ["strength": UUID(), "blur": item] } }
         document.repair()
         #expect(document.currentScene.graph[filter.effect]?.effect?.valueInputs == [:])
     }
 
-    @Test func 複製しても貼っても見た目は変わらない() throws {
+    @Test func duplicatingAndPastingKeepTheLook() throws {
         var (document, item, filter, value) = document()
-        // 値から切り離し、数を引き継ぐ
+        // Cut off from the value, taking over its number
         let clone = document.duplicateNodes([filter.effect], linked: false).first!
         #expect(document.currentScene.graph[clone]?.effect?.valueInputs == [:] && strength(document, clone) == 0.8)
-        // 設定を共有した複製は、同じ値につないだままにする
+        // A duplicate that shares settings stays connected to the same value
         document.duplicateNodes([filter.effect], linked: true)
         #expect(document.currentScene.graph.links.count { $0.from == value } == 2)
-        // 値も一緒に選んだときは、複製した値につなぐ
+        // When the value is selected too, connect to the duplicated value
         let copies = document.duplicateNodes([filter.effect, value], linked: false)
         let copied = try #require(document.currentScene.graph.nodes.first { copies.contains($0.id) && $0.value != nil })
         #expect(document.currentScene.graph.nodes.compactMap(\.effect).contains { $0.valueInputs == ["strength": copied.id] })
 
-        // 別のシーンでは、値を連れてこなくても数を引き継ぐ
+        // In another scene, the number is taken over even without bringing the value along
         let clip = try #require(document.clip([item, filter.id, filter.effect]))
         document.addScene()
         document.paste(clip, offset: (0, 0))
@@ -111,25 +111,25 @@ struct ValueNodeTests {
         #expect(pasted.effect?.valueInputs == [:] && strength(document, pasted.id) == 0.8)
     }
 
-    @Test func 名前はノードごとに付き空にすると消える() throws {
+    @Test func namesBelongToNodesAndCanBeCleared() throws {
         var (document, item, filter, value) = document()
-        document.renameNode(value, to: " 影の強さ ")
-        document.renameNode(filter.id, to: "文字の影")
-        document.renameNode(item, to: "ソース")
-        document.renameNode(document.currentScene.graph.output!.id, to: "出力")
-        #expect(document.currentScene.graph.nodes.compactMap(\.name).sorted() == ["影の強さ", "文字の影"].sorted())
+        document.renameNode(value, to: " Shadow strength ")
+        document.renameNode(filter.id, to: "Text shadow")
+        document.renameNode(item, to: "Source")
+        document.renameNode(document.currentScene.graph.output!.id, to: "Output")
+        #expect(document.currentScene.graph.nodes.compactMap(\.name).sorted() == ["Shadow strength", "Text shadow"].sorted())
         #expect(try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document)) == document)
 
-        // 複製は名前を引き継ぎ、設定を共有していても、名前は別々に変えられる
+        // Duplicates keep the name, and can be renamed separately even when they share settings
         let copies = document.duplicateNodes([filter.id], linked: true)
         let copy = try #require(copies.first)
-        #expect(document.currentScene.graph[copy]?.name == "文字の影")
+        #expect(document.currentScene.graph[copy]?.name == "Text shadow")
         document.renameNode(copy, to: "  ")
         #expect(document.currentScene.graph[copy]?.name == nil)
-        #expect(document.currentScene.graph[filter.id]?.name == "文字の影")
+        #expect(document.currentScene.graph[filter.id]?.name == "Text shadow")
     }
 
-    @Test func シーンの複製と整列でも線は残る() throws {
+    @Test func linksSurviveSceneDuplicationAndArranging() throws {
         var (document, _, _, _) = document()
         document.duplicateScene(document.currentSceneID)
         document.updateGraph { $0.arrange { _ in NodeShape(height: 100, outputs: [:], inputs: [:]) } }

@@ -3,7 +3,7 @@ import Testing
 @testable import MinamoCore
 
 struct CycleTests {
-    /// いつも同じ順で数を出す
+    /// Returns numbers in a fixed order
     private struct Numbers: RandomNumberGenerator {
         var state: UInt64 = 1
         mutating func next() -> UInt64 {
@@ -18,7 +18,7 @@ struct CycleTests {
         return settings
     }
 
-    /// 30fps で動かしたときの、始まりの時刻・オンが続いた長さ・そのときの値
+    /// When run at 30 fps: the start times, how long it stayed on, and the value at the time
     private func run(_ settings: CycleSettings, seconds: Double) -> [(start: Double, length: Double, value: Double)] {
         var generator = Numbers()
         var progress = CycleProgress(at: 0, using: &generator)
@@ -37,7 +37,7 @@ struct CycleTests {
         return result
     }
 
-    @Test func 毎回幅の中から選び直す() {
+    @Test func picksAnewWithinTheRangeEveryTime() {
         let events = run(CycleSettings(), seconds: 3000)
         let gaps = zip(events.dropFirst(), events).map { $0.start - $1.start }
         #expect(events.count > 28 && (80...100.1).contains(events[0].start))
@@ -47,7 +47,7 @@ struct CycleTests {
         #expect(Set(events.map { ($0.value * 100).rounded() }).count > 5)
     }
 
-    @Test func 最小と最大が同じなら毎回同じになる() {
+    @Test func equalMinimumAndMaximumGiveTheSameResult() {
         let events = run(settings([
             (.intervalMaximum, 10), (.intervalMinimum, 10), (.lengthMaximum, 1), (.lengthMinimum, 1), (.valueMaximum, 0.5), (.valueMinimum, 0.5),
         ]), seconds: 100.5)
@@ -55,7 +55,7 @@ struct CycleTests {
         #expect(events.allSatisfy { $0.value == 0.5 })
     }
 
-    @Test func 今すぐ起こすと次までを数え直す() {
+    @Test func firingNowRestartsTheInterval() {
         var generator = Numbers()
         let settings = settings([(.intervalMinimum, 50), (.intervalMaximum, 50)])
         var progress = CycleProgress(at: 0, using: &generator)
@@ -66,7 +66,7 @@ struct CycleTests {
         #expect(reading.isActive && reading.remaining == 50 && reading.value != waiting.value)
     }
 
-    @Test func 途中で間隔を短くするとすぐ従い続けては起きない() {
+    @Test func shorterIntervalAppliesAtOnceWithoutRepeating() {
         var generator = Numbers()
         var progress = CycleProgress(at: 0, using: &generator)
         var settings = settings([(.intervalMinimum, 100), (.intervalMaximum, 100)])
@@ -79,7 +79,7 @@ struct CycleTests {
         #expect(progress.reading(at: 50, settings).remaining == 5)
     }
 
-    @Test func 最小と最大は追い越さない() {
+    @Test func minimumAndMaximumDoNotCross() {
         var settings = settings([(.intervalMinimum, 200), (.lengthMaximum, 0.2), (.valueMinimum, 2)])
         #expect(settings[.intervalMaximum] == 200 && settings[.lengthMinimum] == 0.2 && settings[.valueMaximum] == 2)
         settings[.intervalMaximum] = -5
@@ -87,7 +87,7 @@ struct CycleTests {
         #expect(settings[.intervalMinimum] == 0.1 && settings[.valueMinimum] == 2)
     }
 
-    @Test func 前の版で保存した設定も読める() throws {
+    @Test func readsSettingsFromEarlierVersions() throws {
         let old = """
             {"intervalMinimum": 5, "intervalMaximum": 6, "lengthMinimum": 1, "lengthMaximum": 2,
              "peakMinimum": 0.16, "peakMaximum": 0.93, "rest": 0, "smoothness": 0.25}
@@ -96,7 +96,7 @@ struct CycleTests {
         #expect(settings[.intervalMaximum] == 6 && settings[.valueMinimum] == 0.16 && settings[.valueMaximum] == 0.93)
     }
 
-    @Test func つなぐ設定の範囲に合わせて始める() {
+    @Test func startsWithTheRangeOfTheParameter() {
         func values(_ minimum: Double, _ maximum: Double) -> [Double] {
             let settings = CycleSettings(for: .init(name: "a", label: "", minimum: minimum, maximum: maximum, defaultValue: maximum))
             return [settings[.valueMinimum], settings[.valueMaximum]]
@@ -107,7 +107,7 @@ struct CycleTests {
         #expect(values(-10, 0) == [-9, -4])
     }
 
-    @Test func 値と同じところにつなげて保存もできる() throws {
+    @Test func connectsLikeAValueAndIsSaved() throws {
         var document = Document()
         let item = document.addSource(name: "A", kind: .color(ColorSettings(red: 1, green: 0, blue: 0)))
         let filter = document.addFilter("a.metal", after: item.id)
@@ -124,7 +124,7 @@ struct CycleTests {
         #expect(graph.values(of: instance, at: effect, cycles: [cycle.id: CycleReading(value: 0.7, remaining: 0, isActive: true)]) == ["strength": 0.7, "blur": 0.7])
         #expect(!graph.canConnect(cycle.id, to: InputSocket(node: filter.id, index: 0)))
 
-        // 別のシーンに置いてきても、幅の真ん中の値を引き継ぐ
+        // Even when left behind in another scene, the middle of the range is carried over
         let clip = try #require(document.clip([filter.effect]))
         document.addScene()
         document.paste(clip, offset: (0, 0))
@@ -132,7 +132,7 @@ struct CycleTests {
         #expect(document.filter(pasted.effect!.filterID)?.values == ["strength": 0.4, "blur": 0.4])
     }
 
-    @Test func すべてのシーンの周期を進めて消えたら忘れる() {
+    @Test func advancesAllScenesAndForgetsRemovedCycles() {
         var document = Document()
         let first = document.addCycle().id
         document.addScene()

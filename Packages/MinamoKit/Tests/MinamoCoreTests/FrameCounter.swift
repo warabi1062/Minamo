@@ -1,14 +1,14 @@
 import Foundation
 import MinamoCore
 
-/// 描画ループが出したコマを数える
+/// Counts the frames output by the render loop
 final class FrameCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
 
     func add() { lock.withLock { count += 1 } }
 
-    /// これから `seconds` 秒の間の、1 秒あたりのコマ数
+    /// Frames per second over the next `seconds` seconds
     func rate(over seconds: Double) async throws -> Double {
         let start = ProcessInfo.processInfo.systemUptime, before = lock.withLock { count }
         try await Task.sleep(for: .seconds(seconds))
