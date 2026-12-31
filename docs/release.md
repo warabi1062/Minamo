@@ -1,21 +1,22 @@
 # リリースの手順
 
-`v0.2.0` のようなタグを push すると、GitHub Actions（`.github/workflows/release.yml`）がテスト・ビルド・署名・公証をして、アプリの zip を付けた下書きを Releases に作る。公開は、中身を確かめてから手で行う。
+GitHub Actions の「Release」（`.github/workflows/release.yml`）を、バージョンを指定して実行する。テスト・ビルド・署名・公証をして、アプリの zip を付けた下書きを Releases に作る。公開は、中身を確かめてから手で行う。
 
 ## リリースする
 
-main を最新にしてから、タグを付けて push する。
+1. GitHub の「Actions」→「Release」→「Run workflow」を開く
+2. ブランチは main のまま、バージョンに `0.2.0` のように入れて実行する
+3. 終わったら、Releases の下書きから zip をダウンロードして動かす
+4. 問題がなければ「Publish release」を押す。このとき、ビルドしたコミットに `v0.2.0` のタグが付く
+
+ターミナルから実行するときは、次のようにする。
 
 ```bash
-git switch main && git pull
-git tag v0.2.0
-git push origin v0.2.0
+gh workflow run release.yml -f version=0.2.0
 ```
 
-終わったら、Releases の下書きから zip をダウンロードして動かし、問題がなければ「Publish release」を押す。
-
-- アプリのバージョンはタグから決まる。`Config/Shared.xcconfig` の `MARKETING_VERSION` は手元のビルド用なので、リリースのために書き換えない（書き換えると、拡張も変わったことになる）
-- main にないコミットのタグや、`v0.2.0` の形でないタグは、エラーで止まる
+- `Config/Shared.xcconfig` の `MARKETING_VERSION` は手元のビルド用なので、リリースのために書き換えない（書き換えると、拡張も変わったことになる）
+- main 以外での実行、`0.2.0` の形でないバージョン、もうあるバージョンは、エラーで止まる。下書きを作り直すときは、先に前の下書きを消す
 
 ## 拡張の番号
 

@@ -147,7 +147,7 @@ Scripts/build.sh --install --skip-notarize
 
 ### リリース
 
-`v0.2.0` のようなタグを push すると、GitHub Actions が公証済みのアプリを作り、Releases に下書きで置く。準備と手順は [docs/release.md](docs/release.md) を参照。
+GitHub Actions の「Release」をバージョンを指定して実行すると、公証済みのアプリを作り、Releases に下書きで置く。準備と手順は [docs/release.md](docs/release.md) を参照。
 
 ### テスト
 

@@ -5,7 +5,7 @@
 #   Scripts/build.sh --install       さらに /Applications に入れて起動する
 #   Scripts/build.sh --install --skip-notarize
 #                                    公証を省いて素早く試す（拡張に変更がないときだけ使える）
-#   Scripts/build.sh --version 0.2.0 アプリのバージョンを指定する（CI がタグから渡す）
+#   Scripts/build.sh --version 0.2.0 アプリのバージョンを指定する（CI が使う）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
