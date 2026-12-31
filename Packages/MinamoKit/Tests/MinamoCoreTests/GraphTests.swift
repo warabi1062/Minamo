@@ -142,7 +142,7 @@ struct GraphTests {
         let filter = document.addFilter("1.metal", after: a)
         document.duplicateScene(document.currentSceneID)
         #expect(document.filters.count == 1)
-        #expect(document.users(ofFilter: filter.filterID!) == 2)
+        #expect(document.users(ofFilter: filter.stages[0].filterID) == 2)
         #expect(document.currentScene.graph.usedNodes.count == 6)
         #expect(document.currentScene.graph.usedNodes.isDisjoint(with: document.scenes[0].graph.usedNodes))
         #expect(document.currentScene.graph.nodes.allSatisfy { $0.item == nil || $0.item?.id == $0.id })

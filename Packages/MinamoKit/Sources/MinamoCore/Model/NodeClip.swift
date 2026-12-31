@@ -14,8 +14,8 @@ extension Document {
     public func clip(_ ids: Set<UUID>) -> NodeClip? {
         let nodes = currentScene.graph.nodes.filter { ids.contains($0.id) && $0.kind != .output }
         guard !nodes.isEmpty else { return nil }
-        let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID }), filterIDs = Set(nodes.compactMap(\.filterID))
-        let values = Set(nodes.flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
+        let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID }), filterIDs = Set(nodes.flatMap(\.stages).map(\.filterID))
+        let values = Set(nodes.flatMap(\.stages).flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
         return NodeClip(
             nodes: nodes, sources: sources.filter { sourceIDs.contains($0.id) }, filters: filters.filter { filterIDs.contains($0.id) },
             values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.number.map { (id, $0) } }))
@@ -35,12 +35,11 @@ extension Document {
             node.id = copies[original.id]!
             node.x += offset.x
             node.y += offset.y
-            node.inputs = node.inputs.map { $0.flatMap { copies[$0] } }
+            node.mapImageInputs { copies[$0] }
             func control(_ id: UUID) -> UUID? { copies[id] ?? (existing.contains(id) ? id : nil) }
             node.switchInput = original.switchInput.flatMap(control)
             // 周期を置いてきたノードが、オンのままにならないようにする
             if original.switchInput != nil, node.switchInput == nil { node.isSwitchedOn = false }
-            node.valueInputs = original.valueInputs.compactMapValues(control)
             switch node.kind {
             case .source(var item):
                 item.id = node.id
@@ -53,16 +52,23 @@ extension Document {
                     item.sourceID = source.id
                 }
                 node.kind = .source(item)
-            case .filter(let id):
-                if !linked || filter(id) == nil {
-                    guard var filter = clip.filters.first(where: { $0.id == id }) else { continue }
+            case .filter(var stages):
+                for index in stages.indices {
+                    let original = stages[index]
+                    stages[index].id = UUID()
+                    stages[index].valueInputs = original.valueInputs.compactMapValues(control)
+                    guard !linked || filter(original.filterID) == nil,
+                          var filter = clip.filters.first(where: { $0.id == original.filterID }) else { continue }
                     filter.id = UUID()
-                    for (name, id) in original.valueInputs where node.valueInputs[name] == nil {
+                    for (name, id) in original.valueInputs where stages[index].valueInputs[name] == nil {
                         if let value = clip.values[id] { filter.values[name] = value }
                     }
                     filters.append(filter)
-                    node.kind = .filter(filter.id)
+                    stages[index].filterID = filter.id
                 }
+                stages.removeAll { filter($0.filterID) == nil }
+                if stages.isEmpty { continue }
+                node.stages = stages
             case .merge: node.inputs.removeAll { $0 == nil }
             case .value, .cycle, .switchCycle: break
             case .output: continue

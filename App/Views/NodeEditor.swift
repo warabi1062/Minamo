@@ -103,7 +103,10 @@ struct NodeEditor: View {
             ForEach(layouts, id: \.node.id) { layout in
                 let origin = state.toView(layout.frame.origin)
                 NodeView(studio: studio, layout: layout, zoom: state.zoom, isUsed: used.contains(layout.node.id),
-                         movingInput: state.movingInput.flatMap { $0.node == layout.node.id ? $0.port : nil })
+                         movingInput: state.movingInput.flatMap { $0.node == layout.node.id ? $0.port : nil },
+                         movingStage: state.movingStage)
+                    // 積む先が見えるように、重ねようとしているノードを透かす
+                    .opacity(state.stackTarget.map { $0.node != layout.node.id } == true && studio.selectedNodeIDs.contains(layout.node.id) ? 0.45 : 1)
                     .offset(x: origin.x, y: origin.y)
             }
             Canvas { context, _ in drawOverlay(context, layouts) }.allowsHitTesting(false)
@@ -167,6 +170,12 @@ struct NodeEditor: View {
             }
             if let curve { context.stroke(curve.path, with: .color(.accentColor), lineWidth: 2.5) }
         }
+        if let target = state.stackTarget, let layout = layouts.first(where: { $0.node.id == target.node }),
+           layout.stageEdges.indices.contains(target.index) {
+            let start = state.toView(CGPoint(x: layout.frame.minX, y: layout.stageEdges[target.index]))
+            let line = CGRect(x: start.x, y: start.y - 2, width: NodeLayout.width * state.zoom, height: 4)
+            context.fill(Path(roundedRect: line, cornerRadius: 2), with: .color(.accentColor))
+        }
         if let box = state.selectionBox {
             let path = Path(state.toView(box))
             context.fill(path, with: .color(.accentColor.opacity(0.12)))
@@ -206,6 +215,7 @@ private struct NodeView: View {
     let zoom: CGFloat
     let isUsed: Bool
     let movingInput: InputSocket.Port?
+    let movingStage: UUID?
 
     private var node: Node { layout.node }
     private var isSelected: Bool { studio.selectedNodeIDs.contains(node.id) }
@@ -240,10 +250,6 @@ private struct NodeView: View {
             Image(systemName: symbol)
             Text(studio.title(of: node)).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
-            if let id = node.filterID {
-                let users = studio.document.users(ofFilter: id)
-                if users > 1 { Label("\(users)", systemImage: "link").labelStyle(.titleAndIcon).font(.system(size: 10 * zoom)) }
-            }
             if let item = node.item {
                 Image(systemName: item.isLocked ? "lock.fill" : "lock.open").opacity(item.isLocked ? 1 : 0.5)
             }
@@ -289,8 +295,16 @@ private struct NodeView: View {
         case .toggle:
             let isOn = studio.document.currentScene.graph.isOn(node, cycles: studio.cycles)
             switchBar(isOn ? "オン" : "オフ", isOn: isOn, isLinked: node.switchInput != nil)
-        case .original: switchBar("元の絵も重ねる", isOn: node.overlaysOriginal)
-        case .parameter(let parameter): parameterBar(parameter)
+        case .stage(let stage): stageHeader(stage)
+        case .extra(let stage, _, let label):
+            Text(label).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 17 * zoom)
+                .opacity(stage.isSwitchedOn ? 1 : 0.5)
+        case .original(let stage): switchBar("元の絵も重ねる", isOn: stage.overlaysOriginal).opacity(stage.isSwitchedOn ? 1 : 0.5)
+        case .parameter(let stage, let parameter): parameterBar(parameter, of: stage).opacity(stage.isSwitchedOn ? 1 : 0.5)
+        case .addStage:
+            Label("エフェクトを追加", systemImage: "plus").foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .value(let text): valueBar("", text, ratio: 0)
         case .range(let label, let minimum, let maximum):
             HStack(spacing: 0) {
@@ -375,10 +389,7 @@ private struct NodeView: View {
         HStack(spacing: 5 * zoom) {
             Text(label).lineLimit(1)
             Spacer(minLength: 0)
-            Capsule().fill(isOn ? Color.accentColor : .primary.opacity(0.25))
-                .frame(width: 26 * zoom, height: 14 * zoom)
-                .overlay(alignment: isOn ? .trailing : .leading) { Circle().fill(.white).padding(2 * zoom) }
-                .opacity(isLinked ? 0.6 : 1)
+            switchMark(isOn: isOn).opacity(isLinked ? 0.6 : 1)
         }
         .padding(.horizontal, 7 * zoom)
         .frame(maxHeight: .infinity)
@@ -387,13 +398,41 @@ private struct NodeView: View {
         .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
     }
 
+    private func switchMark(isOn: Bool) -> some View {
+        Capsule().fill(isOn ? Color.accentColor : .primary.opacity(0.25))
+            .frame(width: 26 * zoom, height: 14 * zoom)
+            .overlay(alignment: isOn ? .trailing : .leading) { Circle().fill(.white).padding(2 * zoom) }
+    }
+
+    /// 積んだエフェクトの見出し。押せる場所は `NodeLayout.stageFrames` と合わせる。
+    private func stageHeader(_ stage: FilterStage) -> some View {
+        let users = studio.document.users(ofFilter: stage.filterID)
+        return HStack(spacing: 0) {
+            Image(systemName: stage.isExpanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 8 * zoom, weight: .bold)).foregroundStyle(.secondary).frame(width: 14 * zoom)
+            Text(studio.filterTitle(stage.filterID)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                .opacity(stage.isSwitchedOn ? 1 : 0.5)
+            Spacer(minLength: 0)
+            if users > 1 {
+                Label("\(users)", systemImage: "link").labelStyle(.titleAndIcon).font(.system(size: 9 * zoom))
+                    .foregroundStyle(.secondary).frame(width: NodeLayout.sharedWidth * zoom)
+            }
+            switchMark(isOn: stage.isSwitchedOn).padding(.trailing, 7 * zoom)
+                .frame(width: NodeLayout.stageSwitchWidth * zoom, alignment: .trailing)
+        }
+        .padding(.horizontal, 10 * zoom)
+        .frame(maxHeight: .infinity)
+        .background(movingStage == stage.id ? Color.accentColor.opacity(0.25) : color.opacity(0.22))
+        .overlay(alignment: .top) { Color(nsColor: Theme.nodeBorder).frame(height: 1) }
+    }
+
     /// 「値」や「周期」をつないだ設定は、ここでは変えられないので、枠をなくして数だけを見せる。
-    @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter) -> some View {
+    @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter, of stage: FilterStage) -> some View {
         let graph = studio.document.currentScene.graph
-        let filter = node.filterID.flatMap { studio.document.filter($0) }
-        let value = parameter.value(in: filter.map { graph.values(of: $0, at: node, cycles: studio.cycles) } ?? [:])
+        let filter = studio.document.filter(stage.filterID)
+        let value = parameter.value(in: filter.map { graph.values(of: $0, at: stage, cycles: studio.cycles) } ?? [:])
         let text = value.formatted(parameter.format)
-        if node.valueInputs[parameter.name] != nil {
+        if stage.valueInputs[parameter.name] != nil {
             HStack(spacing: 4 * zoom) {
                 Text(parameter.label).lineLimit(1)
                 Spacer(minLength: 0)
@@ -428,7 +467,7 @@ private struct NodeView: View {
             if let point = layout.outputSocket, let signal = node.signal {
                 dot(point, signal, isFilled: graph.links.contains { $0.from == node.id })
             }
-            ForEach(layout.inputSockets, id: \.socket) { socket, point in
+            ForEach(layout.inputSockets + layout.foldedSockets, id: \.socket) { socket, point in
                 dot(point, socket.signal, isFilled: graph.source(of: socket) != nil)
             }
         }
@@ -455,6 +494,8 @@ private struct NodeHelp: View {
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
         ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」や「数値の周期」をつないで変える"), ("オン・オフの桃色の●", "「オン・オフの周期」をつないで切り替える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
+        ("エフェクトの見出しをクリック", "設定を開く・閉じる"), ("エフェクトの見出しを上下にドラッグ", "かける順を変える（上から順）"),
+        ("エフェクトを外へドラッグ", "別のノードに分ける"), ("フィルターを別のフィルターへドラッグ", "1つのノードにまとめる"),
         ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),
         ("M", "オン・オフ"), ("X・Delete", "削除"), ("⌥⌘L", "ノードを整列"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
