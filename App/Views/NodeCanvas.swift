@@ -684,13 +684,12 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     /// 右クリックの「挟む」の中に出す一覧。
     private func insertItem(_ title: String, _ entries: [AddEntry]) -> NSMenuItem {
         let menu = NSMenu()
-        for section in AddEntry.Section.allCases {
-            let items = entries.filter { $0.content.section == section }.map { entry in
+        for (section, entries) in AddEntry.grouped(entries) {
+            let items = entries.map { entry in
                 let item = ClosureMenuItem(title: entry.content.title, action: entry.action)
                 item.toolTip = entry.content.about
                 return item
             }
-            guard !items.isEmpty else { continue }
             if section.isNested {
                 let submenu = NSMenu()
                 items.forEach(submenu.addItem)

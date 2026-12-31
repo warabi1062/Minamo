@@ -22,6 +22,17 @@ public final class FilterLibrary: @unchecked Sendable {
 
     public static let fileExtension = "metal"
 
+    /// 同梱のフィルターの分類。追加の一覧に、この順で出す
+    public static let categories = ["基本", "光", "色と質感", "動きと変形", "背景"]
+
+    /// 一覧に出す分類を、出す順に並べる。自作の分類は同梱の後、分類のないもの（nil）は最後
+    public static func orderedCategories(_ categories: [String?]) -> [String?] {
+        let used = Set(categories)
+        let own = used.compactMap { $0 }.filter { !Self.categories.contains($0) }
+        return Self.categories.filter(used.contains) + own.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            + (used.contains(nil) ? [nil] : [])
+    }
+
     public let userFolder: URL
     private let builtInFolder: URL?
     private let compiler: FilterCompiler

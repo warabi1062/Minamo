@@ -54,6 +54,8 @@ public struct FilterDefinition: Equatable, Sendable {
     public var name: String?
     /// 何をするフィルターかの短い説明。書かれていなければ nil
     public var about: String?
+    /// 追加の一覧で、どの見出しの下に出すか。書かれていなければ nil
+    public var category: String?
     /// 追加の一覧に出す見本で、初期値の代わりに使う値
     public var sampleValues: [String: Double] = [:]
     public var parameters: [Parameter] = []
@@ -107,6 +109,14 @@ public struct FilterDefinition: Equatable, Sendable {
                     throw ParseError(line: line, message: "@about が2回書かれています")
                 }
                 definition.about = String(match.1)
+            } else if let rest = directive("@category", in: body) {
+                guard let match = rest.wholeMatch(of: /"([^"]*\S[^"]*)"/) else {
+                    throw ParseError(line: line, message: #"@category は「@category "分類"」の形で書いてください"#)
+                }
+                guard definition.category == nil else {
+                    throw ParseError(line: line, message: "@category が2回書かれています")
+                }
+                definition.category = String(match.1)
             } else if let rest = directive("@sample", in: body) {
                 guard let match = rest.wholeMatch(of: /(\S+)\s+(\S+)/), let value = Double(match.2), value.isFinite else {
                     throw ParseError(line: line, message: "@sample は「@sample 名前 値」の形で書いてください")
