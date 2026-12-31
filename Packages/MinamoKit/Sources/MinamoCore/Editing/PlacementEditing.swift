@@ -47,6 +47,8 @@ public enum PlacementEditing {
     public static let canvas = CGSize(width: 1920, height: 1080)
     /// これより小さくはできない
     public static let minimumLength: CGFloat = 8
+    /// 切り抜いても、元の映像のこれだけの画素は残す
+    static let minimumPixels = 2
 
     // MARK: 移動
 
@@ -61,8 +63,11 @@ public enum PlacementEditing {
     // MARK: 拡大縮小
 
     /// 反対側の辺や角を動かさずに、大きさを変える。
+    ///
+    /// 辺をつかんで比率を保つときは、OBS と同じく、もう片方の向きは左上を動かさずに変える。
+    /// - Parameter aspect: 保つ縦横比（幅 ÷ 高さ）。今の比率が違えば、これに揃える。nil なら縦横を別々に変える
     public static func resize(
-        _ frame: CGRect, handle: ResizeHandle, by delta: CGSize, keepsAspect: Bool,
+        _ frame: CGRect, handle: ResizeHandle, by delta: CGSize, aspect: CGFloat?,
         snap: SnapLines?, distance: CGFloat
     ) -> CGRect {
         let h = CGFloat(handle.horizontal), v = CGFloat(handle.vertical)
@@ -70,27 +75,64 @@ public enum PlacementEditing {
         var height = frame.height + delta.height * v
         let anchorX = h < 0 ? frame.maxX : frame.minX
         let anchorY = v < 0 ? frame.maxY : frame.minY
+        /// つかんだ辺が吸着するまでの、幅と高さの変化
+        func snapX(_ width: CGFloat) -> CGFloat? {
+            h == 0 ? nil : snap.flatMap { offset(from: [anchorX + h * width], to: $0.x, within: distance) }.map { $0 * h }
+        }
+        func snapY(_ height: CGFloat) -> CGFloat? {
+            v == 0 ? nil : snap.flatMap { offset(from: [anchorY + v * height], to: $0.y, within: distance) }.map { $0 * v }
+        }
 
-        let snapX = h == 0 ? nil : snap.flatMap { offset(from: [anchorX + h * width], to: $0.x, within: distance) }
-        let snapY = v == 0 ? nil : snap.flatMap { offset(from: [anchorY + v * height], to: $0.y, within: distance) }
-
-        if handle.isCorner, keepsAspect, frame.width > 0, frame.height > 0 {
-            // 大きく動かした方向に合わせる。吸着も縦横どちらか近いほうだけに効かせ、比率を崩さない
-            var scale = max(width / frame.width, height / frame.height)
-            let snapScaleX = snap.flatMap { offset(from: [anchorX + h * frame.width * scale], to: $0.x, within: distance) }
-                .map { (scale * frame.width + $0 * h, abs($0)) }.map { ($0.0 / frame.width, $0.1) }
-            let snapScaleY = snap.flatMap { offset(from: [anchorY + v * frame.height * scale], to: $0.y, within: distance) }
-                .map { (scale * frame.height + $0 * v, abs($0)) }.map { ($0.0 / frame.height, $0.1) }
-            if let nearest = [snapScaleX, snapScaleY].compactMap({ $0 }).min(by: { $0.1 < $1.1 }) { scale = nearest.0 }
-            scale = max(scale, minimumLength / min(frame.width, frame.height))
-            width = frame.width * scale
-            height = frame.height * scale
+        if let aspect, aspect > 0 {
+            // 角は大きく動かした方向に合わせる
+            if handle.isCorner { height = max(width / aspect, height) } else if h != 0 { height = width / aspect }
+            // 吸着は縦横どちらか近いほうだけに効かせ、比率を崩さない
+            let snaps = [snapX(height * aspect).map { (change: $0 / aspect, distance: abs($0)) }, snapY(height).map { ($0, abs($0)) }]
+            height += snaps.compactMap { $0 }.min { $0.distance < $1.distance }?.change ?? 0
+            height = max(height, minimumLength / min(aspect, 1))
+            width = height * aspect
         } else {
-            width = max(width + (snapX ?? 0) * h, h == 0 ? frame.width : minimumLength)
-            height = max(height + (snapY ?? 0) * v, v == 0 ? frame.height : minimumLength)
+            width = max(width + (snapX(width) ?? 0), h == 0 ? frame.width : minimumLength)
+            height = max(height + (snapY(height) ?? 0), v == 0 ? frame.height : minimumLength)
         }
         return CGRect(x: h < 0 ? anchorX - width : anchorX, y: v < 0 ? anchorY - height : anchorY,
                       width: width, height: height)
+    }
+
+    // MARK: 切り抜き
+
+    /// つかんだ辺や角を動かして、切り抜く範囲を変える。残るところの、画面の上での位置と大きさは変わらない。
+    /// - Parameters:
+    ///   - size: 切り抜く前の、元の映像の大きさ
+    ///   - delta: 動かした量。元の映像の端より外へは広がらない
+    public static func crop(
+        _ crop: Crop, placement: Placement, size: CGSize, handle: ResizeHandle, by delta: CGSize
+    ) -> (crop: Crop, placement: Placement) {
+        guard placement.scaleX > 0, placement.scaleY > 0 else { return (crop, placement) }
+        let old = crop.clamped(to: size)
+        var new = old
+        /// 反対側の `opposite` を残して、`minimumPixels` は見えるようにする
+        func moved(_ side: Int, _ change: Double, opposite: Int, length: Double) -> Int {
+            min(max(side + Int(change.rounded()), 0), max(Int(length) - opposite - minimumPixels, 0))
+        }
+        let x = delta.width / placement.scaleX, y = delta.height / placement.scaleY
+        if handle.horizontal < 0 { new.left = moved(old.left, x, opposite: old.right, length: size.width) }
+        if handle.horizontal > 0 { new.right = moved(old.right, -x, opposite: old.left, length: size.width) }
+        if handle.vertical < 0 { new.top = moved(old.top, y, opposite: old.bottom, length: size.height) }
+        if handle.vertical > 0 { new.bottom = moved(old.bottom, -y, opposite: old.top, length: size.height) }
+        return (new, shifted(placement, from: old, to: new))
+    }
+
+    /// 切り抜きをやめる。見えていたところの位置と大きさは変わらない。
+    public static func uncrop(_ crop: Crop, placement: Placement, size: CGSize) -> Placement {
+        shifted(placement, from: crop.clamped(to: size), to: Crop())
+    }
+
+    private static func shifted(_ placement: Placement, from old: Crop, to new: Crop) -> Placement {
+        var placement = placement
+        placement.x += Double(new.left - old.left) * placement.scaleX
+        placement.y += Double(new.top - old.top) * placement.scaleY
+        return placement
     }
 
     // MARK: ワンタッチ配置

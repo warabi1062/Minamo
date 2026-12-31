@@ -176,9 +176,47 @@ public struct SceneItem: Codable, Equatable, Identifiable, Sendable {
     public var sourceID: UUID
     public var isVisible = true
     public var isLocked = false
+    /// 切り抜いたあとの映像を置く場所
     public var placement = Placement()
+    /// 前の版で保存した設定にはないので、Optional で持つ
+    private var cropping: Crop?
+    public var crop: Crop {
+        get { cropping ?? Crop() }
+        set { cropping = newValue == Crop() ? nil : newValue }
+    }
 
     public init(sourceID: UUID) { self.sourceID = sourceID }
+}
+
+/// ソースの端から切り落とす量。元の映像の画素で数える。
+public struct Crop: Codable, Equatable, Sendable {
+    public var left: Int
+    public var top: Int
+    public var right: Int
+    public var bottom: Int
+
+    public init(left: Int = 0, top: Int = 0, right: Int = 0, bottom: Int = 0) {
+        self.left = left
+        self.top = top
+        self.right = right
+        self.bottom = bottom
+    }
+
+    /// 元の映像が小さくなっても、1 画素は残るようにする。
+    public func clamped(to size: CGSize) -> Crop {
+        func clamp(_ first: Int, _ second: Int, _ length: Int) -> (Int, Int) {
+            let first = min(max(first, 0), max(length - 1, 0))
+            return (first, min(max(second, 0), max(length - 1 - first, 0)))
+        }
+        let (left, right) = clamp(left, right, Int(size.width)), (top, bottom) = clamp(top, bottom, Int(size.height))
+        return Crop(left: left, top: top, right: right, bottom: bottom)
+    }
+
+    /// 切り抜いて残る大きさ
+    public func size(of size: CGSize) -> CGSize {
+        let crop = clamped(to: size)
+        return CGSize(width: size.width - CGFloat(crop.left + crop.right), height: size.height - CGFloat(crop.top + crop.bottom))
+    }
 }
 
 /// 出力（1920×1080、左上原点）の上での位置と拡大率。

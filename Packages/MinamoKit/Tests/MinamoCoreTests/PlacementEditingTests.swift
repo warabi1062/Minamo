@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 import Testing
 @testable import MinamoCore
 
@@ -21,9 +21,9 @@ struct PlacementEditingTests {
 
     @Test(arguments: ResizeHandle.allCases)
     func 反対側は動かない(handle: ResizeHandle) {
-        for keepsAspect in [true, false] {
+        for aspect in [2, nil] as [CGFloat?] {
             let resized = PlacementEditing.resize(
-                frame, handle: handle, by: CGSize(width: 37, height: -21), keepsAspect: keepsAspect, snap: nil, distance: 0)
+                frame, handle: handle, by: CGSize(width: 37, height: -21), aspect: aspect, snap: nil, distance: 0)
             if handle.horizontal >= 0 { #expect(resized.minX == frame.minX) } else { #expect(resized.maxX == frame.maxX) }
             if handle.vertical >= 0 { #expect(resized.minY == frame.minY) } else { #expect(resized.maxY == frame.maxY) }
         }
@@ -31,26 +31,68 @@ struct PlacementEditingTests {
 
     @Test func 角は比率を保ちShiftで解除できる() {
         let delta = CGSize(width: 200, height: 10)
-        let kept = PlacementEditing.resize(frame, handle: .bottomRight, by: delta, keepsAspect: true, snap: nil, distance: 0)
+        let kept = PlacementEditing.resize(frame, handle: .bottomRight, by: delta, aspect: 2, snap: nil, distance: 0)
         #expect(kept.size == CGSize(width: 600, height: 300))
-        let free = PlacementEditing.resize(frame, handle: .bottomRight, by: delta, keepsAspect: false, snap: nil, distance: 0)
+        let free = PlacementEditing.resize(frame, handle: .bottomRight, by: delta, aspect: nil, snap: nil, distance: 0)
         #expect(free.size == CGSize(width: 600, height: 210))
     }
 
     @Test func 拡大縮小も吸着し比率は崩れない() {
         let edge = PlacementEditing.resize(
-            frame, handle: .right, by: CGSize(width: 455, height: 0), keepsAspect: true, snap: lines, distance: 10)
-        #expect(edge.maxX == 960)
+            frame, handle: .right, by: CGSize(width: 455, height: 0), aspect: 2, snap: lines, distance: 10)
+        #expect(edge.maxX == 960 && edge.height == 430)
         let corner = PlacementEditing.resize(
-            frame, handle: .bottomRight, by: CGSize(width: 455, height: 0), keepsAspect: true, snap: lines, distance: 10)
+            frame, handle: .bottomRight, by: CGSize(width: 455, height: 0), aspect: 2, snap: lines, distance: 10)
         #expect(abs(corner.maxX - 960) < 0.001)
         #expect(abs(corner.width / corner.height - 2) < 0.001)
     }
 
+    @Test func 辺でも比率を保ちShiftで解除できる() {
+        func resize(_ handle: ResizeHandle, _ dx: CGFloat, _ dy: CGFloat, aspect: CGFloat?) -> CGRect {
+            PlacementEditing.resize(frame, handle: handle, by: CGSize(width: dx, height: dy), aspect: aspect, snap: nil, distance: 0)
+        }
+        #expect(resize(.right, 200, 50, aspect: 2) == CGRect(x: 100, y: 100, width: 600, height: 300))
+        #expect(resize(.left, 200, 50, aspect: 2) == CGRect(x: 300, y: 100, width: 200, height: 100))
+        #expect(resize(.bottom, 50, 100, aspect: 2) == CGRect(x: 100, y: 100, width: 600, height: 300))
+        #expect(resize(.top, 50, 100, aspect: 2) == CGRect(x: 100, y: 200, width: 200, height: 100))
+        #expect(resize(.right, 200, 50, aspect: nil) == CGRect(x: 100, y: 100, width: 600, height: 200))
+        // 崩れていたものは、元の比率に戻る
+        #expect(resize(.right, 100, 0, aspect: 1).size == CGSize(width: 500, height: 500))
+    }
+
+    @Test func 切り抜いても残りの位置と大きさは変わらない() {
+        let size = CGSize(width: 100, height: 50), placement = Placement(x: 10, y: 20, scaleX: 2, scaleY: 4)
+        func crop(_ handle: ResizeHandle, _ dx: CGFloat, _ dy: CGFloat, from crop: Crop = Crop()) -> (crop: Crop, placement: Placement) {
+            PlacementEditing.crop(crop, placement: placement, size: size, handle: handle, by: CGSize(width: dx, height: dy))
+        }
+        let corner = crop(.topLeft, 40, 40)
+        #expect(corner.crop == Crop(left: 20, top: 10) && corner.placement == Placement(x: 50, y: 60, scaleX: 2, scaleY: 4))
+        #expect(corner.placement.frame(for: corner.crop.size(of: size)) == CGRect(x: 50, y: 60, width: 160, height: 160))
+        #expect(PlacementEditing.uncrop(corner.crop, placement: corner.placement, size: size) == placement)
+        let right = crop(.right, -40, 99)
+        #expect(right.crop == Crop(right: 20) && right.placement == placement)
+        // 元の端より外へは広がらず、切りすぎても少し残る
+        #expect(crop(.left, -500, 0, from: Crop(left: 5)).crop == Crop())
+        #expect(crop(.left, 5000, 0, from: Crop(right: 30)).crop == Crop(left: 68, right: 30))
+        #expect(crop(.bottom, 0, -5000).crop == Crop(bottom: 48))
+    }
+
+    @Test func 元の映像が小さくなっても切り抜きで消えない() {
+        #expect(Crop(left: 80, right: 80).size(of: CGSize(width: 100, height: 50)) == CGSize(width: 1, height: 50))
+        #expect(Crop(left: 500, top: 500).size(of: CGSize(width: 100, height: 50)) == CGSize(width: 1, height: 1))
+    }
+
+    @Test func 切り抜きのない設定は前の版と同じ形で保存する() throws {
+        var item = SceneItem(sourceID: UUID())
+        #expect(!String(decoding: try JSONEncoder().encode(item), as: UTF8.self).contains("crop"))
+        item.crop = Crop(left: 3)
+        #expect(try JSONDecoder().decode(SceneItem.self, from: JSONEncoder().encode(item)) == item)
+    }
+
     @Test func 裏返るほど縮めても小さく残る() {
-        for keepsAspect in [true, false] {
+        for aspect in [2, nil] as [CGFloat?] {
             let resized = PlacementEditing.resize(
-                frame, handle: .topLeft, by: CGSize(width: 900, height: 900), keepsAspect: keepsAspect, snap: nil, distance: 0)
+                frame, handle: .topLeft, by: CGSize(width: 900, height: 900), aspect: aspect, snap: nil, distance: 0)
             #expect(resized.width >= 8 && resized.height >= 8)
             #expect(resized.maxX == frame.maxX && resized.maxY == frame.maxY)
         }
