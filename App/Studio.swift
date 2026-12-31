@@ -166,6 +166,7 @@ final class Studio {
             let readings = info.cycles.mapValues(\.rounded)
             if readings != cycles { cycles = readings }
         }
+        sink.isEnabled = cameraExtension.state == .installed
         if sink.state != cameraState { cameraState = sink.state }
         requestCameraAccessIfNeeded()
         let servers = SyphonDirectory.servers
