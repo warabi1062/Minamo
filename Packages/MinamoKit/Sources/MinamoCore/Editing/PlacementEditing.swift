@@ -1,11 +1,11 @@
 import CoreGraphics
 import Foundation
 
-/// プレビュー上での移動・拡大縮小・吸着の計算。座標はすべて 1920×1080、左上原点。実際に出す大きさには、描いた後で合わせる。
+/// Math for moving, resizing and snapping in the preview. All coordinates are in 1920×1080 with the origin at the top left. Scaling to the output size happens after rendering.
 public enum ResizeHandle: CaseIterable, Sendable {
     case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
 
-    /// 動かす辺。-1 は左・上、1 は右・下、0 は動かさない
+    /// The edge that moves. -1 is left or top, 1 is right or bottom, and 0 stays put
     public var horizontal: Int {
         switch self {
         case .topLeft, .left, .bottomLeft: -1
@@ -30,12 +30,12 @@ public enum ResizeHandle: CaseIterable, Sendable {
     }
 }
 
-/// 吸着する縦線・横線。
+/// Vertical and horizontal lines to snap to.
 public struct SnapLines: Equatable, Sendable {
     public var x: [CGFloat]
     public var y: [CGFloat]
 
-    /// 画面と、ほかのソースの端と中央
+    /// The edges and centers of the canvas and the other sources
     public init(canvas: CGSize, others: [CGRect]) {
         let frames = [CGRect(origin: .zero, size: canvas)] + others
         x = frames.flatMap { [$0.minX, $0.midX, $0.maxX] }
@@ -45,12 +45,12 @@ public struct SnapLines: Equatable, Sendable {
 
 public enum PlacementEditing {
     public static let canvas = CGSize(width: 1920, height: 1080)
-    /// これより小さくはできない
+    /// Sources can't get smaller than this
     public static let minimumLength: CGFloat = 8
-    /// 切り抜いても、元の映像のこれだけの画素は残す
+    /// Cropping always leaves this many pixels of the original video
     static let minimumPixels = 2
 
-    // MARK: 移動
+    // MARK: Moving
 
     public static func move(_ frame: CGRect, by delta: CGSize, snap: SnapLines?, distance: CGFloat) -> CGRect {
         var moved = frame.offsetBy(dx: delta.width, dy: delta.height)
@@ -60,12 +60,12 @@ public enum PlacementEditing {
         return moved
     }
 
-    // MARK: 拡大縮小
+    // MARK: Resizing
 
-    /// 反対側の辺や角を動かさずに、大きさを変える。
+    /// Resizes while keeping the opposite edge or corner in place.
     ///
-    /// 辺をつかんで比率を保つときは、OBS と同じく、もう片方の向きは左上を動かさずに変える。
-    /// - Parameter aspect: 保つ縦横比（幅 ÷ 高さ）。今の比率が違えば、これに揃える。nil なら縦横を別々に変える
+    /// When an edge is dragged with the aspect ratio kept, the other dimension grows from the top left, as in OBS.
+    /// - Parameter aspect: The aspect ratio (width ÷ height) to keep. The result takes this ratio even if the current one differs. nil changes width and height independently
     public static func resize(
         _ frame: CGRect, handle: ResizeHandle, by delta: CGSize, aspect: CGFloat?,
         snap: SnapLines?, distance: CGFloat
@@ -75,7 +75,7 @@ public enum PlacementEditing {
         var height = frame.height + delta.height * v
         let anchorX = h < 0 ? frame.maxX : frame.minX
         let anchorY = v < 0 ? frame.maxY : frame.minY
-        /// つかんだ辺が吸着するまでの、幅と高さの変化
+        /// How much the width and height change for the dragged edge to snap
         func snapX(_ width: CGFloat) -> CGFloat? {
             h == 0 ? nil : snap.flatMap { offset(from: [anchorX + h * width], to: $0.x, within: distance) }.map { $0 * h }
         }
@@ -84,9 +84,9 @@ public enum PlacementEditing {
         }
 
         if let aspect, aspect > 0 {
-            // 角は大きく動かした方向に合わせる
+            // A corner follows whichever direction moved more
             if handle.isCorner { height = max(width / aspect, height) } else if h != 0 { height = width / aspect }
-            // 吸着は縦横どちらか近いほうだけに効かせ、比率を崩さない
+            // Snap only to the nearer of the two directions, so that the aspect ratio is kept
             let snaps = [snapX(height * aspect).map { (change: $0 / aspect, distance: abs($0)) }, snapY(height).map { ($0, abs($0)) }]
             height += snaps.compactMap { $0 }.min { $0.distance < $1.distance }?.change ?? 0
             height = max(height, minimumLength / min(aspect, 1))
@@ -99,19 +99,19 @@ public enum PlacementEditing {
                       width: width, height: height)
     }
 
-    // MARK: 切り抜き
+    // MARK: Cropping
 
-    /// つかんだ辺や角を動かして、切り抜く範囲を変える。残るところの、画面の上での位置と大きさは変わらない。
+    /// Drags an edge or a corner to change the crop. What remains keeps its position and size on screen.
     /// - Parameters:
-    ///   - size: 切り抜く前の、元の映像の大きさ
-    ///   - delta: 動かした量。元の映像の端より外へは広がらない
+    ///     - size: The size of the original video, before cropping
+    ///     - delta: The distance moved. The crop never extends beyond the original video
     public static func crop(
         _ crop: Crop, placement: Placement, size: CGSize, handle: ResizeHandle, by delta: CGSize
     ) -> (crop: Crop, placement: Placement) {
         guard placement.scaleX > 0, placement.scaleY > 0 else { return (crop, placement) }
         let old = crop.clamped(to: size)
         var new = old
-        /// 反対側の `opposite` を残して、`minimumPixels` は見えるようにする
+        /// Keeps `minimumPixels` visible, given the crop on the `opposite` side
         func moved(_ side: Int, _ change: Double, opposite: Int, length: Double) -> Int {
             min(max(side + Int(change.rounded()), 0), max(Int(length) - opposite - minimumPixels, 0))
         }
@@ -123,7 +123,7 @@ public enum PlacementEditing {
         return (new, shifted(placement, from: old, to: new))
     }
 
-    /// 切り抜きをやめる。見えていたところの位置と大きさは変わらない。
+    /// Removes the crop. What was visible keeps its position and size.
     public static func uncrop(_ crop: Crop, placement: Placement, size: CGSize) -> Placement {
         shifted(placement, from: crop.clamped(to: size), to: Crop())
     }
@@ -135,23 +135,23 @@ public enum PlacementEditing {
         return placement
     }
 
-    // MARK: ワンタッチ配置
+    // MARK: One-click placement
 
-    /// 縦横比を保って、画面いっぱいに収める。
+    /// Fits the canvas while keeping the aspect ratio.
     public static func fit(_ size: CGSize) -> Placement {
         guard size.width > 0, size.height > 0 else { return Placement() }
         let scale = min(canvas.width / size.width, canvas.height / size.height)
         return centered(size, scaleX: scale, scaleY: scale)
     }
 
-    /// 足したばかりの画像の配置。画面からはみ出す大きさなら、最初から画面に合わせる。
+    /// The placement of a newly added image. Fits the canvas from the start if it would run off.
     public static func initial(forImageAt url: URL) -> Placement {
         guard let size = ImageProvider.loadedSize(of: url),
               size.width > canvas.width || size.height > canvas.height else { return Placement() }
         return fit(size)
     }
 
-    /// 画像を `point` に落としたときの配置。はみ出す大きさなら、落とした場所によらず画面に合わせる。
+    /// The placement of an image dropped at `point`. Fits the canvas, wherever it was dropped, if it is too large.
     public static func initial(forImageAt url: URL, centeredAt point: CGPoint) -> Placement {
         var placement = initial(forImageAt: url)
         guard placement == Placement(), let size = ImageProvider.loadedSize(of: url) else { return placement }
@@ -160,7 +160,7 @@ public enum PlacementEditing {
         return placement
     }
 
-    /// 大きさは変えずに中央へ。
+    /// Moves to the center without resizing.
     public static func center(_ placement: Placement, size: CGSize) -> Placement {
         centered(size, scaleX: placement.scaleX, scaleY: placement.scaleY)
     }
@@ -170,9 +170,9 @@ public enum PlacementEditing {
                   scaleX: scaleX, scaleY: scaleY)
     }
 
-    // MARK: 吸着
+    // MARK: Snapping
 
-    /// いちばん近い線までのずれ。
+    /// The distance to the nearest line.
     private static func offset(from edges: [CGFloat], to lines: [CGFloat], within distance: CGFloat) -> CGFloat? {
         var best: CGFloat?
         for edge in edges {

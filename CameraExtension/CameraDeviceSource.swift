@@ -3,13 +3,13 @@ import Foundation
 import MinamoShared
 import os
 
-/// アプリから受け取ったフレームを、そのまま会議アプリに渡すカメラ。
+/// A camera that passes the frames from the app straight on to meeting apps.
 ///
-/// アプリからのフレームが途切れている間だけ、待機画像を出す。
+/// Shows a standby image only while no frames arrive from the app.
 final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     private(set) var device: CMIOExtensionDevice!
 
-    /// 最後のフレームからこの時間が過ぎたら、待機画像に切り替える
+    /// How long after the last frame to switch to the standby image
     private static let standbyDelay: TimeInterval = 0.5
 
     private let log = Logger(subsystem: CameraIdentity.extensionBundleID, category: "camera")
@@ -17,7 +17,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     private let name: String
     private var input: InputStreamSource!
 
-    // ここから下は queue からだけ触る
+    // Everything below is only touched on `queue`
     private var format = CameraDeviceSource.savedFormat
     private var output: OutputStreamSource!
     private var standby: StandbyFrame?
@@ -40,7 +40,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
             try device.addStream(output.stream)
             try device.addStream(input.stream)
         } catch {
-            fatalError("ストリームを追加できません: \(error.localizedDescription)")
+            fatalError("Could not add the streams: \(error.localizedDescription)")
         }
     }
 
@@ -55,11 +55,11 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     func setDeviceProperties(_ deviceProperties: CMIOExtensionDeviceProperties) throws {}
 
-    // MARK: 形式
+    // MARK: Format
 
     private static let formatKey = "format"
 
-    /// 最後に届いた映像の形式。アプリが動いていない間も、選んだ大きさのまま待機画像を出す
+    /// The format of the last video received. Keeps the standby image at the chosen size even while the app isn't running
     private static var savedFormat: OutputFormat {
         guard let data = UserDefaults.standard.data(forKey: formatKey),
               let format = try? JSONDecoder().decode(OutputFormat.self, from: data), format.isValid else { return .standard }
@@ -68,19 +68,19 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     private func makeOutput() -> OutputStreamSource { OutputStreamSource(name: "\(name) 映像", format: format, camera: self) }
 
-    /// 届いた映像の大きさやコマ数が変わったら、それに合わせる。
+    /// Adapts when the size or frame rate of the incoming video changes.
     private func change(to new: OutputFormat) {
         format = new
         standby = StandbyFrame(name: name, format: new)
         if let timer { schedule(timer) }
         UserDefaults.standard.set(try? JSONEncoder().encode(new), forKey: Self.formatKey)
-        log.info("映像の形式を \(new.width)×\(new.height)・\(new.framesPerSecond)fps に変えました")
+        log.info("Video format changed to \(new.width)×\(new.height) at \(new.framesPerSecond) fps")
         updateOutput()
     }
 
-    /// 会議アプリ側のストリームを、今の形式で作り直す。
+    /// Recreates the stream for meeting apps in the current format.
     ///
-    /// 見ているアプリがある間に作り直すと、そのアプリの映像が止まる。その間は今のストリームのまま新しい形式の映像を流し、見終わるのを待つ。
+    /// Doing this while an app is watching freezes its video. Until everyone stops watching, the existing stream carries the video in the new format.
     private func updateOutput() {
         guard viewers == 0, output.format != format else { return }
         let previous = output!
@@ -88,13 +88,13 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
         do {
             try device.removeStream(previous.stream)
             try device.addStream(output.stream)
-            log.info("会議アプリ側のストリームを作り直しました")
+            log.info("Recreated the stream for meeting apps")
         } catch {
-            log.error("会議アプリ側のストリームを作り直せません: \(error.localizedDescription)")
+            log.error("Could not recreate the stream for meeting apps: \(error.localizedDescription)")
         }
     }
 
-    // MARK: 会議アプリ側
+    // MARK: Meeting app side
 
     func startOutput(_ source: OutputStreamSource) {
         queue.async { [self] in
@@ -111,7 +111,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     func stopOutput(_ source: OutputStreamSource) {
         queue.async { [self] in
-            // 作り直す前のストリームは、もう数えていない
+            // A stream from before the last recreation is no longer counted
             guard source === output else { return }
             viewers = max(viewers - 1, 0)
             guard viewers == 0 else { return }
@@ -136,7 +136,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
         output.stream.send(sample, discontinuity: [], hostTimeInNanoseconds: UInt64(max(time.seconds, 0) * Double(NSEC_PER_SEC)))
     }
 
-    // MARK: Minamo アプリ側
+    // MARK: Minamo side
 
     func setInputClient(_ client: CMIOExtensionClient) {
         queue.async { self.inputClient = client }
@@ -145,16 +145,16 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     func startInput() {
         queue.async { [self] in
             inputGeneration += 1
-            log.info("アプリからの映像を受け取り始めます")
+            log.info("Started receiving video from the app")
             consume(generation: inputGeneration)
         }
     }
 
     func stopInput() {
         queue.async { [self] in
-            // 進行中の読み取りが戻ってきても、続きを読まないようにする
+            // Keep a read in progress from continuing when it comes back
             inputGeneration += 1
-            log.info("アプリからの映像が止まりました")
+            log.info("Video from the app stopped")
         }
     }
 
@@ -165,8 +165,8 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
             self.queue.async {
                 guard generation == self.inputGeneration else { return }
                 guard let sample else {
-                    if let error { self.log.debug("読み取れません: \(error.localizedDescription)") }
-                    // 空のまま回り続けないように、少し待つ
+                    if let error { self.log.debug("Could not read: \(error.localizedDescription)") }
+                    // Wait a little, so that it doesn't spin while there is nothing to read
                     self.queue.asyncAfter(deadline: .now() + 0.01) { self.consume(generation: generation) }
                     return
                 }

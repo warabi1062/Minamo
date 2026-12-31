@@ -1,6 +1,6 @@
 import Foundation
 
-/// ひと続きの操作で起きた変更を、まとめて 1 回で取り消せるようにするための判定。
+/// Decides which changes belong to one continuous action, so that they are undone in one step.
 public struct EditGrouping: Sendable {
     private static let continuationInterval: TimeInterval = 1
 
@@ -11,14 +11,14 @@ public struct EditGrouping: Sendable {
 
     public init() {}
 
-    /// ドラッグの始まり。`end` までの変更を 1 回分にまとめる。
+    /// The start of a drag. Changes until `end` count as one step.
     public mutating func begin() {
         isOpen = true
         isRecorded = false
         target = nil
     }
 
-    /// 始まりと終わりが分からない操作（カラーパネルなど）。同じ対象を続けて変えている間は 1 回分にまとめる。
+    /// For actions with no clear start or end, such as the color panel. Changes to the same target count as one step while they keep coming.
     public mutating func begin(continuing target: UUID, at time: TimeInterval) {
         let continues = target == self.target && time - lastTime < Self.continuationInterval
         isOpen = true
@@ -29,7 +29,7 @@ public struct EditGrouping: Sendable {
 
     public mutating func end() { isOpen = false }
 
-    /// この変更の前の状態を、取り消しの履歴に残すべきか。
+    /// Whether the state before this change should go into the undo history.
     public mutating func shouldRecord() -> Bool {
         guard isOpen else {
             target = nil

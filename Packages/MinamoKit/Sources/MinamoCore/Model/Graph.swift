@@ -1,17 +1,17 @@
 import CoreGraphics
 import Foundation
 
-/// シーンの映像の作り方。ソース → エフェクト → レイヤー合成 → 出力 を、ノードと線で表す。
+/// How the video of a scene is made: source → effect → merge → output, as nodes and links.
 ///
-/// 線はつなぎ先のノードが持つ。線を流れるものの種類は `Signal` で、
-/// エフェクトの線がどちらの出口から出たかも、つなぎ先の種類でわかる。
+/// Links are stored in the node they lead to. `Signal` is the kind of thing that flows through a link.
+/// The kind of input also tells which of an effect's two outputs a link comes from.
 public struct Graph: Codable, Equatable, Sendable {
-    /// ノードを並べるときの、列と列の間隔
+    /// The distance between columns when nodes are laid out
     public static let columnWidth: Double = 280
 
     public private(set) var nodes: [Node]
 
-    /// 「レイヤー合成」と「出力」がつながった、最初の状態
+    /// The initial state, with a merge node connected to the output
     public init() {
         let merge = Node(kind: .merge, x: 0, y: 0)
         var output = Node(kind: .output, x: 280, y: 0)
@@ -43,9 +43,9 @@ public struct Graph: Codable, Equatable, Sendable {
 
     public mutating func add(_ node: Node) { nodes.append(node) }
 
-    // MARK: 線
+    // MARK: Links
 
-    /// `id` の映像を、直接または間接に `target` が使っているか。
+    /// Whether `target` uses the video of `id`, directly or indirectly.
     public func isUsed(_ id: UUID, by target: UUID) -> Bool {
         var visited = Set<UUID>()
         var rest = [target]
@@ -57,7 +57,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return false
     }
 
-    /// `socket` につながっているノード。
+    /// The node connected to `socket`.
     public func source(of socket: InputSocket) -> UUID? {
         guard let node = self[socket.node] else { return nil }
         switch socket.port {
@@ -68,14 +68,14 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// `node` の出口のうち、今つなげるもの。エフェクトは、映像の線の途中か「エフェクト合成」の、どちらか片方だけで使う
+    /// The outputs of `node` that can be connected now. An effect is used either in a video link or in a stack node, never both
     public func availableOutputs(of node: Node) -> [Signal] {
         guard node.isEffect else { return node.outputs }
         if isOnImagePath(node.id) { return [.image] }
         return links.contains { $0.from == node.id } ? [.effect] : node.outputs
     }
 
-    /// 種類の違うものはつなげない。輪になるつなぎ方と、自分自身へのつなぎ方もできない。
+    /// Only the same kinds connect. Loops and links from a node to itself aren't allowed.
     public func canConnect(_ from: UUID, to socket: InputSocket) -> Bool {
         guard let source = self[from], let node = self[socket.node], availableOutputs(of: source).contains(socket.signal) else { return false }
         switch socket.port {
@@ -87,7 +87,7 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// 「レイヤー合成」の映像と「エフェクト合成」のエフェクトは、指定した位置に差し込む。ほかの入口では、前の線と入れ替わる。
+    /// Videos of a merge node and effects of a stack node are inserted at the given position. Other inputs replace their link.
     @discardableResult
     public mutating func connect(_ from: UUID, to socket: InputSocket) -> Bool {
         guard canConnect(from, to: socket) else { return false }
@@ -116,7 +116,7 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// `id` の出口から出ている線を、すべて外す。
+    /// Removes all links from the outputs of `id`.
     public mutating func disconnectAll(from id: UUID) {
         for index in nodes.indices {
             nodes[index].disconnectControls { $0 == id }
@@ -128,13 +128,13 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// ノードを線から外す。前後はつなぎ直し、外したノードどうしの線は残す。
+    /// Takes nodes out of their links. The two sides are reconnected, and links among the removed nodes stay.
     ///
-    /// 「エフェクト合成」を外しても、つないだエフェクトや周期はそのまま。映像の通り道ではないため。
+    /// Effects and cycles connected to a detached stack node stay connected, because no video passes through them.
     public mutating func detach(_ ids: Set<UUID>) {
         let ids = ids.filter { self[$0].map { $0.kind != .output } ?? false }
         let old = self
-        // 外すノードを飛ばして、その手前にある映像を探す
+        // Skip the detached nodes and find the video that comes before them
         func upstream(_ id: UUID) -> [UUID] {
             guard ids.contains(id), let node = old[id] else { return [id] }
             let inputs = node.kind == .merge ? node.inputs : [node.mainInput]
@@ -154,18 +154,18 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// 線の端をつかんで離したときの動き。
+    /// What happens when the end of a link is dragged and released.
     /// - Parameters:
-    ///   - old: つかむ前につながっていたところ。新しく引いた線なら nil
-    ///   - socket: 離したところ。何もないところなら nil で、`old` の線が外れる
-    /// - Returns: つなげないところなら、何も変えずに false
+    ///     - old: Where it was connected. nil for a new link
+    ///     - socket: Where it was released. nil for empty space, which removes the link from `old`
+    /// - Returns: false, with nothing changed, if it can't be connected there
     @discardableResult
     public mutating func moveLink(from: UUID, at old: InputSocket?, to socket: InputSocket?) -> Bool {
         if let old, old == socket { return true }
         var copy = self
         if let old { copy.disconnect(old) }
         if var socket {
-            // 差し込む入口の中で動かすと、外したぶん番号が詰まる
+            // When moving within a list of inputs, the ones after the removed link shift up
             if let old, old.node == socket.node {
                 switch (old.port, socket.port) {
                 case (.image(let from), .image(let to)) where from < to && self[old.node]?.kind == .merge: socket.port = .image(to - 1)
@@ -179,9 +179,9 @@ public struct Graph: Codable, Equatable, Sendable {
         return true
     }
 
-    // MARK: ノードの出し入れ
+    // MARK: Adding and removing nodes
 
-    /// ノードを消す。通り道だったノードは前後をつなぎ直し、映像が途切れないようにする。
+    /// Removes a node. If video passed through it, its two sides are reconnected to keep the video flowing.
     public mutating func remove(_ id: UUID) {
         guard let node = self[id], node.kind != .output else { return }
         for index in nodes.indices {
@@ -198,7 +198,7 @@ public struct Graph: Codable, Equatable, Sendable {
         nodes.removeAll { $0.id == id }
     }
 
-    /// `node` を足し、`previous` の映像を使っていたところすべてが、`node` を通るようにする。
+    /// Adds `node` so that everything that used the video of `previous` goes through it.
     public mutating func insert(_ node: Node, after previous: UUID) {
         guard self[previous]?.hasImageOutput == true else { return add(node) }
         for index in nodes.indices { nodes[index].mapImageInputs { $0 == previous ? node.id : $0 } }
@@ -207,8 +207,8 @@ public struct Graph: Codable, Equatable, Sendable {
         nodes.append(node)
     }
 
-    /// 置いてあるノードを、映像の線の途中に挟む。
-    /// - Returns: 挟めなければ、何も変えずに false
+    /// Inserts an existing node into a video link.
+    /// - Returns: false, with nothing changed, if it can't be inserted
     @discardableResult
     public mutating func insert(existing id: UUID, into link: NodeLink) -> Bool {
         let entry = InputSocket(node: id, index: 0)
@@ -219,13 +219,13 @@ public struct Graph: Codable, Equatable, Sendable {
         return true
     }
 
-    /// 映像の線の途中にあるか、そこに挟めるノードか。「エフェクト合成」だけにつないだエフェクトは含まない
+    /// Whether the node is in a video link, or can be inserted into one. Excludes effects connected only to a stack node
     public func isOnImagePath(_ id: UUID) -> Bool {
         guard let node = self[id], node.hasImageOutput else { return false }
         return !node.isEffect || node.mainInput != nil || links.contains { $0.from == id && $0.to.signal == .image }
     }
 
-    /// ソースと、そのソースだけの映像が通るエフェクトと「エフェクト合成」。`merge` は、その先で「レイヤー合成」に入るところ。
+    /// The source, and the effects and stack nodes that carry only its video. `merge` is where that chain enters a merge node.
     func chain(from item: UUID) -> (nodes: [UUID], merge: InputSocket?) {
         let links = links
         var chain = [item]
@@ -238,19 +238,19 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// 数のノードがつながっている設定は、その数に置き換えた設定値。
-    /// - Parameter cycles: 「周期」ノードの、今の様子。なければ、幅の真ん中の値を使う
+    /// Parameter values, with those that have a number node connected replaced by its number.
+    /// - Parameter cycles: The current state of the cycle nodes. Those missing use the middle of their range
     public func values(of filter: FilterInstance, at effect: Effect, cycles: [UUID: CycleReading] = [:]) -> [String: Double] {
         filter.values.merging(effect.valueInputs.compactMapValues { cycles[$0]?.value ?? self[$0]?.number }) { $1 }
     }
 
-    /// ノードがオンか。スイッチに何かつながっていれば、それに従う。
-    /// - Parameter cycles: 「周期」ノードの、今の様子。なければオフとみなす
+    /// Whether the node is on. Follows whatever is connected to its switch, if anything.
+    /// - Parameter cycles: The current state of the cycle nodes. Those missing count as off
     public func isOn(_ node: Node, cycles: [UUID: CycleReading]) -> Bool {
         node.switchInput.map { cycles[$0]?.isActive ?? false } ?? node.isSwitchedOn
     }
 
-    /// 出力の映像に使われているノード。
+    /// The nodes used for the output video.
     public var usedNodes: Set<UUID> {
         var used = Set<UUID>()
         var rest = output.map { [$0.id] } ?? []
@@ -261,7 +261,7 @@ public struct Graph: Codable, Equatable, Sendable {
         return used
     }
 
-    /// 出力にいちばん近い「レイヤー合成」。なければ出力の直前に作る。
+    /// The merge node closest to the output. Created right before the output if there is none.
     mutating func mainMerge() -> UUID {
         var next = output?.mainInput
         while let id = next, let node = self[id] {
@@ -279,9 +279,9 @@ public struct Graph: Codable, Equatable, Sendable {
         return merge.id
     }
 
-    // MARK: 重なりの順
+    // MARK: Stacking order
 
-    /// 手前から順に並べたソース。出力につながっていないものは最後に来る。
+    /// The sources from front to back. Those not connected to the output come last.
     public var items: [SceneItem] {
         var result: [SceneItem] = []
         var visited = Set<UUID>()
@@ -295,16 +295,16 @@ public struct Graph: Codable, Equatable, Sendable {
         return result
     }
 
-    /// 「レイヤー合成」の映像か、「エフェクト合成」のエフェクトを上下に動かす。映像は上ほど手前に映り、エフェクトは上から順にかかる。
+    /// Moves a video of a merge node, or an effect of a stack node, up or down. Higher videos are drawn in front, and effects apply from the top down.
     public mutating func moveInput(of id: UUID, from: Int, to: Int) {
         update(id) { node in
             if node.isStack { node.effects.move(from, to: to) } else if node.kind == .merge { node.inputs.move(from, to: to) }
         }
     }
 
-    /// ソースの重なりの順を決めている「レイヤー合成」の入力と、その「レイヤー合成」の入力の数。
+    /// The merge input that decides the source's stacking order, and how many inputs that merge node has.
     ///
-    /// 「レイヤー合成」が入れ子なら、いちばん内側のまとまりの中で動かす。順を変えようがなければ nil
+    /// With nested merge nodes, the source moves within the innermost one. nil if there is no order to change
     public func layer(of item: UUID) -> (merge: UUID, index: Int, count: Int)? {
         var id = item
         while let socket = chain(from: id).merge, case .image(let index) = socket.port, let count = self[socket.node]?.inputs.count {
@@ -314,10 +314,10 @@ public struct Graph: Codable, Equatable, Sendable {
         return nil
     }
 
-    // MARK: 修復と複製
+    // MARK: Repairing and copying
 
-    /// 参照切れや輪を取り除く。
-    /// - Parameter validate: ノードの中の参照切れを直す。ノードごと消すなら false を返す
+    /// Removes dangling references and loops.
+    /// - Parameter validate: Repairs dangling references inside a node. Returns false to remove the whole node
     mutating func repair(validate: (inout Node) -> Bool) {
         var seen = Set<UUID>()
         var hasOutput = false
@@ -332,7 +332,7 @@ public struct Graph: Codable, Equatable, Sendable {
         }
         if !hasOutput { nodes.append(Node(kind: .output, x: 280, y: 0)) }
 
-        // 線を 1 本ずつつなぎ直し、つなげないものは捨てる
+        // Reconnect the links one at a time, and drop those that can't be connected
         let old = links
         for index in nodes.indices {
             if nodes[index].kind == .merge { nodes[index].inputs = [] } else { nodes[index].mapImageInputs { _ in nil } }
@@ -340,7 +340,7 @@ public struct Graph: Codable, Equatable, Sendable {
         }
         for link in old {
             var socket = link.to
-            // 前の線を捨てていると、番号がずれている
+            // Dropping an earlier link shifts the numbers
             switch (socket.port, self[socket.node]) {
             case (.image, let node?) where node.kind == .merge: socket.port = .image(node.inputs.count)
             case (.effect, let node?): socket.port = .effect(node.effects.count)
@@ -350,7 +350,7 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// すべての ID を新しくしたコピー。フィルターの設定とソースは、元と共有する。
+    /// A copy with all new IDs. Filter settings and sources are shared with the original.
     func copy() -> Graph {
         let ids = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, UUID()) })
         var copy = self
@@ -371,48 +371,48 @@ public struct Graph: Codable, Equatable, Sendable {
     }
 }
 
-/// 線を流れるもの。同じ種類の出口と入口だけがつながる。
+/// What flows through a link. Only outputs and inputs of the same kind connect.
 public enum Signal: Hashable, Sendable {
     case image
-    /// 「エフェクト合成」でかけるエフェクト
+    /// An effect, to be applied by a stack node
     case effect
-    /// エフェクトの設定を動かす数
+    /// A number that drives an effect parameter
     case number
-    /// ノードのスイッチを切り替える、オンかオフ
+    /// On or off, which flips a node's switch
     case toggle
 }
 
 public struct Node: Codable, Equatable, Identifiable, Sendable {
     public enum Kind: Codable, Equatable, Sendable {
-        /// シーンに置いたソース。`SceneItem.id` はノードの ID と同じ
+        /// A source in the scene. `SceneItem.id` is the same as the node's ID
         case source(SceneItem)
-        /// エフェクト 1 つ。映像の線の途中に挟むか、「エフェクト合成」につなぐ
+        /// A single effect. Goes into a video link, or connects to a stack node
         case effect(Effect)
-        /// 映像に、つないだエフェクトを上から順にかける
+        /// Applies the connected effects to a video, from the top down
         case stack([UUID])
-        /// 上の入力ほど手前に重ねる
+        /// Draws higher inputs in front
         case merge
         case output
-        /// 数を 1 つ出す。エフェクトの設定につなぐ
+        /// Outputs a number. Connects to an effect parameter
         case value(Double)
-        /// 時間に合わせて変わる数を出す。「値」と同じところにつなぐ
+        /// Outputs a number that changes over time. Connects to the same places as a value
         case cycle(CycleSettings)
-        /// 時間に合わせてオンとオフを切り替える。ノードのスイッチにつなぐ。設定のうち、間隔と長さだけを使う
+        /// Switches on and off over time. Connects to a node's switch. Uses only the interval and the length
         case switchCycle(CycleSettings)
     }
 
     public internal(set) var id: UUID
     public internal(set) var kind: Kind
-    /// 自分で付けた名前。nil なら、種類の名前を出す。ソースの名前は `Source` が持つので使わない
+    /// A name given by the user. If nil, the name of its kind is shown. Unused for sources, which are named by `Source`
     public internal(set) var name: String?
-    /// 編集画面での左上の位置
+    /// The position of the top left corner in the editor
     public var x: Double
     public var y: Double
-    /// スイッチがオフ。ソースのスイッチは `SceneItem.isVisible` が持つ
+    /// The switch is off. For sources, `SceneItem.isVisible` is the switch
     var isMuted = false
-    /// スイッチにつないだノード。つないでいる間は `isSwitchedOn` を使わない
+    /// The node connected to the switch. While there is one, `isSwitchedOn` isn't used
     public internal(set) var switchInput: UUID?
-    /// 映像の入力。エフェクトでは、1 本目がかける映像で、2 本目からが `@input` に書いた追加の入力
+    /// Video inputs. For effects, the first is the video to process, and the rest are the extra inputs declared with `@input`
     public internal(set) var inputs: [UUID?] = []
 
     init(id: UUID = UUID(), kind: Kind, x: Double, y: Double) {
@@ -424,7 +424,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
 
     init(item: SceneItem, x: Double, y: Double) { self.init(id: item.id, kind: .source(item), x: x, y: y) }
 
-    /// 映像の通り道になっている入力
+    /// The input whose video passes through this node
     public var mainInput: UUID? { inputs.first ?? nil }
 
     public var item: SceneItem? { if case .source(let item) = kind { item } else { nil } }
@@ -432,7 +432,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         get { if case .effect(let effect) = kind { effect } else { nil } }
         set { if isEffect, let newValue { kind = .effect(newValue) } }
     }
-    /// 「エフェクト合成」につないだエフェクト。上から順にかかる
+    /// The effects connected to a stack node, applied from the top down
     public internal(set) var effects: [UUID] {
         get { if case .stack(let effects) = kind { effects } else { [] } }
         set { if isStack { kind = .stack(newValue) } }
@@ -440,18 +440,18 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     public var isEffect: Bool { effect != nil }
     public var isStack: Bool { if case .stack = kind { true } else { false } }
     public var value: Double? { if case .value(let value) = kind { value } else { nil } }
-    /// 数の周期と、オン・オフの周期の設定
+    /// The settings of a number cycle or an on/off cycle
     public var cycle: CycleSettings? {
         switch kind {
         case .cycle(let settings), .switchCycle(let settings): settings
         default: nil
         }
     }
-    /// 数を出すノードの、時間で変わらない数。数値の周期では、幅の真ん中の値。数を出さないノードなら nil
+    /// The number that a number node outputs regardless of time. For a number cycle, the middle of its range. nil for other nodes
     public var number: Double? { outputs.contains(.number) ? value ?? cycle.map { ($0.valueMinimum + $0.valueMaximum) / 2 } : nil }
     public var isSource: Bool { item != nil }
 
-    /// 出口から出るもの。エフェクトには、かけた後の映像と、「エフェクト合成」でかけるための出口がある。今つなげるのは `Graph.availableOutputs`
+    /// What comes out of the node. Effects have one output for the processed video and one for a stack node. `Graph.availableOutputs` tells which can be connected now
     public var outputs: [Signal] {
         switch kind {
         case .source, .stack, .merge: [.image]
@@ -463,9 +463,9 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     }
     public var hasImageInput: Bool { !isSource && !isControl }
     public var hasImageOutput: Bool { outputs.contains(.image) }
-    /// オン・オフできるか
+    /// Whether it can be switched on and off
     public var hasSwitch: Bool { hasImageOutput }
-    /// 手で切り替えるスイッチ。オフの間、ソースは映らず、エフェクトはかからず、合成のノードは最初の入力をそのまま通す
+    /// The switch operated by hand. While off, sources are hidden, effects aren't applied, and merge and stack nodes pass their first input through
     public var isSwitchedOn: Bool {
         get { item?.isVisible ?? !isMuted }
         set {
@@ -477,19 +477,19 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
             }
         }
     }
-    /// 映像の通り道ではなく、ほかのノードを動かすためのノードか
+    /// Whether the node drives other nodes instead of carrying video
     public var isControl: Bool { !hasImageOutput && kind != .output }
 
-    /// 映像の中身を作るのにつないだノード。スイッチと設定は含まない
+    /// The nodes connected to make the video itself. Excludes the switch and the parameters
     var contentInputs: [UUID] { inputs.compactMap { $0 } + effects }
 
-    /// スイッチと設定につないだノード
+    /// The nodes connected to the switch and the parameters
     var controlInputs: [UUID] { (switchInput.map { [$0] } ?? []) + (effect.map { Array($0.valueInputs.values) } ?? []) }
 
-    /// 映像の入力につないだノードを置き換える。
+    /// Replaces the nodes connected to the video inputs.
     mutating func mapImageInputs(_ transform: (UUID) -> UUID?) { inputs = inputs.map { $0.flatMap(transform) } }
 
-    /// スイッチ・エフェクト・設定の線を外す。
+    /// Removes links to the switch, the effects and the parameters.
     mutating func disconnectControls(where shouldRemove: (UUID) -> Bool) {
         if let id = switchInput, shouldRemove(id) { switchInput = nil }
         effects.removeAll(where: shouldRemove)
@@ -497,7 +497,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-// MARK: 保存した設定の読み込み
+// MARK: Reading saved settings
 
 extension Graph {
     public init(from decoder: any Decoder) throws {
@@ -512,23 +512,23 @@ private extension Array {
 }
 
 private extension [UUID?] {
-    /// 足りないところは空にして、`index` 番目に入れる。
+    /// Sets the input at `index`, filling any gap with empty ones.
     mutating func set(_ id: UUID, at index: Int) {
         while count <= index { append(nil) }
         self[index] = id
     }
 }
 
-/// 線のつなぎ先。
+/// Where a link leads.
 public struct InputSocket: Hashable, Sendable {
     public enum Port: Hashable, Sendable {
-        /// 映像の入力。上から何番目か。エフェクトでは、0 がかける映像で、1 からが `@input` の順
+        /// A video input, counted from the top. For effects, 0 is the video to process, and 1 and up follow the order of `@input`
         case image(Int)
-        /// 「エフェクト合成」のエフェクト。上から何番目か
+        /// An effect of a stack node, counted from the top
         case effect(Int)
-        /// ノードのスイッチ
+        /// The node's switch
         case toggle
-        /// エフェクトの設定。`@param` の名前
+        /// An effect parameter, by `@param` name
         case value(String)
     }
 
@@ -555,7 +555,7 @@ public struct InputSocket: Hashable, Sendable {
         port = .toggle
     }
 
-    /// 受け取るもの
+    /// What it accepts
     public var signal: Signal {
         switch port {
         case .image: .image
@@ -576,11 +576,11 @@ public struct NodeLink: Hashable, Sendable {
     }
 }
 
-/// 重なりの順の動かし方。
+/// A way to change the stacking order.
 public enum LayerMove: CaseIterable, Sendable {
     case front, forward, backward, back
 
-    /// 先頭（0）が最前面
+    /// The first (0) is frontmost
     public func target(from index: Int, count: Int) -> Int {
         switch self {
         case .front: 0

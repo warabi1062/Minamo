@@ -2,30 +2,30 @@ import CoreServices
 import Foundation
 import Metal
 
-/// 同梱フィルターと自作フィルターを読み込み、フォルダの変更に合わせて差し替える。
+/// Loads the built-in and custom filters, and swaps them when the folder changes.
 ///
-/// コンパイルは専用のキューで行い、成功したものだけを差し替えるので、描画は止まらない。
+/// Compiles on its own queue and swaps in only what succeeds, so rendering never stops.
 public final class FilterLibrary: @unchecked Sendable {
     public struct Entry: Identifiable, Equatable, Sendable {
-        /// ファイル名
+        /// The file name
         public var id: String
         public var url: URL
         public var isBuiltIn: Bool
-        /// 最後に成功した版の設定項目。まだ一度も成功していなければ nil
+        /// The parameters of the last version that compiled. nil if none has
         public var definition: FilterDefinition?
-        /// 今のファイルのエラー。直前の版がある間は、その版で動き続ける
+        /// The error in the current file. The last working version, if any, stays in use
         public var error: String?
 
-        /// 画面に出す名前。`@name` がなければファイル名
+        /// The name to show. The file name if there is no `@name`
         public var name: String { definition?.name ?? (id as NSString).deletingPathExtension }
     }
 
     public static let fileExtension = "metal"
 
-    /// 同梱のフィルターの分類。追加の一覧に、この順で出す
+    /// The categories of the built-in filters, in the order of the add menu
     public static let categories = ["基本", "光", "色と質感", "動きと変形", "背景"]
 
-    /// 一覧に出す分類を、出す順に並べる。自作の分類は同梱の後、分類のないもの（nil）は最後
+    /// Sorts the categories for display. Custom categories follow the built-in ones, and uncategorized (nil) comes last
     public static func orderedCategories(_ categories: [String?]) -> [String?] {
         let used = Set(categories)
         let own = used.compactMap { $0 }.filter { !Self.categories.contains($0) }
@@ -71,7 +71,7 @@ public final class FilterLibrary: @unchecked Sendable {
         lock.withLock { loaded[file]?.compiled }
     }
 
-    /// 変更のたびに、専用のキューから呼ばれる。
+    /// `onChange` is called on the library's own queue after every change.
     public func start(onChange: @escaping @Sendable ([Entry]) -> Void) {
         try? FileManager.default.createDirectory(at: userFolder, withIntermediateDirectories: true)
         lock.withLock { changeHandler = onChange }
@@ -79,15 +79,15 @@ public final class FilterLibrary: @unchecked Sendable {
         queue.async { self.reload() }
     }
 
-    /// 読み込みが終わるまで待つ（テスト用）
+    /// Waits until loading finishes (for tests)
     func reloadAndWait() {
         queue.sync { self.reload() }
     }
 
-    // MARK: 読み込み
+    // MARK: Loading
 
     private func reload() {
-        // 同じファイル名なら自作を優先する
+        // A custom filter takes priority over a built-in one with the same file name
         var files: [String: (url: URL, isBuiltIn: Bool)] = [:]
         for url in Self.filterFiles(in: builtInFolder) { files[Self.key(url)] = (url, true) }
         for url in Self.filterFiles(in: userFolder) { files[Self.key(url)] = (url, false) }
@@ -99,7 +99,7 @@ public final class FilterLibrary: @unchecked Sendable {
             changed = true
         }
         for (file, location) in files {
-            // 保存の途中で読めなかったときは、次の通知で読み直す
+            // If the file can't be read because it is being saved, the next notification reads it again
             guard let text = try? String(contentsOf: location.url, encoding: .utf8) else { continue }
             let old = previous[file]
             if let old, old.text == text, old.entry.url == location.url { continue }
@@ -129,7 +129,7 @@ public final class FilterLibrary: @unchecked Sendable {
         }
     }
 
-    /// ファイルシステムは濁点を分解した名前を返すことがあるので、比べる前にそろえる。
+    /// The file system may return names in decomposed form, so normalize them before comparing.
     private static func key(_ url: URL) -> String {
         url.lastPathComponent.precomposedStringWithCanonicalMapping
     }
@@ -141,9 +141,9 @@ public final class FilterLibrary: @unchecked Sendable {
         return (urls ?? []).filter { $0.pathExtension.lowercased() == fileExtension }
     }
 
-    // MARK: 監視
+    // MARK: Watching
 
-    /// 置き換え保存でも追えるように、ファイルではなくフォルダを FSEvents で見る。
+    /// Watches the folder with FSEvents instead of the files, so that saves that replace the file are noticed too.
     private func startWatching() {
         guard stream == nil else { return }
         var context = FSEventStreamContext()
@@ -170,9 +170,9 @@ public final class FilterLibrary: @unchecked Sendable {
         self.stream = nil
     }
 
-    // MARK: 自作の手助け
+    // MARK: Help for filter authors
 
-    /// 見本などを自作フォルダにコピーして、編集できるようにする。
+    /// Copies a filter, such as a built-in one, to the custom filter folder for editing.
     public func copyForEditing(_ entry: Entry) throws -> URL {
         try writeNewFile(
             baseName: (entry.id as NSString).deletingPathExtension + "-copy", title: entry.name + " のコピー",
@@ -183,13 +183,13 @@ public final class FilterLibrary: @unchecked Sendable {
         try writeNewFile(baseName: "new-filter", title: "新しいフィルター", text: Self.template)
     }
 
-    /// ファイルを自作フォルダにコピーして、使えるようにする。使えないファイルなら、理由を投げてコピーしない。
-    /// - Returns: 取り込んだフィルターの `Entry.id`
+    /// Copies a file to the custom filter folder to make it available. If it can't be used, throws the reason without copying.
+    /// - Returns: The `Entry.id` of the imported filter
     public func importFile(_ url: URL) throws -> String {
         func failure(_ reason: String) -> FilterError {
             FilterError(message: "「\(url.lastPathComponent)」を取り込めませんでした。\n\n\(reason)")
         }
-        // まちがえて巨大なファイルを選んでも、固まらないようにする
+        // Don't freeze if a huge file is picked by mistake
         let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
         guard let size, size <= 1_000_000, let text = try? String(contentsOf: url, encoding: .utf8) else {
             throw failure("テキストのファイルとして読めません。")
@@ -200,14 +200,14 @@ public final class FilterLibrary: @unchecked Sendable {
         let definition: FilterDefinition
         do { definition = try compiler.compile(text).definition } catch { throw failure(error.localizedDescription) }
 
-        // 同じ中身がもうあれば、増やさずにそれを使う
+        // If the same contents already exist, use that instead of adding a copy
         if let same = lock.withLock({ loaded.first { $0.value.text == text }?.key }) { return same }
 
-        // ファイル名には英数字だけを使う。元の名前は、画面に出す名前として残す
+        // File names use only ASCII letters and digits. The original name is kept as the display name
         let original = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
         let isPlain = original.wholeMatch(of: /[A-Za-z0-9_-]+/) != nil
         let new = try newFile(baseName: isPlain ? original : "imported-filter").url
-        // 画面の名前がそのままでよければ、中身は変えない
+        // Leave the contents alone if the display name is already right
         let shown = definition.name ?? new.deletingPathExtension().lastPathComponent
         let title = Document.uniqueName(definition.name ?? original, among: entries.map(\.name))
         try (title == shown ? text : FilterDefinition.settingName(title, in: text)).write(to: new, atomically: true, encoding: .utf8)
@@ -224,7 +224,7 @@ public final class FilterLibrary: @unchecked Sendable {
         return url
     }
 
-    /// まだ使っていないファイル名。同じ名前があれば番号を付ける。同梱のフィルターも、知らないうちに置き換えない。
+    /// An unused file name, numbered if the name is taken. Built-in filters are never silently replaced either.
     private func newFile(baseName: String) throws -> (url: URL, number: Int) {
         try FileManager.default.createDirectory(at: userFolder, withIntermediateDirectories: true)
         let builtIn = Set(Self.filterFiles(in: builtInFolder).map { Self.key($0).lowercased() })

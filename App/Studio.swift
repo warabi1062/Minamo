@@ -6,7 +6,7 @@ import Observation
 import ServiceManagement
 import UniformTypeIdentifiers
 
-/// アプリ全体の状態。画面からの操作はすべてここを通り、描画と保存に伝わる。
+/// The state of the whole app. Every action in the UI goes through here on its way to rendering and saving.
 @MainActor
 @Observable
 final class Studio {
@@ -14,29 +14,29 @@ final class Studio {
         didSet { if document != oldValue { documentChanged(from: oldValue) } }
     }
 
-    /// ノード編集で選択中のノード。プレビューの選択も、ここから決まる
+    /// The nodes selected in the node editor. The preview selection is derived from this too
     var selectedNodeIDs: Set<UUID> = [] { didSet { if !selectedNodeIDs.isEmpty { selectedLink = nil } } }
 
-    /// 選択中の線。ノードとは同時に選ばない
+    /// The selected link. Never selected together with nodes
     var selectedLink: NodeLink? { didSet { if selectedLink != nil, !selectedNodeIDs.isEmpty { selectedNodeIDs = [] } } }
 
-    /// 選択中の、シーン上のソース
+    /// The selected source in the scene
     var selectedItemID: UUID? {
         get { selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { document.currentScene.graph[$0]?.item?.id } : nil }
         set { selectedNodeIDs = newValue.map { [$0] } ?? [] }
     }
 
     private(set) var frameInfo = RenderEngine.FrameInfo()
-    /// 「周期」ノードの今の様子。画面に出す細かさに丸めてある
+    /// The current state of the cycle nodes, rounded to the precision shown on screen
     private(set) var cycles: [UUID: CycleReading] = [:]
     private(set) var cameraState = CameraSink.State.disconnected
-    /// カメラの許可がなく、つなげないと思われる状態
+    /// The camera can't be reached, probably because camera access was denied
     private(set) var isCameraDenied = false
-    /// 開き直してもカメラが見えない。macOS が拡張を起動できていないので、Mac の再起動で直す
+    /// The camera is still missing after a relaunch. macOS failed to start the extension, and only restarting the Mac fixes it
     private(set) var needsRestart = false
     private(set) var filterEntries: [FilterLibrary.Entry] = []
     private(set) var syphonServers: [SyphonServer] = []
-    /// 仮想カメラに出す大きさとコマ数。シーンの切り替えで通話の映像が途切れないように、アプリ全体で 1 つにする
+    /// The size and frame rate of the virtual camera. Shared by all scenes, so that switching scenes never interrupts a call
     var outputSize = UserDefaults.standard.string(forKey: outputSizeKey).flatMap(OutputSize.init) ?? .fullHD {
         didSet {
             UserDefaults.standard.set(outputSize.rawValue, forKey: Self.outputSizeKey)
@@ -51,12 +51,12 @@ final class Studio {
     }
     private static let outputSizeKey = "outputSize"
     private static let outputRateKey = "outputRate"
-    /// 画面に出す知らせ
+    /// A message to show on screen
     var notice: String?
 
     let cameraExtension = CameraExtensionManager()
     @ObservationIgnored let engine: RenderEngine
-    /// 追加の一覧に出す、フィルターの見本。初めて一覧を開いたときに用意する
+    /// Filter samples for the add menu. Created the first time the menu opens
     @ObservationIgnored private(set) lazy var sampler = try? engine.makeSampler()
     @ObservationIgnored private let sink = CameraSink()
     @ObservationIgnored private let store = DocumentStore.standard
@@ -85,9 +85,9 @@ final class Studio {
 
     func start() {
         SyphonDirectory.start()
-        // 画面を閉じていても、省電力のために描画を遅らされないようにする
+        // Keep power saving from slowing down rendering while the window is closed
         activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "仮想カメラに映像を送り続けるため")
+            options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Sending video to the virtual camera")
         engine.setDocument(document)
         engine.setFormat(OutputFormat(outputSize, outputRate))
         engine.filters.start { [weak self] entries in
@@ -113,7 +113,7 @@ final class Studio {
         save()
     }
 
-    // MARK: 変更の反映
+    // MARK: Applying changes
 
     private func documentChanged(from old: Document) {
         engine.setDocument(document)
@@ -121,7 +121,7 @@ final class Studio {
         let remaining = selectedNodeIDs.intersection(document.currentScene.graph.nodes.map(\.id))
         if remaining != selectedNodeIDs { selectedNodeIDs = remaining }
         if let link = selectedLink, !document.currentScene.graph.links.contains(link) { selectedLink = nil }
-        // ドラッグ中に何度も書き込まないように、落ち着いてから保存する
+        // Save once things settle down, instead of writing over and over during a drag
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
@@ -130,16 +130,16 @@ final class Studio {
         }
     }
 
-    // MARK: 取り消し
+    // MARK: Undo
 
     @ObservationIgnored let undoManager = UndoManager()
     @ObservationIgnored private var editGrouping = EditGrouping()
 
-    /// ドラッグの始まり。`endDrag` までの変更は、まとめて 1 回で取り消せる。
+    /// The start of a drag. All changes until `endDrag` are undone in one step.
     func beginDrag() { editGrouping.begin() }
     func endDrag() { editGrouping.end() }
 
-    /// カラーパネルで続けて色を変えている間は、まとめて 1 回で取り消せるようにする。
+    /// Makes a run of changes in the color panel undoable in one step.
     func setColor(_ color: ColorSettings, ofSource id: UUID) {
         editGrouping.begin(continuing: id, at: ProcessInfo.processInfo.systemUptime)
         document.updateSource(id) { $0.kind = .color(color) }
@@ -147,7 +147,7 @@ final class Studio {
     }
 
     private func registerUndo(_ old: Document) {
-        // シーンの切り替えは編集ではないので、取り消しの対象にしない
+        // Switching scenes is not an edit, so leave it out of undo
         var sameScene = old
         sameScene.currentSceneID = document.currentSceneID
         guard sameScene != document else { return }
@@ -189,7 +189,7 @@ final class Studio {
         if servers != syphonServers { syphonServers = servers }
     }
 
-    /// 仮想カメラに書き込むにも、カメラの許可がいることがある。つながらないときだけ許可を求める。
+    /// Writing to the virtual camera may need camera access too. Ask only when the connection fails.
     private func requestCameraAccessIfNeeded() {
         guard cameraExtension.state == .installed, cameraState != .connected else {
             disconnectedSince = nil
@@ -211,7 +211,7 @@ final class Studio {
         }
     }
 
-    /// カメラの一覧を読んだ後に入った拡張は、起動したままのアプリからは見えないことがある。まず 1 回だけ開き直す。
+    /// An extension installed after this app read the camera list may stay invisible to it. Relaunches the app, but only once.
     private func recoverCamera() {
         if Self.previousPID > 0 {
             if !needsRestart { needsRestart = true }
@@ -220,10 +220,10 @@ final class Studio {
         }
     }
 
-    /// 起動時の引数で渡す、前の自分のプロセス番号
+    /// Launch argument that carries the process ID of the previous instance
     private static let previousPIDKey = "previousPID"
     static var previousPID: pid_t { pid_t(UserDefaults.standard.integer(forKey: previousPIDKey)) }
-    /// 開き直す前に、画面を閉じて常駐だけしていたか
+    /// Whether the window was closed before the relaunch
     private static let isHiddenKey = "isHidden"
     static var isHidden: Bool { UserDefaults.standard.bool(forKey: isHiddenKey) }
 
@@ -245,40 +245,40 @@ final class Studio {
         }
     }
 
-    // MARK: 選択中のソース
+    // MARK: Selected source
 
     var selectedItem: SceneItem? {
         document.currentScene.items.first { $0.id == selectedItemID }
     }
 
     func size(of sourceID: UUID) -> CGSize {
-        // まだ映像が届いていないソースも、置き場所は決められるようにする
+        // Let a source be placed even before its first frame arrives
         frameInfo.sourceSizes[sourceID] ?? PlacementEditing.canvas
     }
 
-    /// 切り抜いて残る大きさ
+    /// The size left after cropping
     func croppedSize(of item: SceneItem) -> CGSize { item.crop.size(of: size(of: item.sourceID)) }
 
     func frame(of item: SceneItem) -> CGRect { item.placement.frame(for: croppedSize(of: item)) }
 
-    // MARK: ソースの操作
+    // MARK: Source actions
 
-    /// 足すソースの種類
+    /// A kind of source to add
     enum NewSource {
         case syphon, image, color
-        /// ほかのシーンで使っているソース
+        /// A source already used in another scene
         case existing(UUID)
     }
 
-    /// 今のシーンに置いていないソース。
+    /// Sources that are not in the current scene.
     var sourcesInOtherScenes: [Source] {
         let placed = Set(document.currentScene.items.map(\.sourceID))
         return document.sources.filter { !placed.contains($0.id) }
     }
 
     /// - Parameters:
-    ///   - point: ノードを置く場所。nil なら自動で決める
-    ///   - socket: つなぐところ。nil なら最前面に重ねる
+    ///     - point: Where to put the node. Chosen automatically if nil
+    ///     - socket: What to connect to. Placed in front of everything if nil
     @discardableResult
     func addSource(_ new: NewSource, at point: CGPoint? = nil, to socket: InputSocket? = nil) -> UUID? {
         let item: SceneItem
@@ -302,10 +302,10 @@ final class Studio {
         return item.id
     }
 
-    /// Finder から落とした画像を、ソースとして足す。
+    /// Adds images dropped from Finder as sources.
     /// - Parameters:
-    ///   - point: ノードを置く場所。nil なら自動で決める
-    ///   - center: 映像の中で、画像の中央を置く場所。nil なら自動で決める
+    ///     - point: Where to put the nodes. Chosen automatically if nil
+    ///     - center: Where to put the center of the images in the frame. Chosen automatically if nil
     func addImages(_ urls: [URL], at point: CGPoint? = nil, centeredAt center: CGPoint? = nil) {
         beginDrag()
         defer { endDrag() }
@@ -355,29 +355,29 @@ final class Studio {
         }
     }
 
-    /// 今、映っているか
+    /// Whether the source is visible right now
     func isShown(_ item: SceneItem) -> Bool {
         let graph = document.currentScene.graph
         return graph[item.id].map { graph.isOn($0, cycles: cycles) } ?? false
     }
 
-    /// プレビューで位置や大きさを変えられるか。周期で切り替わるソースは、消えている間も変えられる
+    /// Whether the source can be moved and resized in the preview. Sources switched by a cycle can be, even while hidden
     func isPlaceable(_ item: SceneItem) -> Bool {
         item.isVisible || document.currentScene.graph[item.id]?.switchInput != nil
     }
 
     func toggleLock(_ id: UUID) { document.updateItem(id) { $0.isLocked.toggle() } }
 
-    // MARK: ノードの操作
+    // MARK: Node actions
 
-    /// 足すノードの種類
+    /// A kind of node to add
     enum NewNode {
         case filter(file: String)
         case stack
         case merge
     }
 
-    /// 選択中のノードのすぐ後に挟む。選んでいなければ、最終出力の直前に挟む。フィルターは、隣の「エフェクト合成」に加える。
+    /// Inserts right after the selected node, or right before the final output if nothing is selected. Filters join a neighboring stack node.
     func insertNode(_ new: NewNode) {
         let graph = document.currentScene.graph
         let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { graph[$0] } : nil
@@ -394,7 +394,7 @@ final class Studio {
         }
     }
 
-    /// `previous` の映像に、エフェクトを 1 つかける。
+    /// Applies one effect to the video coming out of `previous`.
     func applyFilter(_ file: String, after previous: UUID) {
         beginDrag()
         defer { endDrag() }
@@ -403,7 +403,7 @@ final class Studio {
         selectedNodeIDs = [new.effect]
     }
 
-    /// エフェクトを、「エフェクト合成」の左の列の、空いているところに置く。
+    /// Puts an effect in a free spot in the column to the left of its stack node.
     private func tuck(_ effect: UUID, beside stack: UUID) {
         let layouts = nodeLayouts
         guard let size = layouts.first(where: { $0.node.id == effect })?.frame.size,
@@ -419,27 +419,27 @@ final class Studio {
         }
     }
 
-    /// 「値」ノードを足す。つなぐ設定があれば、今の値を引き継いで見た目を変えない。
+    /// Adds a value node. When connected to a parameter, it takes over the current value so that nothing changes on screen.
     func addValue(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
         let filter = socket.flatMap { document.currentScene.graph[$0.node]?.effect }.flatMap { document.filter($0.filterID) }
         let value = socket.flatMap { parameter(at: $0) }?.value(in: filter?.values ?? [:])
         selectedNodeIDs = [document.addValue(value ?? 0.5, at: point, to: socket).id]
     }
 
-    /// 「数値の周期」ノードを足す。つなぐ設定があれば、その範囲に合わせる。
+    /// Adds a number cycle node. When connected to a parameter, it takes on that parameter's range.
     func addCycle(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
         selectedNodeIDs = [document.addCycle(CycleSettings(for: socket.flatMap { parameter(at: $0) }), at: point, to: socket).id]
     }
 
-    /// 「オン・オフの周期」ノードを足す。
+    /// Adds an on/off cycle node.
     func addSwitchCycle(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
         selectedNodeIDs = [document.addSwitchCycle(at: point, to: socket).id]
     }
 
-    /// 次を待たずに、今すぐ値を選び直すか、オンにする。
+    /// Picks a new value, or switches on, right now instead of waiting for the next turn.
     func fireCycle(_ id: UUID) { engine.fireCycle(id) }
 
-    /// 線につながずに置く。フィルターは、エフェクトのノードだけを置く。
+    /// Adds a node without connecting it. For a filter, adds only the effect node.
     @discardableResult
     func addNode(_ new: NewNode, at point: CGPoint) -> UUID {
         let node = switch new {
@@ -456,7 +456,7 @@ final class Studio {
         if !copies.isEmpty { selectedNodeIDs = copies }
     }
 
-    // MARK: コピーと貼り付け
+    // MARK: Copy and paste
 
     var canPasteNodes: Bool { NSPasteboard.general.availableType(from: [.minamoNodes]) != nil }
 
@@ -466,7 +466,7 @@ final class Studio {
         NSPasteboard.general.setData(data, forType: .minamoNodes)
     }
 
-    /// - Parameter center: 貼ったノード全体の中央を置く場所
+    /// - Parameter center: Where to put the center of the pasted nodes
     func pasteNodes(centeredAt center: CGPoint) {
         guard let data = NSPasteboard.general.data(forType: .minamoNodes),
               let clip = try? JSONDecoder().decode(NodeClip.self, from: data) else { return }
@@ -477,7 +477,7 @@ final class Studio {
         if !pasted.isEmpty { selectedNodeIDs = pasted }
     }
 
-    /// 選択中の線かノードを消す。
+    /// Removes the selected link or nodes.
     func removeSelection() {
         if let link = selectedLink {
             document.updateGraph { $0.disconnect(link.to) }
@@ -486,21 +486,21 @@ final class Studio {
         }
     }
 
-    /// 周期をつないだスイッチは変えない。
+    /// Leaves switches driven by a cycle alone.
     func toggleSwitches(_ ids: Set<UUID>) {
         document.updateGraph { graph in
             for id in ids { graph.update(id) { if $0.hasSwitch, $0.switchInput == nil { $0.isSwitchedOn.toggle() } } }
         }
     }
 
-    /// エフェクトの設定項目を開け閉めする。1 つでも開いていれば、すべて閉じる。
+    /// Folds or unfolds effect parameters. If any is unfolded, folds them all.
     func toggleFolding(_ ids: Set<UUID>) {
         let graph = document.currentScene.graph
         let isExpanded = !ids.contains { graph[$0]?.effect?.isExpanded == true }
         document.updateGraph { graph in for id in ids { graph.updateEffect(id) { $0.isExpanded = isExpanded } } }
     }
 
-    /// 整列した回数。変わったら、ノード編集が全体を表示する
+    /// How many times the nodes were arranged. The node editor zooms to fit when this changes
     private(set) var arrangeCount = 0
 
     func arrangeNodes() {
@@ -508,7 +508,7 @@ final class Studio {
         arrangeCount += 1
     }
 
-    // MARK: シーンの操作
+    // MARK: Scene actions
 
     func selectScene(_ id: UUID) {
         guard id != document.currentSceneID, document.scenes.contains(where: { $0.id == id }) else { return }
@@ -516,11 +516,11 @@ final class Studio {
         document.currentSceneID = id
     }
 
-    // MARK: フィルター
+    // MARK: Filters
 
     func filterEntry(_ file: String) -> FilterLibrary.Entry? { filterEntries.first { $0.id == file } }
 
-    /// 画面に出す名前。同じフィルターの設定がいくつもあるときは、番号で見分ける。
+    /// The name to show. Numbered when several instances of the same filter exist.
     func filterTitle(_ id: UUID) -> String {
         guard let file = document.filter(id)?.file else { return "" }
         let name = filterEntry(file)?.name ?? (file as NSString).deletingPathExtension
@@ -540,7 +540,7 @@ final class Studio {
         perform { NSWorkspace.shared.open(try engine.filters.copyForEditing(entry)) }
     }
 
-    /// フィルターのファイルを選んで取り込み、最後の 1 つを `insertNode` と同じところに挟む。
+    /// Imports filter files picked by the user, and inserts the last one where `insertNode` would.
     func chooseFilterFiles() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: FilterLibrary.fileExtension)].compactMap { $0 }
@@ -550,7 +550,7 @@ final class Studio {
         insertNode(.filter(file: file))
     }
 
-    /// Finder から落としたフィルターを取り込み、ノードを置く。線にはつながない。
+    /// Imports filters dropped from Finder and adds nodes for them, without connecting them.
     func addFilterFiles(_ urls: [URL], at point: CGPoint) {
         beginDrag()
         defer { endDrag() }
@@ -559,13 +559,13 @@ final class Studio {
         }
     }
 
-    /// 使えないファイルがあれば、理由をまとめて知らせる。
+    /// Reports the reasons together if any of the files can't be used.
     private func importFilters(_ urls: [URL]) -> [String] {
         var files: [String] = [], failures: [String] = []
         for url in urls {
             do { files.append(try engine.filters.importFile(url)) } catch { failures.append(error.localizedDescription) }
         }
-        // 足したノードに、一瞬「見つかりません」と出ないようにする
+        // Keep the new node from flashing "not found" for a moment
         filterEntries = engine.filters.entries
         if !failures.isEmpty { notice = failures.joined(separator: "\n\n") }
         return files
@@ -575,7 +575,7 @@ final class Studio {
 
     func openFilterFolder() { NSWorkspace.shared.open(engine.filters.userFolder) }
 
-    // MARK: 自動起動
+    // MARK: Launch at login
 
     var launchesAtLogin: Bool {
         get { SMAppService.mainApp.status == .enabled }
@@ -592,13 +592,13 @@ extension NSPasteboard.PasteboardType {
 }
 
 extension NSDraggingInfo {
-    /// Finder から落とされたフィルターのファイル
+    /// Filter files dropped from Finder
     @MainActor var filterURLs: [URL] {
         let urls = draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         return urls.filter { $0.pathExtension.lowercased() == FilterLibrary.fileExtension }
     }
 
-    /// Finder から落とされた画像ファイル
+    /// Image files dropped from Finder
     @MainActor var imageURLs: [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [
             .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier],

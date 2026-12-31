@@ -2,13 +2,13 @@
 // @about "ぼけた丸い光が漂う。雪や花びらのようにもできる"
 // @category "背景"
 //
-// 切り抜かれた絵にかけると、絵の後ろに広がる。「元の絵も重ねる」をオフにすると、模様だけが出る。
+// Applied to a cutout, it spreads behind the image. Turn off overlaying the original to get only the pattern.
 //
-// ■ 雪・花びら
-//   雪: 「上下の動き」を 0.5、「ぼけ」を 0.8、大きさを小さめに、色を白にする。
-//   桜: 「上下の動き」を 0.4、「細長さ」を 0.6、「ぼけ」を 0.2、色を薄い桃色にする。
-// ■ しくみ
-//   画面をマス目に分け、1 マスに 1 粒ずつ置く。大きさと速さの違う 3 枚を重ねると、奥行きが出る。
+// Snow and petals:
+//   Snow: set `fall` to 0.5, `soft` to 0.8, a smaller size, and white.
+//   Cherry blossoms: set `fall` to 0.4, `slim` to 0.6, `soft` to 0.2, and pale pink.
+// How it works:
+//   Divides the canvas into cells with one particle each. Three layers of different sizes and speeds give it depth.
 
 // @behind
 // @param opacity "濃さ"       0.0  1.0 0.8
@@ -23,7 +23,7 @@
 // @sample opacity 1.0
 // @sample amount  0.9
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -43,7 +43,7 @@ float4 filter(float2 uv, Input in) {
         p.y -= in.time * fall * (3.0 - n * 0.6);
         p.x += sin(in.time * 0.4 + n * 2.0) * 0.3;
         float2 cell = floor(p);
-        // 粒はとなりのマスへはみ出すので、まわりも調べる
+        // Particles stick out into neighboring cells, so check those too
         for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -1; dx <= 1; dx++) {
                 float2 at = cell + float2(float(dx), float(dy));

@@ -2,12 +2,12 @@
 // @about "水面のように、絵をゆらゆらとゆがめる"
 // @category "動きと変形"
 //
-// 水面のように、絵をゆらゆらとゆがめる。
+// Distorts the image gently, like the surface of water.
 //
-// ■ 絵をゆがめる
-//   色を変えるのではなく、「どこの色を読むか」をずらすと、絵の形が変わる。
-// ■ 端の処理
-//   絵の外を読むと透明になるので、端で折り返して、鏡のように内側を読む。
+// Distorting an image:
+//   Shifting where colors are read from, instead of changing the colors, changes the shape of the image.
+// Handling the edges:
+//   Reading outside the image gives transparent, so fold back at the edges and read the inside like a mirror.
 
 // @param strength "強さ"     0.0 1.0   0.5
 // @param width    "ゆれ幅"   0.0 100.0 30.0

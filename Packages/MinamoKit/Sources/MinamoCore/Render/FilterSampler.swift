@@ -3,24 +3,24 @@ import Foundation
 import Metal
 import MinamoShared
 
-/// フィルターの効果がわかる、動く見本を描く。
+/// Draws a moving sample that shows what a filter does.
 ///
-/// 決まった絵に本物のフィルターをかけるので、自作のフィルターにもそのまま使える。
+/// Applies the real filter to a fixed scene, so it works for custom filters as well.
 public final class FilterSampler: @unchecked Sendable {
     public static let width = 640
     public static let height = 360
 
     public struct Frame: @unchecked Sendable {
-        /// かける前
+        /// Before the filter
         public let original: CVPixelBuffer
-        /// かけた後
+        /// After the filter
         public let filtered: CVPixelBuffer
     }
 
     private let filters: FilterLibrary
     private let commandQueue: MTLCommandQueue
     private let frames: FramePool
-    /// 前の絵を使うフィルターの跡が消えないように、かける前と後で分ける
+    /// Separate for before and after, so that filters using the previous image keep their trails
     private let originalCompositor: Compositor
     private let filteredCompositor: Compositor
     private let scene: SampleScene
@@ -29,7 +29,7 @@ public final class FilterSampler: @unchecked Sendable {
 
     private let lock = NSLock()
     private var latest: Frame?
-    /// 今の見本を描き始めた回。古い見本の絵を、新しい見本として出さないようにする
+    /// Counts the samples shown, so that an old sample never passes for the new one
     private var generation = 0
 
     init(device: MTLDevice, filters: FilterLibrary) throws {
@@ -44,10 +44,10 @@ public final class FilterSampler: @unchecked Sendable {
         filteredCompositor = try Compositor(device: device, filters: filters)
     }
 
-    /// 最後に描いた 1 枚。描き始めるまでは nil
+    /// The last image drawn. nil until drawing starts
     public var latestFrame: Frame? { lock.withLock { latest } }
 
-    /// `file` のフィルターの見本を描き続ける。nil なら止める。
+    /// Keeps drawing a sample of the filter `file`. Stops if nil.
     public func show(_ file: String?) {
         let generation = lock.withLock { () -> Int in
             latest = nil
@@ -72,7 +72,7 @@ public final class FilterSampler: @unchecked Sendable {
         }
     }
 
-    /// 絵やフィルターをまだ読み込めていなければ nil
+    /// nil while the images or the filter haven't loaded yet
     func draw(_ file: String, time: Double) -> Frame? {
         guard let definition = filters.compiled(file)?.definition,
               let original = frames.next(), let filtered = frames.next(), let commands = commandQueue.makeCommandBuffer() else { return nil }
@@ -89,16 +89,16 @@ public final class FilterSampler: @unchecked Sendable {
     }
 }
 
-/// 見本に映す、背景の前で左右に動くキャラクター。
+/// The sample scene: a character moving left and right in front of a background.
 private struct SampleScene {
     private let background: Source
     private let character: Source
-    /// 入力が 2 本以上あるフィルターの、2 本目以降につなぐ丸
+    /// A circle for the second and later inputs of filters that have them
     private let shape: Source
     private let backgroundItem: SceneItem
     private let characterItem: SceneItem
     private let shapeItem: SceneItem
-    /// 前の絵を使うフィルターのために、毎回同じ ID にする
+    /// Always the same ID, for filters that use the previous image
     private let stackID = UUID()
     private let effectID = UUID()
 
@@ -115,7 +115,7 @@ private struct SampleScene {
         shapeItem = SceneItem(sourceID: shape.id)
     }
 
-    /// - Parameter isLifted: 下にも描くフィルターのために、キャラクターを小さくして持ち上げる
+    /// - Parameter isLifted: Makes the character smaller and lifts it, for filters that draw below it
     func document(at time: Double, isLifted: Bool = false, filter: (file: String, definition: FilterDefinition)? = nil) -> Document {
         let sway = sin(time * 2 * .pi / 4)
         var item = characterItem
@@ -141,7 +141,7 @@ private struct SampleScene {
             graph.add(Node(id: effectID, kind: .effect(Effect(filterID: instance.id)), x: 0, y: 0))
             graph.add(Node(id: stackID, kind: .stack([effectID]), x: 0, y: 0))
             if filter.definition.drawsBehind, filter.definition.padding == .pixels(0) {
-                // 後ろ全体に描くフィルターは、背景を入れる前の、画面いっぱいの絵にかける
+                // Filters that draw across the whole background apply to the full canvas, before the background is added
                 let front = Node(kind: .merge, x: 0, y: 0)
                 graph.add(front)
                 graph.disconnect(InputSocket(node: merge, index: 0))
@@ -150,7 +150,7 @@ private struct SampleScene {
                 graph.connect(stackID, to: InputSocket(node: merge, index: 0))
                 return
             }
-            // 外側にも描くフィルターは、切り抜かれた絵にかけないと効果が見えない
+            // Filters that draw outside the shape show no effect unless the image has a cutout
             if filter.definition.paddingPixels(values: instance.values) > 0 {
                 graph.connect(item.id, to: InputSocket(node: stackID, index: 0))
                 graph.disconnect(InputSocket(node: merge, index: 0))

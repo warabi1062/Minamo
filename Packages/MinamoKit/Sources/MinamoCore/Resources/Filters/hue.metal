@@ -2,10 +2,10 @@
 // @about "色合いを変える。回し続けることもできる"
 // @category "色と質感"
 //
-// 色合いを回す。赤 → 緑 → 青 → 赤 の順に変わり、明るさはほぼそのまま。
+// Rotates the hue from red → green → blue → red, while mostly keeping the brightness.
 //
-// ■ 色を回す
-//   赤・緑・青を 3 つの軸と考え、灰色の線（3 つが同じ値）のまわりに回すと、色合いだけが変わる。
+// Rotating colors:
+//   With red, green and blue as three axes, rotating around the gray line (where all three are equal) changes only the hue.
 
 // @param strength "強さ"           0.0    1.0   1.0
 // @param angle    "回す角度"       -180.0 180.0 90.0

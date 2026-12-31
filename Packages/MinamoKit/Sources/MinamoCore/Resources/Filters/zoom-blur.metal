@@ -2,15 +2,15 @@
 // @about "中心から放射状に流れて、迫ってくるように見せる"
 // @category "動きと変形"
 //
-// ■ しくみ
-//   中心へ向かう道の上の色を平均する。中心から遠いほど道が長いので、外側ほど大きく流れる。
+// How it works:
+//   Averages the colors along the path to the center. The path is longer farther out, so the outside streaks more.
 
 // @param strength "強さ"       0.0 1.0 0.4
 // @param x        "中心 横"    0.0 1.0 0.5
 // @param y        "中心 縦"    0.0 1.0 0.5
 // @param colors   "色ずれ"     0.0 1.0 0.3
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -22,13 +22,13 @@ float random(float a, float b) {
     return float(v.x >> 8u) / 16777216.0;
 }
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む。絵の端の外は、端の色を使う
+// Premultiply so that colors of transparent areas don't bleed in. Outside the image, use the color at its edge
 float4 read(float2 uv, Input in) {
     float4 c = in.source(clamp(uv, 0.5 / in.size, 1.0 - 0.5 / in.size));
     return float4(c.rgb * c.a, c.a);
 }
 
-// 掛けた不透明度を、割って戻す
+// Undo the premultiplication
 float4 straight(float4 c) {
     return c.a > 0.0 ? float4(c.rgb / c.a, c.a) : float4(0.0);
 }
@@ -44,7 +44,7 @@ float4 filter(float2 uv, Input in) {
     float4 total = float4(0.0);
     for (int i = 0; i < samples; i++) {
         float t = (float(i) + start) / float(samples);
-        // 赤は手前、青は奥を重くすると、流れに虹がかかる
+        // Weighting red nearer and blue farther adds a rainbow tint to the streaks
         float3 tint = mix(float3(1.0), float3(2.0 * (1.0 - t), 1.0, 2.0 * t), colors);
         float4 weight = float4(tint, 1.0) * (1.0 - t * 0.6);
         sum += read(uv + path * t, in) * weight;

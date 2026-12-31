@@ -2,10 +2,10 @@
 // @about "色がゆっくり混ざり合う模様を、絵の後ろに広げる"
 // @category "背景"
 //
-// 切り抜かれた絵にかけると、絵の後ろに広がる。「元の絵も重ねる」をオフにすると、模様だけが出る。
+// Applied to a cutout, it spreads behind the image. Turn off overlaying the original to get only the pattern.
 //
-// ■ しくみ
-//   向きの違う波を足し合わせ、その値でまた波をゆがめる。最後に、値を虹の色に置き換える。
+// How it works:
+//   Adds waves in different directions, and distorts more waves with the result. The final value is mapped to rainbow colors.
 
 // @behind
 // @param opacity "濃さ"         0.0 1.0 1.0
@@ -15,7 +15,7 @@
 // @param colors  "色の幅"       0.0 1.0 0.25
 // @param light   "明るさ"       0.0 1.0 0.7
 
-// 0〜1 を渡すと、虹の色を順に返す
+// Returns the colors of the rainbow in order for 0 to 1
 float3 rainbow(float t) {
     return 0.5 + 0.5 * cos(2.0 * M_PI_F * (t + float3(0.0, 0.67, 0.33)));
 }
@@ -29,7 +29,7 @@ float4 filter(float2 uv, Input in) {
     }
     float value = 0.5 + 0.25 * sin(p.x + t) + 0.25 * sin(p.y * 1.3 - t * 0.8);
     float3 color = rainbow(hue + (value - 0.5) * colors * 1.6);
-    // 谷を暗く、山を明るくして、奥行きを出す
+    // Darken the valleys and brighten the peaks to add depth
     color = mix(color * 0.4, mix(color, float3(1.0), 0.25), smoothstep(0.05, 0.95, value)) * (0.3 + light);
     return float4(saturate(color), opacity);
 }

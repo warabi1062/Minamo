@@ -1,12 +1,12 @@
 import CoreGraphics
 
-/// 編集画面での、プレビューとノードの並べ方。
+/// How the preview and the nodes are laid out in the editor window.
 public enum PaneArrangement: String, CaseIterable, Sendable {
     case previewTop, previewBottom, previewLeft, previewRight, previewOnly, nodesOnly
 
     public enum Axis: String, CaseIterable, Sendable { case horizontal, vertical }
 
-    /// 並べる向き。片方だけを出すときは nil
+    /// The direction they are laid out in. nil when only one is shown
     public var axis: Axis? {
         switch self {
         case .previewTop, .previewBottom: .vertical
@@ -17,22 +17,22 @@ public enum PaneArrangement: String, CaseIterable, Sendable {
 
     private var isPreviewFirst: Bool { self == .previewTop || self == .previewLeft }
 
-    /// それぞれを置く場所。出さないものは nil
+    /// Where each one goes. nil if it is hidden
     public struct Panes: Equatable, Sendable {
         public var preview: CGRect?
         public var nodes: CGRect?
-        /// 境界の線
+        /// The divider line
         public var divider: CGRect?
     }
 
     public static let dividerWidth: CGFloat = 1
 
-    /// これより小さくすると、操作しにくくなる大きさ
+    /// Anything smaller than this gets hard to use
     private static func minimum(_ axis: Axis) -> (preview: CGFloat, nodes: CGFloat) {
         axis == .vertical ? (200, 200) : (320, 400)
     }
 
-    /// - Parameter fraction: プレビューが占める割合。どちらも小さくなりすぎないように収める
+    /// - Parameter fraction: The preview's share. Clamped so that neither side gets too small
     public func panes(in size: CGSize, fraction: Double) -> Panes {
         let bounds = CGRect(origin: .zero, size: size)
         guard let axis else {
@@ -49,7 +49,7 @@ public enum PaneArrangement: String, CaseIterable, Sendable {
         return Panes(preview: isPreviewFirst ? head : tail, nodes: isPreviewFirst ? tail : head, divider: pane(first, Self.dividerWidth))
     }
 
-    /// 境界を `offset` だけ右下へ動かしたときの、プレビューの割合。
+    /// The preview's share after moving the divider by `offset` toward the bottom right.
     public func fraction(dragging fraction: Double, by offset: CGSize, in size: CGSize) -> Double {
         guard let axis else { return fraction }
         let length = Self.available(size, axis)
@@ -64,7 +64,7 @@ public enum PaneArrangement: String, CaseIterable, Sendable {
 
     private static func clamp(_ fraction: Double, _ length: CGFloat, _ axis: Axis) -> Double {
         let minimum = minimum(axis)
-        // 両方の最小の大きさが入らないほど狭いときは、その比で分ける
+        // When there isn't room for both minimum sizes, split in proportion to them
         guard length > minimum.preview + minimum.nodes else { return minimum.preview / (minimum.preview + minimum.nodes) }
         return min(max(fraction, minimum.preview / length), 1 - minimum.nodes / length)
     }

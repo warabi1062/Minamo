@@ -3,9 +3,9 @@ import Foundation
 import Metal
 import MinamoShared
 
-/// 今のシーンを 1 枚に合成する。描画キューからだけ使う。
+/// Composites the current scene into one image. Used only on the rendering queue.
 ///
-/// シーンの `Graph` を出力からさかのぼって描く。どのノードも 1 フレームに 1 回だけ描き、結果を使い回す。
+/// Walks the scene's `Graph` back from the output. Each node is drawn once per frame, and its result is reused.
 final class Compositor {
     static let workingFormat = MTLPixelFormat.rgba16Float
 
@@ -27,7 +27,7 @@ final class Compositor {
     private var pool: [MTLTexture] = []
     private var usedThisFrame: [MTLTexture] = []
 
-    /// `@previous` を書いたフィルターが、前のフレームで出した絵
+    /// What a filter with `@previous` output in the last frame
     private struct History {
         var texture: MTLTexture
         var padding: Int
@@ -35,14 +35,14 @@ final class Compositor {
         var filter: CompiledFilter
     }
 
-    /// 同じエフェクトをいくつもの映像にかけても、絵が混ざらないようにする
+    /// Keeps images apart when the same effect applies to several videos
     private struct HistoryKey: Hashable {
-        /// 映像が通る「エフェクト合成」か、エフェクトのノード
+        /// The stack node the video passes through, or the effect node
         var owner: UUID
         var index: Int
     }
 
-    /// 直前のフレームのぶんだけを持つ。シーンを切り替えたり、しばらく描かなかったりしたら、透明から始まる
+    /// Holds only the last frame. Starts from transparent after switching scenes or a pause in rendering
     private var histories: [HistoryKey: History] = [:]
     private var nextHistories: [HistoryKey: History] = [:]
 
@@ -71,19 +71,19 @@ final class Compositor {
         outputPipeline = try pipeline("minamo_vertex", "minamo_output", outputFormat)
     }
 
-    /// ソースの状態。画面の選択枠や一覧の表示に使う。
+    /// The state of the sources, for the selection frame and lists in the UI.
     struct SourceInfo: Equatable {
         var size: CGSize?
         var status: SourceStatus
     }
 
-    /// `canvas` の大きさで重ね終えてから、`output` の大きさに合わせる。出力を小さくしても、配置やフィルターの見た目は変わらない。
+    /// Composites at the size of `canvas`, then scales to `output`. A smaller output doesn't change placements or how filters look.
     func render(
         _ document: Document, cycles: [UUID: CycleReading] = [:], time: Double, canvas: CGSize,
         into output: MTLTexture, commands: MTLCommandBuffer
     ) -> [UUID: SourceInfo] {
         defer {
-            // 次のフレームで読む絵に、上書きしないようにする
+            // Don't overwrite images that the next frame reads
             pool = usedThisFrame.filter { texture in !nextHistories.values.contains { $0.texture === texture } }
                 + histories.values.map(\.texture)
             usedThisFrame = []
@@ -112,7 +112,7 @@ final class Compositor {
         return infos
     }
 
-    // MARK: ソース
+    // MARK: Sources
 
     private func syncProviders(_ sources: [Source]) {
         let ids = Set(sources.map(\.id))
@@ -152,18 +152,18 @@ final class Compositor {
         return target
     }
 
-    // MARK: ノード
+    // MARK: Nodes
 
-    /// ノードから出てくる 1 枚。ソースから来たものは、元の画素のまま、置く場所といっしょに持ち回る。
+    /// The image coming out of a node. Images from sources keep their original pixels and carry their placement along.
     private struct Layer {
         var texture: MTLTexture
-        /// フィルターが広げた余白のぶん、元の左上からずれた量
+        /// How far a margin added by filters moved it from the original top left corner
         var origin = CGPoint.zero
         var placement = Placement()
-        /// 重ね終わった、`canvas` と同じ大きさの絵
+        /// A composited image of the same size as `canvas`
         var isCanvas = false
 
-        /// 出力の上で占める場所
+        /// The area it covers in the output
         var frame: CGRect {
             CGRect(
                 x: placement.x + origin.x * placement.scaleX,
@@ -173,7 +173,7 @@ final class Compositor {
         }
     }
 
-    /// 1 フレームを描く間だけ使うもの
+    /// Things needed only while drawing one frame
     private struct Frame {
         let graph: Graph
         let sources: [UUID: MTLTexture]
@@ -182,13 +182,13 @@ final class Compositor {
         let size: (width: Int, height: Int)
         let time: Double
         let commands: MTLCommandBuffer
-        /// 描き終えたノード。映像がなければ nil が入る
+        /// Nodes that are done. nil if they have no video
         var finished: [UUID: Layer?] = [:]
     }
 
     private func draw(_ id: UUID, in frame: inout Frame) -> Layer? {
         if let layer = frame.finished[id] { return layer }
-        // つなぎ方が輪になっていても、止まらずに抜けるようにする
+        // Makes sure this ends even if the links form a loop
         frame.finished[id] = .some(nil)
         guard let node = frame.graph[id] else { return nil }
         let layer: Layer?
@@ -222,7 +222,7 @@ final class Compositor {
         return layer
     }
 
-    /// 後ろのフィルターが、切り抜いた形にかかるように、ソースから出すときに切り抜く。
+    /// Crops video as it leaves the source, so that the filters after it apply to the cropped shape.
     private func cropped(_ texture: MTLTexture, by crop: Crop, commands: MTLCommandBuffer) -> MTLTexture? {
         guard crop != Crop() else { return texture }
         let size = CGSize(width: texture.width, height: texture.height)
@@ -237,7 +237,7 @@ final class Compositor {
         return target
     }
 
-    /// 先頭が手前になるように、透明な 1 枚に重ねる。
+    /// Draws onto one transparent image, with the first layer in front.
     private func merge(_ layers: [Layer], in frame: Frame) -> Layer? {
         guard let canvas = makeTexture(width: frame.size.width, height: frame.size.height) else { return nil }
         let quads = layers.reversed().compactMap { layer -> (MTLTexture, CGRect)? in
@@ -249,7 +249,7 @@ final class Compositor {
 
     private func quad(_ layer: Layer, rect: CGRect, commands: MTLCommandBuffer) -> (MTLTexture, CGRect)? {
         guard rect.width > 0, rect.height > 0 else { return nil }
-        // 大きく縮めるときは、ちらつかないように縮小版を作ってから描く
+        // When shrinking a lot, generate mipmaps first to avoid flicker
         let scale = min(rect.width / Double(layer.texture.width), rect.height / Double(layer.texture.height))
         return (scale < 0.7 ? mipmapped(layer.texture, commands: commands) : layer.texture, rect)
     }
@@ -259,14 +259,14 @@ final class Compositor {
         var height: Float
         var padding: Float
         var time: Float
-        /// 前の絵の余白。前の絵がなければ負の数
+        /// The margin of the previous image. Negative if there is none
         var previousPadding: Float
-        /// `@behind` のフィルターで、元の絵を重ねるなら 1
+        /// 1 to overlay the original on a `@behind` filter
         var overlaysOriginal: Float
     }
 
-    /// 読めないフィルターと、つないでいない入力があるフィルターは、絵をそのまま通す。
-    /// 足した分だけを出すエフェクトでは、元の絵が二重に出ないように、何も出さない。
+    /// Filters that can't be read or have an unconnected input pass the image through.
+    /// Effects that output only their addition output nothing instead, so that the original doesn't appear twice.
     private func apply(_ node: Node, isOn: Bool, to base: Layer, key: HistoryKey, in frame: inout Frame) -> Layer? {
         guard let effect = node.effect else { return base }
         var layer = base
@@ -285,7 +285,7 @@ final class Compositor {
             textures.append(aligned)
         }
 
-        // 重ね終わった絵は、出力の大きさを保つ
+        // A composited image keeps the output size
         let padding = layer.isCanvas ? 0 : definition.paddingPixels(values: settings)
         guard let target = makeTexture(width: input.width + padding * 2, height: input.height + padding * 2)
         else { return unfiltered }
@@ -316,7 +316,7 @@ final class Compositor {
         return layer
     }
 
-    /// 2 本目以降の入力を、出力の上での見た目どおりに 1 本目の絵と重なるように描き直す。
+    /// Redraws a second or later input so that it lines up with the first image as they appear in the output.
     private func align(_ layer: Layer?, to base: Layer, commands: MTLCommandBuffer) -> MTLTexture? {
         if let layer, layer.isCanvas, base.isCanvas { return layer.texture }
         guard let target = makeTexture(width: base.texture.width, height: base.texture.height) else { return nil }
@@ -333,7 +333,7 @@ final class Compositor {
         return target
     }
 
-    // MARK: 描画
+    // MARK: Drawing
 
     private func encode(
         _ pipeline: MTLRenderPipelineState, into target: MTLTexture, textures: [MTLTexture],
@@ -360,7 +360,7 @@ final class Compositor {
         guard let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
         encoder.setRenderPipelineState(quadPipeline)
         for (texture, rect) in quads {
-            // rect (16 バイト) + canvas (8 バイト)。Metal 側の構造体の大きさに合わせて 32 バイト渡す
+            // rect (16 bytes) + canvas (8 bytes), padded to 32 bytes to match the struct in Metal
             var uniforms: [Float] = [
                 Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height),
                 Float(canvas.width), Float(canvas.height), 0, 0,
@@ -383,9 +383,9 @@ final class Compositor {
         return target
     }
 
-    // MARK: 途中の画像
+    // MARK: Intermediate images
 
-    /// 前のフレームで使ったものを使い回す。今のフレームで使わなかったものは解放される。
+    /// Reuses images from the last frame. Those not used in the current frame are released.
     private func makeTexture(width: Int, height: Int, mipmapped: Bool = false) -> MTLTexture? {
         let texture: MTLTexture?
         if let index = pool.firstIndex(where: {

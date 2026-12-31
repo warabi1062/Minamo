@@ -1,7 +1,7 @@
 import MinamoCore
 import SwiftUI
 
-/// 使っている外部のソフトウェアと、そのライセンスの全文。
+/// The third-party software in use, with the full text of each license.
 struct LicenseView: View {
     var body: some View {
         ScrollView {

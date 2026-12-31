@@ -1,18 +1,18 @@
 import Foundation
 import Metal
 
-/// ソースの 1 フレーム。
+/// One frame of a source.
 struct SourceFrame {
     enum Encoding: Equatable {
-        /// sRGB の映像。`minamo_import` で変換する
+        /// sRGB video, converted by `minamo_import`
         case video(AlphaMode, flipsVertically: Bool)
-        /// CGContext で描いた画像
+        /// An image drawn with CGContext
         case image
     }
 
     var texture: MTLTexture
     var encoding: Encoding
-    /// 中身が変わらない間は同じ値。nil なら毎フレーム取り込み直す
+    /// Stays the same while the contents don't change. If nil, the frame is imported every time
     var version: Int?
 }
 
@@ -29,9 +29,9 @@ public enum SourceStatus: Equatable, Sendable {
     }
 }
 
-/// ソースの中身を用意するもの。描画キューからだけ呼ばれる。
+/// Provides the contents of a source. Called only on the rendering queue.
 protocol SourceProvider: AnyObject {
-    /// 同じ種類の設定なら取り込んで true を返す。false なら作り直される
+    /// Takes on new settings of the same kind and returns true. If false, the provider is recreated
     func update(_ kind: SourceKind) -> Bool
     func frame() -> SourceFrame?
     var status: SourceStatus { get }
@@ -47,7 +47,7 @@ enum SourceProviders {
     }
 }
 
-/// 単色
+/// A solid color
 final class ColorProvider: SourceProvider {
     private let device: MTLDevice
     private var settings: ColorSettings

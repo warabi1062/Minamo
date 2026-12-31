@@ -1,12 +1,12 @@
 import CoreMediaIO
 import Foundation
 
-/// 仮想カメラを 1 台だけ持つプロバイダー。
+/// A provider with a single virtual camera.
 final class CameraProviderSource: NSObject, CMIOExtensionProviderSource {
     private(set) var provider: CMIOExtensionProvider!
     private let deviceSource = CameraDeviceSource(name: CameraProviderSource.displayName)
 
-    /// 表示名は Config/Shared.xcconfig の 1 か所で決め、Info.plist から読む。
+    /// The display name is defined only in Config/Shared.xcconfig, and read from Info.plist.
     static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Minamo"
 
     override init() {
@@ -15,7 +15,7 @@ final class CameraProviderSource: NSObject, CMIOExtensionProviderSource {
         do {
             try provider.addDevice(deviceSource.device)
         } catch {
-            fatalError("カメラを追加できません: \(error.localizedDescription)")
+            fatalError("Could not add the camera: \(error.localizedDescription)")
         }
     }
 

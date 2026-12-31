@@ -2,10 +2,10 @@
 // @about "端を切り落とし、角を丸める。円にもできる"
 // @category "基本"
 //
-// 端を切り落として、角を丸める。「正方形に」と「角の丸み」を最大にすると、円になる。
+// Cuts off the edges and rounds the corners. With both `square` and `round` at maximum, it becomes a circle.
 //
-// ■ しくみ
-//   四角の中心からの距離で、中か外かを決める。角のところだけ、角丸の円の中心から測る。
+// How it works:
+//   The distance from the center of the rectangle decides what is inside. Only near the corners, it is measured from the center of the corner's circle.
 
 // @param left   "左を切る"   0.0 1.0 0.0
 // @param right  "右を切る"   0.0 1.0 0.0
@@ -28,7 +28,7 @@ float4 filter(float2 uv, Input in) {
     float corner = min(extent.x, extent.y) * round;
     float2 q = abs(uv * in.size - center) - extent + corner;
     float outside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
-    // 境目の 1 ピクセルをなめらかにして、ぎざぎざを防ぐ
+    // Smooth the 1-pixel border to avoid jagged edges
     c.a *= saturate(0.5 - outside);
     return c;
 }

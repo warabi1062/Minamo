@@ -2,8 +2,8 @@
 // @about "鏡で囲んだように、放射状の模様にする"
 // @category "動きと変形"
 //
-// ■ しくみ
-//   中心からの角度を扇形に分け、どの扇にも同じところを映す。1 つおきに裏返すと、継ぎ目がつながる。
+// How it works:
+//   Divides the angle around the center into sectors, and shows the same part in each. Flipping every other one makes the seams meet.
 
 // @param strength "強さ"       0.0  1.0  1.0
 // @param count    "分ける数"   2.0  16.0 6.0
@@ -12,13 +12,13 @@
 // @param y        "映す場所 縦" 0.0 1.0  0.5
 // @param speed    "回る速さ"   -1.0 1.0  0.1
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む。絵の端の外は、端の色を使う
+// Premultiply so that colors of transparent areas don't bleed in. Outside the image, use the color at its edge
 float4 read(float2 uv, Input in) {
     float4 c = in.source(clamp(uv, 0.5 / in.size, 1.0 - 0.5 / in.size));
     return float4(c.rgb * c.a, c.a);
 }
 
-// 掛けた不透明度を、割って戻す
+// Undo the premultiplication
 float4 straight(float4 c) {
     return c.a > 0.0 ? float4(c.rgb / c.a, c.a) : float4(0.0);
 }
@@ -32,10 +32,10 @@ float4 filter(float2 uv, Input in) {
     float turn = in.time * speed;
     float angle = atan2(d.y, d.x) + turn;
     angle = abs(angle - 2.0 * slice * floor(angle / (2.0 * slice) + 0.5));
-    // 模様が回るだけでなく、映すところも少しずつ変える
+    // Besides rotating the pattern, slowly move the part being shown
     angle += turn * 0.5;
     float2 position = float2(x, y) + float2(cos(angle), sin(angle)) * length(d) / zoom / in.size;
-    // 端まで来たら、鏡のように折り返す
+    // At the edge, fold back like a mirror
     position = abs(fract(position * 0.5 + 0.5) * 2.0 - 1.0);
 
     float4 now = float4(c.rgb * c.a, c.a);

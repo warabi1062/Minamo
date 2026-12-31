@@ -3,11 +3,11 @@ import Foundation
 import ImageIO
 import Metal
 
-/// 画像ファイル。読み込みで描画が止まらないように、別のスレッドで読む。
+/// An image file. Loaded on another thread, so that rendering doesn't stall.
 final class ImageProvider: SourceProvider {
     private static let maximumSize = 4096
 
-    /// 読み込んだときの大きさ。大きすぎる画像は縮めて読むので、元のピクセル数とは違うことがある。
+    /// The size once loaded. Very large images are scaled down, so this can differ from the original pixel size.
     static func loadedSize(of url: URL) -> CGSize? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -15,7 +15,7 @@ final class ImageProvider: SourceProvider {
               let height = properties[kCGImagePropertyPixelHeight] as? Double, width > 0, height > 0 else { return nil }
         let scale = min(Double(maximumSize) / max(width, height), 1)
         let size = CGSize(width: (width * scale).rounded(), height: (height * scale).rounded())
-        // 5〜8 は、縦横を入れ替えて表示する向き
+        // Orientations 5 to 8 swap width and height
         let isTransposed = (properties[kCGImagePropertyOrientation] as? Int ?? 1) >= 5
         return isTransposed ? CGSize(width: size.height, height: size.width) : size
     }
@@ -80,7 +80,7 @@ final class ImageProvider: SourceProvider {
             }
             guard let self else { return }
             self.lock.withLock {
-                // 読んでいる間に別の画像が選ばれていたら捨てる
+                // Discard the result if another image was chosen in the meantime
                 if self.generation == generation { self.state = result }
             }
         }

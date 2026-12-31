@@ -2,16 +2,16 @@
 // @about "切り抜かれた絵の外側に線を付ける"
 // @category "基本"
 //
-// 透過された絵の外側に線を付ける。アバターを背景から浮き立たせたいときに。
+// Adds a line around the outside of a cutout. Useful to make an avatar stand out from the background.
 //
-// ■ 余白
-//   フィルターは、ふつうソースの大きさの中にしか描けない。外側にも描きたいときは
-//   「@padding ピクセル数」で広げる。数の代わりに @param の名前を書くと、その値と同じだけ広がる。
-//   広げたところでは uv が 0 より小さく、または 1 より大きくなり、in.source(uv) は透明を返す。
+// Margin:
+//   Filters can normally draw only within the size of the source. To draw outside it,
+//   extend it with @padding pixels. The name of a @param instead of a number extends it by that value.
+//   In the extended area uv is below 0 or above 1, and in.source(uv) returns transparent.
 
-// ■ 後ろに敷く
-//   「@behind」と書くと、後ろに敷くものだけを返せばよい。元の絵は、アプリが上に重ねる。
-//   線は輪ではなく、元の絵の裏まで塗る。線だけを出して動かしても、穴が見えないようにするため。
+// Drawing behind:
+//   With @behind, return only what goes behind. The app draws the original on top.
+//   Fill the area behind the original too instead of drawing a ring, so that no hole shows when the line is output and moved on its own.
 
 // @behind
 // @param width "太さ"     0.0 40.0 8.0
@@ -23,13 +23,13 @@
 float4 filter(float2 uv, Input in) {
     if (width <= 0.0) { return float4(0.0); }
 
-    // まわりを輪の形に調べ、いちばん濃い不透明度を線の濃さにする
-    // in.size はソースの大きさ（ピクセル）。割ると、ピクセル数を uv の幅に直せる
+    // Look around in a circle, and use the highest opacity found for the line
+    // in.size is the size of the source in pixels. Dividing by it converts pixels to uv
     const int rings = 4;
     const int directions = 24;
     float line = 0.0;
     for (int ring = 1; ring <= rings; ring++) {
-        // 端のピクセルをなめらかにするため、線の外周は少し内側に置く
+        // Keep the circle slightly smaller than the line, to smooth the pixels at its edge
         float radius = max(width - 0.5, 0.0) * float(ring) / float(rings);
         for (int i = 0; i < directions; i++) {
             float angle = 6.2831853 * float(i) / float(directions);

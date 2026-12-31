@@ -2,7 +2,7 @@
 // @about "四角い絵の端を、だんだん透明にして背景に溶け込ませる"
 // @category "基本"
 //
-// 上下左右の端を、だんだん透明にする。胸から下が切れているアバターは、「下」だけ使うと自然になじむ。
+// Makes the edges gradually transparent. For an avatar cut off below the chest, `bottom` alone blends it in naturally.
 
 // @param top    "上" 0.0 400.0 0.0
 // @param bottom "下" 0.0 400.0 150.0
@@ -13,7 +13,7 @@
 // @sample left   90
 // @sample right  90
 
-// 端からの距離が width に届くまで、なめらかに濃くする
+// Gets smoothly more opaque until the distance from the edge reaches width
 float fade(float pixels, float width) {
     return width > 0.0 ? smoothstep(0.0, width, pixels) : 1.0;
 }

@@ -1,10 +1,10 @@
 import Foundation
 
-/// 2 つの「周期」ノードの設定。
+/// The settings of the two kinds of cycle nodes.
 ///
-/// 「数値の周期」は、間隔ごとに値を選び直す。「オン・オフの周期」は、間隔ごとに長さのぶんだけオンになる。
+/// A number cycle picks a new value at each interval. An on/off cycle switches on for a certain length at each interval.
 public struct CycleSettings: Codable, Equatable, Sendable {
-    /// 幅のある項目は、毎回、最小と最大の間から選び直す
+    /// Settings with a range are picked anew between the minimum and the maximum every time
     public private(set) var intervalMinimum: Double = 80
     public private(set) var intervalMaximum: Double = 100
     public private(set) var lengthMinimum: Double = 0.5
@@ -12,15 +12,15 @@ public struct CycleSettings: Codable, Equatable, Sendable {
     public private(set) var valueMinimum: Double = 0.4
     public private(set) var valueMaximum: Double = 0.9
 
-    /// 「オン・オフの周期」の初期値
+    /// The defaults of an on/off cycle
     public init() {}
 
-    /// 「数値の周期」の初期値。つなぐ設定があれば、その範囲に合わせる。
+    /// The defaults of a number cycle. Follows the range of the connected parameter, if any.
     public init(for parameter: FilterDefinition.Parameter?) {
         intervalMinimum = 5
         intervalMaximum = 5
         guard let parameter else { return }
-        // 0 か、なければ 0 にいちばん近い値から、広いほうの端に向けて幅を取る
+        // The range runs from 0, or the allowed value closest to it, toward the farther end
         let base = min(max(0, parameter.minimum), parameter.maximum)
         let end = base < parameter.maximum ? parameter.maximum : parameter.minimum
         let ends = [0.4, 0.9].map { base + (end - base) * $0 }
@@ -28,24 +28,24 @@ public struct CycleSettings: Codable, Equatable, Sendable {
         valueMaximum = ends.max()!
     }
 
-    /// 保存したファイルでの名前。値の幅は、前の版のシーンも読めるように、はじめの名前のままにする
+    /// Names in the saved file. The value range keeps its original names so that scenes from earlier versions can be read
     private enum CodingKeys: String, CodingKey {
         case intervalMinimum, intervalMaximum, lengthMinimum, lengthMaximum
         case valueMinimum = "peakMinimum", valueMaximum = "peakMaximum"
     }
 
     public enum Field: CaseIterable, Sendable {
-        /// 始まりから、次の始まりまでの秒数
+        /// Seconds from one start to the next
         case intervalMinimum, intervalMaximum
-        /// オンが続く秒数
+        /// Seconds it stays on
         case lengthMinimum, lengthMaximum
-        /// 選ぶ値
+        /// The value to pick
         case valueMinimum, valueMaximum
     }
 
     static let shortestInterval = 0.1
 
-    /// 範囲に収めて入れる。最小が最大を追い越すときは、もう片方もそろえる。
+    /// Clamps to the allowed range. When the minimum passes the maximum, the other one follows.
     public subscript(field: Field) -> Double {
         get { self[keyPath: Self.path(field)] }
         set {
@@ -79,11 +79,11 @@ public struct CycleSettings: Codable, Equatable, Sendable {
     }
 }
 
-/// 「周期」ノードの進み具合。保存はしない。
+/// The progress of a cycle node. Never saved.
 ///
-/// 選んだ数そのものではなく、幅のどのあたりかを 0〜1 で覚える。途中で設定を変えても、すぐ今の設定に従う。
+/// Remembers positions within the ranges, from 0 to 1, instead of the picked numbers. Changes to the settings then take effect right away.
 struct CycleProgress {
-    /// 今の回の始まり。まだ 1 回も来ていなければ、数え始めた時刻
+    /// The start of the current turn, or when counting started if there has been none yet
     private var start: Double
     private var hasFired = false
     private var interval: Double
@@ -101,15 +101,15 @@ struct CycleProgress {
         max(Self.pick(settings.intervalMinimum, settings.intervalMaximum, interval), CycleSettings.shortestInterval)
     }
 
-    /// 次の回の時刻を過ぎていたら、始める。
+    /// Starts the next turn if it is due.
     mutating func advance(to time: Double, _ settings: CycleSettings, using generator: inout some RandomNumberGenerator) {
         let next = start + seconds(settings)
         guard time >= next else { return }
-        // 設定を短くしたときなど、とっくに過ぎていたら、今から始める
+        // If it is long overdue, for example after shortening the interval, start from now
         fire(at: time - next < 0.1 ? next : time, using: &generator)
     }
 
-    /// 今すぐ次の回を始める。次までの間隔も、ここから数え直す。
+    /// Starts the next turn right now. The interval counts from here again.
     mutating func fire(at time: Double, using generator: inout some RandomNumberGenerator) {
         self = CycleProgress(at: time, using: &generator)
         hasFired = true
@@ -128,27 +128,27 @@ struct CycleProgress {
     }
 }
 
-/// ある瞬間の「周期」ノード。
+/// A cycle node at a certain moment.
 public struct CycleReading: Equatable, Sendable {
-    /// 「数値の周期」の値
+    /// The value of a number cycle
     public var value: Double
-    /// 次に始まるまでの秒数
+    /// Seconds until the next start
     public var remaining: Double
-    /// 「オン・オフの周期」がオンか
+    /// Whether an on/off cycle is on
     public var isActive: Bool
 
-    /// 画面に出す細かさに丸めたもの。変わるたびに描き直さなくて済むようにする
+    /// Rounded to the precision shown on screen, to avoid redrawing on every change
     public var rounded: CycleReading {
         CycleReading(value: (value * 1000).rounded() / 1000, remaining: remaining.rounded(.up), isActive: isActive)
     }
 }
 
-/// すべてのシーンの「周期」ノードを進める。描画キューからだけ使う。
+/// Advances the cycle nodes of all scenes. Used only on the rendering queue.
 struct CycleClock {
     private var progress: [UUID: CycleProgress] = [:]
     private var generator = SystemRandomNumberGenerator()
 
-    /// - Parameter fired: 今すぐ次の回を始めるノード
+    /// - Parameter fired: Nodes whose next turn starts right now
     mutating func advance(_ document: Document, to time: Double, firing fired: Set<UUID>) -> [UUID: CycleReading] {
         var next: [UUID: CycleProgress] = [:], readings: [UUID: CycleReading] = [:]
         for node in document.scenes.flatMap(\.graph.nodes) {

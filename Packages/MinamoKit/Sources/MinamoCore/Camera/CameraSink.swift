@@ -3,10 +3,10 @@ import CoreMediaIO
 import Foundation
 import MinamoShared
 
-/// 描いたフレームを、Camera Extension の入力用ストリームに渡す。
+/// Passes rendered frames to the input stream of the camera extension.
 ///
-/// 拡張がまだない、入れ替わった、といった変化は送るたびに確かめ、自動でつなぎ直す。
-/// 使えるようになるまで（`isEnabled`）は、カメラの一覧も読まない。一度読むと、その後に入れ替わった拡張が見えないことがあるため。
+/// Checks on every send whether the extension is missing or has been replaced, and reconnects automatically.
+/// Doesn't even read the camera list until it is allowed to (`isEnabled`), because an extension replaced after the first read may stay invisible.
 public final class CameraSink: @unchecked Sendable {
     public enum State: Equatable, Sendable {
         case disconnected
@@ -22,7 +22,7 @@ public final class CameraSink: @unchecked Sendable {
     private var currentState = State.disconnected
     private var enabled = false
 
-    // ここから下は queue からだけ触る
+    // Everything below is only touched on `queue`
     private var device = CMIOObjectID(kCMIOObjectUnknown)
     private var stream = CMIOObjectID(kCMIOObjectUnknown)
     private var bufferQueue: CMSimpleQueue?
@@ -50,7 +50,7 @@ public final class CameraSink: @unchecked Sendable {
         queue.sync { disconnect() }
     }
 
-    // MARK: 接続
+    // MARK: Connection
 
     private func checkConnection() {
         let now = ProcessInfo.processInfo.systemUptime
@@ -60,7 +60,7 @@ public final class CameraSink: @unchecked Sendable {
         let found = CMIOProperties.devices().first { CMIOProperties.uid(ofDevice: $0) == deviceUID }
         if bufferQueue != nil {
             if found == device { return }
-            // 拡張が更新・削除されると、機器の番号が変わる
+            // The device ID changes when the extension is updated or removed
             disconnect()
         }
         guard let found else {
@@ -71,7 +71,7 @@ public final class CameraSink: @unchecked Sendable {
     }
 
     private func connect(to device: CMIOObjectID) {
-        // クライアントから見て出力向き（0）のストリームが、拡張の入力用
+        // The stream that is an output (0) from the client's side is the extension's input
         guard let stream = CMIOProperties.streams(of: device).first(where: { CMIOProperties.direction(of: $0) == 0 }) else {
             setState(.failed("仮想カメラに映像を送れません。Macを再起動してください"))
             return
@@ -105,10 +105,10 @@ public final class CameraSink: @unchecked Sendable {
 
     private func setState(_ state: State) { lock.withLock { currentState = state } }
 
-    // MARK: 送信
+    // MARK: Sending
 
     private func enqueue(_ buffer: CVPixelBuffer, duration: CMTime) {
-        // 拡張が受け取りきれていないときは、遅れをためずに捨てる
+        // If the extension can't keep up, drop the frame instead of building up latency
         guard let bufferQueue, CMSimpleQueueGetCount(bufferQueue) < CMSimpleQueueGetCapacity(bufferQueue),
               let sample = makeSample(buffer, duration: duration) else { return }
         let reference = Unmanaged.passRetained(sample)
@@ -131,7 +131,7 @@ public final class CameraSink: @unchecked Sendable {
     }
 }
 
-/// CoreMediaIO の C API の読み取り。
+/// Reads properties through the CoreMediaIO C API.
 enum CMIOProperties {
     static func devices() -> [CMIOObjectID] {
         array(CMIOObjectID(kCMIOObjectSystemObject), kCMIOHardwarePropertyDevices)

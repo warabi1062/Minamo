@@ -1,12 +1,12 @@
 import Foundation
 
-/// アプリに含めている、外部のソフトウェアのライセンス。
+/// The license of third-party software included in the app.
 public struct License: Identifiable, Sendable {
     public let name: String
-    /// 何に使っているか
+    /// What it is used for
     public let usage: String
     public let page: URL
-    /// 配布の条件として、アプリに同梱して読めるようにする全文
+    /// The full text, which has to be distributed with the app and readable in it
     public let text: String
 
     public var id: String { name }
@@ -19,7 +19,7 @@ public struct License: Identifiable, Sendable {
         self.name = name
         self.usage = usage
         self.page = page
-        // 欠けたまま配らないように、ファイルがあることはテストで確かめる
+        // Tests check that the file exists, so that the app never ships without it
         text = Bundle.module.url(forResource: name, withExtension: "txt", subdirectory: "Licenses")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
     }

@@ -2,10 +2,10 @@ import Darwin
 import MinamoShared
 import os
 
-/// 映像を送ってきたプロセスが、同じ開発チームの Minamo かをコード署名で確かめる。
+/// Checks by code signature that the process sending video is Minamo from the same development team.
 ///
-/// `CMIOExtensionClient.signingID` は "unknown" になることがあり、判定に使えない。
-/// 拡張のサンドボックスからは相手のファイルも読めないので、カーネルが持つ署名の情報を見る。
+/// `CMIOExtensionClient.signingID` can be "unknown", so it can't be relied on.
+/// The extension's sandbox can't read the other process's files either, so this asks the kernel for the signing information.
 enum ClientVerifier {
     private static let log = Logger(subsystem: CameraIdentity.extensionBundleID, category: "verifier")
 
@@ -16,7 +16,7 @@ enum ClientVerifier {
         return identifier == CameraIdentity.appBundleID && team == ownTeam
     }
 
-    /// xnu の bsd/sys/codesign.h にある値
+    /// Values from bsd/sys/codesign.h in xnu
     private enum Operation: UInt32 {
         case status = 0
         case identity = 11
@@ -28,17 +28,17 @@ enum ClientVerifier {
     private static func hasValidSignature(_ pid: pid_t) -> Bool {
         var flags: UInt32 = 0
         guard csops(pid, Operation.status.rawValue, &flags, MemoryLayout<UInt32>.size) == 0 else {
-            log.error("送信元の署名の状態を読めません (\(errno))")
+            log.error("Could not read the signing status of the sender (\(errno))")
             return false
         }
         return flags & validFlag != 0
     }
 
     private static func string(_ operation: Operation, of pid: pid_t) -> String? {
-        // 先頭の 8 バイトは種類と長さ
+        // The first 8 bytes are the type and the length
         var buffer = [UInt8](repeating: 0, count: 1024)
         guard csops(pid, operation.rawValue, &buffer, buffer.count) == 0 else {
-            log.error("送信元の署名を読めません (\(operation.rawValue), \(errno))")
+            log.error("Could not read the sender's signature (\(operation.rawValue), \(errno))")
             return nil
         }
         return String(decoding: buffer.dropFirst(8).prefix { $0 != 0 }, as: UTF8.self)

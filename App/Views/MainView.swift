@@ -1,11 +1,11 @@
 import MinamoCore
 import SwiftUI
 
-/// OBS と同じプレビューと、Blender と同じノード編集を、選んだ並べ方で出す。
+/// An OBS-style preview and a Blender-style node editor, in the chosen layout.
 struct MainView: View {
     @Bindable var studio: Studio
     let layout: WindowLayout
-    /// 境界をつかんだときの、プレビューの割合
+    /// The preview's share when the divider was grabbed
     @State private var draggedFraction = 0.0
 
     var body: some View {
@@ -20,7 +20,7 @@ struct MainView: View {
         }
     }
 
-    /// 並べ方を変えてもノードの表示位置などを失わないように、同じ部品のまま場所だけを変える。
+    /// Keeps the same views and only moves them when the layout changes, so that the node editor's scroll position and so on survive.
     private func panes(in size: CGSize) -> some View {
         let arrangement = layout.arrangement
         let panes = arrangement.panes(in: size, fraction: layout.fraction)
@@ -48,7 +48,7 @@ private extension View {
     }
 }
 
-/// 仮想カメラを使うために、してもらうことがあるときだけ出す知らせ。
+/// A notice shown only when the user has to do something to use the virtual camera.
 struct CameraNotice: View {
     let studio: Studio
 
@@ -103,7 +103,7 @@ struct CameraNotice: View {
     }
 }
 
-/// タイトルバーの右端に出す、出力の大きさとコマ数・並べ方を選ぶボタン。
+/// Buttons at the right end of the title bar: output size and frame rate, and window layout.
 struct TitlebarStatus: View {
     static let size = CGSize(width: 190, height: 28)
     @Bindable var studio: Studio
@@ -142,7 +142,7 @@ struct TitlebarStatus: View {
     }
 }
 
-/// アイコンだけのボタン。「−」のような細い絵でも押しやすいように、範囲を広く取る。
+/// An icon-only button, with a large hit area so that thin icons such as "−" are easy to click.
 struct IconButton: View {
     let symbol: String
     let label: String

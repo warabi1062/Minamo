@@ -2,10 +2,10 @@
 // @about "明るいところから、光の筋が伸びる"
 // @category "光"
 //
-// 木漏れ日のように、明るいところから光を伸ばす。「光の位置」は、光が広がる中心。
+// Extends light from bright areas, like sunlight through trees. `x` and `y` are the center that the rays spread from.
 //
-// ■ しくみ
-//   光の中心へ向かって少しずつ進み、途中の明るいところを足し合わせる。
+// How it works:
+//   Moves step by step toward the center of the light, adding up the bright areas on the way.
 
 // @param strength  "強さ"           0.0  1.0 0.6
 // @param x         "光の位置 横"    -0.5 1.5 0.8
@@ -18,7 +18,7 @@
 // @sample threshold 0.8
 // @sample y         0.2
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -30,7 +30,7 @@ float random(float a, float b) {
     return float(v.x >> 8u) / 16777216.0;
 }
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む。絵の端の外は、端の色を使う
+// Premultiply so that colors of transparent areas don't bleed in. Outside the image, use the color at its edge
 float4 read(float2 uv, Input in) {
     float4 c = in.source(clamp(uv, 0.5 / in.size, 1.0 - 0.5 / in.size));
     return float4(c.rgb * c.a, c.a);
@@ -43,7 +43,7 @@ float4 filter(float2 uv, Input in) {
     const int samples = 48;
     float2 path = (float2(x, y) - uv) * reach;
     float2 pixel = uv * in.size;
-    // 始まりを 1 点ごとにずらして、筋が段々に見えるのを防ぐ
+    // Start each point at a different offset, so that the rays don't look like steps
     float start = random(pixel.x, pixel.y);
     float3 light = float3(0.0);
     float total = 0.0;
@@ -56,7 +56,7 @@ float4 filter(float2 uv, Input in) {
         total += weight;
     }
     light = saturate(light / total * strength * 1.4) * float3(red, green, blue);
-    // 透明なところにも、光の分だけ濃さを足す
+    // Add opacity for the light in transparent areas too
     float glow = max(light.r, max(light.g, light.b));
     float a = c.a + glow * (1.0 - c.a);
     if (a <= 0.0) { return float4(0.0); }

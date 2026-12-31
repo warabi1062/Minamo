@@ -2,7 +2,7 @@ import AppKit
 import CoreMedia
 import MinamoShared
 
-/// アプリが起動していないときに出す待機画像。会議の相手にも見えるので、落ち着いた文面にする。
+/// The standby image shown while the app isn't running. Other people in the meeting see it too, so the wording is kept calm.
 final class StandbyFrame {
     private let buffer: CVPixelBuffer
     private let format: CMFormatDescription
@@ -45,7 +45,7 @@ final class StandbyFrame {
             bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
             bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
 
-        // 高さ 1080 のつもりで描き、実際の大きさに合わせる
+        // Draw as if the height were 1080, scaled to the actual size
         let scale = CGFloat(height) / 1080
         context.scaleBy(x: scale, y: scale)
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: 1080)
@@ -53,7 +53,7 @@ final class StandbyFrame {
         if let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 1]) {
             context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: bounds.maxY), options: [])
         }
-        // 水面の波紋
+        // Ripples on the water
         for index in 1...5 {
             let width = CGFloat(index) * 230, height = width * 0.22
             context.setStrokeColor(CGColor(srgbRed: 0.7, green: 0.9, blue: 1, alpha: 0.32 - CGFloat(index) * 0.05))

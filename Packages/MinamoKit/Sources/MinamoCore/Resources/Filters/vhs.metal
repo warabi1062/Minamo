@@ -2,10 +2,10 @@
 // @about "古いビデオテープのような、色のにじみと横揺れ"
 // @category "色と質感"
 //
-// ■ 色のにじみ
-//   ビデオは、明るさより色を粗く記録していた。明るさはそのまま、色だけを横にぼかして右へずらす。
-// ■ 乱れ
-//   横揺れと、ゆっくり下りていく帯の乱れ、細かいざらつきを足す。
+// Color bleeding:
+//   Video tapes recorded color more coarsely than brightness. Keeps the brightness, and only blurs the color sideways and shifts it right.
+// Distortion:
+//   Adds horizontal shaking, a band of distortion that slowly moves down, and fine noise.
 
 // @param strength "強さ"       0.0 1.0 0.7
 // @param bleed    "色のにじみ" 0.0 1.0 0.6
@@ -14,7 +14,7 @@
 // @sample strength 1.0
 // @sample bleed    0.8
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -30,7 +30,7 @@ float brightness(float3 rgb) {
     return dot(rgb, float3(0.299, 0.587, 0.114));
 }
 
-// 透明なところの色が混ざらないように、不透明度を掛けて読む。絵の端の外は、端の色を使う
+// Premultiply so that colors of transparent areas don't bleed in. Outside the image, use the color at its edge
 float4 read(float2 uv, Input in) {
     float4 c = in.source(clamp(uv, 0.5 / in.size, 1.0 - 0.5 / in.size));
     return float4(c.rgb * c.a, c.a);
@@ -44,7 +44,7 @@ float4 filter(float2 uv, Input in) {
     float2 position = uv;
     position.x += (random(line, frame) - 0.5) * shake * strength * 0.004;
     position.x += sin(uv.y * 9.0 + in.time * 1.7) * shake * strength * 0.002;
-    // 6 秒ほどかけて下りていく、乱れた帯
+    // A distorted band that takes about 6 seconds to move down
     float band = exp(-abs(fract(uv.y - in.time * 0.16) - 0.5) * 60.0);
     position.x += band * (random(line, frame + 50.0) - 0.3) * strength * 0.05;
 
@@ -64,7 +64,7 @@ float4 filter(float2 uv, Input in) {
     float2 grain = floor(uv * in.size / 2.0);
     color += (random(grain.x + frame * 7.0, grain.y) - 0.5) * noise * strength * 0.25;
     color += band * strength * 0.12;
-    // 黒を少し浮かせて、くすませる
+    // Raise the blacks slightly for a faded look
     color = mix(color, color * 0.86 + 0.06, strength);
     color *= 1.0 - 0.12 * strength * float(int(line) & 1);
     return float4(saturate(color), a);

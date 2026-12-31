@@ -1,6 +1,6 @@
-/// 実行時にコンパイルするシェーダー。
+/// Shaders compiled at run time.
 ///
-/// 途中の画像はすべて「リニア・アルファ乗算済み」で持つ。透過の縁に黒ずみや白い線を出さないため。
+/// All intermediate images are linear and premultiplied, so that transparent edges get no dark or white fringes.
 enum ShaderSource {
     static let common = """
     #include <metal_stdlib>
@@ -28,7 +28,7 @@ enum ShaderSource {
 
     static let compositor = common + """
 
-    // ソースの映像を、リニア・乗算済みに揃える
+    // Converts source video to linear and premultiplied
     struct ImportUniforms { int alphaMode; int flipsVertically; };
 
     fragment float4 minamo_import(MinamoVertex in [[stage_in]],
@@ -44,7 +44,7 @@ enum ShaderSource {
         }
     }
 
-    // CGContext で描いた画像用。色空間を変える前にアルファが掛かっているので、いったん外す
+    // For images drawn with CGContext. Alpha was multiplied before the color space conversion, so undo it first
     fragment float4 minamo_import_image(MinamoVertex in [[stage_in]], texture2d<float> texture [[texture(0)]]) {
         float4 c = texture.read(uint2(in.position.xy));
         if (c.a <= 0.0) { return float4(0.0); }
@@ -67,7 +67,7 @@ enum ShaderSource {
         return texture.sample(linearSampler, in.uv);
     }
 
-    // 仮想カメラに渡す形（sRGB・不透明）にする
+    // Converts to what the virtual camera takes (sRGB, opaque)
     fragment float4 minamo_output(MinamoVertex in [[stage_in]], texture2d<float> texture [[texture(0)]]) {
         constexpr sampler smooth(filter::linear, address::clamp_to_edge);
         float4 c = texture.sample(smooth, in.uv);

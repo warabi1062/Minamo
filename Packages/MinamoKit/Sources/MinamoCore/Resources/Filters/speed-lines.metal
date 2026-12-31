@@ -2,10 +2,10 @@
 // @about "漫画のような、中心へ向かう線を絵の後ろに描く"
 // @category "背景"
 //
-// 切り抜かれた絵にかけると、絵の後ろに広がる。「元の絵も重ねる」をオフにすると、模様だけが出る。
+// Applied to a cutout, it spreads behind the image. Turn off overlaying the original to get only the pattern.
 //
-// ■ しくみ
-//   中心からの角度を細かく分け、1 本ずつ、でたらめな太さと長さの線を描く。
+// How it works:
+//   Divides the angle around the center finely, and draws a line of random width and length in each.
 
 // @behind
 // @param opacity "濃さ"       0.0  1.0   1.0
@@ -18,7 +18,7 @@
 // @param green   "線の緑"     0.0  1.0   0.05
 // @param blue    "線の青"     0.0  1.0   0.1
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -32,14 +32,14 @@ float random(float a, float b) {
 
 float4 filter(float2 uv, Input in) {
     float2 d = (uv - float2(x, y)) * in.size / (in.size.y * 0.5);
-    // 横長の画面でも線が見えるように、あきも横長にする
+    // Make the gap wide as well, so that lines are visible on a wide canvas
     d.x *= mix(1.0, in.size.y / in.size.x, 0.6);
     float around = (atan2(d.y, d.x) / (2.0 * M_PI_F) + 0.5) * floor(count);
     float index = floor(around), frame = floor(in.time * speed);
 
     float start = inner + (random(index, frame) - 0.3) * 0.5;
     float thick = 0.15 + 0.75 * random(index, frame + 500.0);
-    // 外へ行くほど太くする
+    // Thicker toward the outside
     float grow = saturate((length(d) - start) / 0.9);
     float half_width = thick * grow * 0.5;
     float side = abs(fract(around) - 0.5);

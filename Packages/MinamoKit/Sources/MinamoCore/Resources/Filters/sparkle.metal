@@ -2,11 +2,11 @@
 // @about "明るいところに、十字の星がまたたく"
 // @category "光"
 //
-// 絵の明るいところに、十字に光る星を散らす。
+// Scatters cross-shaped stars over the bright areas of the image.
 //
-// ■ しくみ
-//   絵をマス目に分け、1 マスに 1 つずつ、でたらめな位置と時刻に星を置く。
-//   星の下の絵が暗ければ出さない。となりのマスの星もはみ出してくるので、まわり 9 マスを調べる。
+// How it works:
+//   Divides the image into cells, and puts one star in each at a random position and time.
+//   Hidden if the image under it is dark. Stars stick out from neighboring cells, so it checks the 9 cells around.
 
 // @param strength  "強さ"       0.0  1.0   1.0
 // @param size      "大きさ"     10.0 120.0 60.0
@@ -17,7 +17,7 @@
 // @sample amount    0.9
 // @sample threshold 0.5
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -40,7 +40,7 @@ float4 filter(float2 uv, Input in) {
         for (int dx = -1; dx <= 1; dx++) {
             float2 at = cell + float2(float(dx), float(dy));
             float id = at.x + at.y * 512.0;
-            // 1 回またたくごとに、場所と出るかどうかを選び直す
+            // Pick the position and whether to appear anew for each twinkle
             float clock = in.time * speed + random(id, 1.0);
             float turn = floor(clock), phase = fract(clock);
             if (random(id, turn + 10.0) > amount) { continue; }
@@ -52,7 +52,7 @@ float4 filter(float2 uv, Input in) {
             float2 d = abs(position - star) / size;
             float life = sin(phase * M_PI_F);
             float reach = life * life * (0.5 + 0.5 * random(id, turn + 3000.0));
-            // 縦と横に細く伸びる光に、中心の丸い光を足す
+            // Add a round light in the center to thin vertical and horizontal ones
             float cross = exp(-d.x * 60.0) * saturate(1.0 - d.y / reach) + exp(-d.y * 60.0) * saturate(1.0 - d.x / reach);
             light += (cross + exp(-length(d) * 18.0)) * life;
         }

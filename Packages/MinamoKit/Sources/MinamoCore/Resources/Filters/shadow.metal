@@ -2,16 +2,16 @@
 // @about "切り抜かれた絵の後ろに影を落とす"
 // @category "基本"
 //
-// 透過された絵の後ろに影を落とす。いくつかのソースを「レイヤー合成」でまとめてからかけると、
-// 全体の輪郭に 1 つの影が付く。
+// Casts a shadow behind a cutout. To give several sources one shadow around their combined outline,
+// apply it after combining them with a merge node.
 //
-// ■ ぼかし
-//   ぼかしは、まわりの色をたくさん調べて平均するとできる。ここでは不透明度だけを平均している。
-//   調べる場所は、うずまき状に散らすと少ない回数でもきれいに見える。
+// Blur:
+//   A blur is the average of many nearby colors. Here only the opacity is averaged.
+//   Scattering the points in a spiral looks smooth even with few of them.
 
-// ■ 後ろに敷く
-//   「@behind」と書くと、後ろに敷くものだけを返せばよい。元の絵は、アプリが上に重ねる。
-//   ノードの「元の絵も重ねる」をオフにすると、返したものだけが出るので、影だけに別のフィルターをかけられる。
+// Drawing behind:
+//   With @behind, return only what goes behind. The app draws the original on top.
+//   If overlaying the original is turned off on the node, only what is returned comes out, so other filters can be applied to the shadow alone.
 
 // @behind
 // @param offsetX "横のずれ" -60.0 60.0 12.0
@@ -21,7 +21,7 @@
 // @param red     "影の赤"    0.0 1.0  0.0
 // @param green   "影の緑"    0.0 1.0  0.0
 // @param blue    "影の青"    0.0 1.0  0.0
-// ずれとぼかしの最大を足した大きさまで、外側に描けるようにする
+// Allow drawing outside by up to the maximum offset plus the maximum blur
 // @padding 100
 
 float4 filter(float2 uv, Input in) {

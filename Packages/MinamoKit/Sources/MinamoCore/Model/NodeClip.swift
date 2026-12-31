@@ -1,16 +1,16 @@
 import Foundation
 
-/// コピーしたノード。別のシーンにも貼れるように、使っているソースとフィルターの設定も一緒に持つ。
+/// Copied nodes, along with the sources and filter settings they use, so that they can be pasted into other scenes.
 public struct NodeClip: Codable, Equatable, Sendable {
     public var nodes: [Node]
     public var sources: [Source]
     public var filters: [FilterInstance]
-    /// 選ばなかった、数を出すノードの数。線が切れても、見た目が変わらないようにする
+    /// The numbers of number nodes that weren't selected. Keeps the look unchanged even though their links are cut
     public var values: [UUID: Double]
 }
 
 extension Document {
-    /// 今のシーンのノードをコピーする。最終出力は含めない。コピーするものがなければ nil
+    /// Copies nodes of the current scene, except the final output. nil if there is nothing to copy
     public func clip(_ ids: Set<UUID>) -> NodeClip? {
         let nodes = currentScene.graph.nodes.filter { ids.contains($0.id) && $0.kind != .output }
         guard !nodes.isEmpty else { return nil }
@@ -21,10 +21,10 @@ extension Document {
             values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.number.map { (id, $0) } }))
     }
 
-    /// 今のシーンに貼る。貼ったものどうしの線だけをつなぐ。
-    /// - Parameter linked: 設定を元と共有し、エフェクトや、スイッチと設定につないだノードも、同じシーンにあればつないだままにする。
-    ///   元が残っていない設定は、新しく作る
-    /// - Returns: 貼ったノード
+    /// Pastes into the current scene. Only links among the pasted nodes are kept.
+    /// - Parameter linked: Shares settings with the originals, and keeps links from effects and from nodes that drive switches and parameters if they are in the same scene.
+    ///     Settings that no longer exist are created anew
+    /// - Returns: The pasted nodes
     @discardableResult
     public mutating func paste(_ clip: NodeClip, linked: Bool = false, offset: (x: Double, y: Double)) -> Set<UUID> {
         let shared = !linked ? [] : Set(currentScene.graph.nodes.filter { $0.isControl || $0.isEffect }.map(\.id))
@@ -39,7 +39,7 @@ extension Document {
             func control(_ id: UUID) -> UUID? { copies[id] ?? (shared.contains(id) ? id : nil) }
             node.switchInput = original.switchInput.flatMap(control)
             node.effects = original.effects.compactMap(control)
-            // 周期から切れたノードが、オンのままにならないようにする
+            // Don't leave a node on after it is cut off from its cycle
             if original.switchInput != nil, node.switchInput == nil { node.isSwitchedOn = false }
             switch node.kind {
             case .source(var item):

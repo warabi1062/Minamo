@@ -1,10 +1,10 @@
 import Foundation
 
-/// アプリと Camera Extension で一致している必要がある値。
+/// Values that must match between the app and the camera extension.
 public enum CameraIdentity {
     public static let appBundleID = "com.warabi1062.minamo"
     public static let extensionBundleID = "com.warabi1062.minamo.CameraExtension"
-    /// `ExtensionRetirement` の合図の名前
+    /// The name of the `ExtensionRetirement` signal
     public static let retirementName = "com.warabi1062.minamo.CameraExtension.retire"
 
     public static let deviceID = UUID(uuidString: "8D2C5A3E-6B1F-4E0B-9C57-1A7E0D4F2B61")!

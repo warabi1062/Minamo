@@ -3,7 +3,7 @@ import MinamoShared
 import Observation
 import SystemExtensions
 
-/// Camera Extension のインストールと入れ替え。
+/// Installs and replaces the camera extension.
 @MainActor
 @Observable
 final class CameraExtensionManager: NSObject {
@@ -13,7 +13,7 @@ final class CameraExtensionManager: NSObject {
         case installing
         case needsApproval
         case installed
-        /// Mac の再起動が必要
+        /// The Mac needs to be restarted
         case needsRestart
         case failed(String)
     }
@@ -27,12 +27,12 @@ final class CameraExtensionManager: NSObject {
 
     @ObservationIgnored private let retirement = ExtensionRetirement()
 
-    /// 今の状態を調べ、アプリに同梱した拡張のほうが新しければ入れ替える。
+    /// Checks the current state, and replaces the extension if the bundled one is different.
     func refresh() {
         submit(.propertiesRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .check)
     }
 
-    /// 起動する前から許可待ちだったときは、許可されても知らせが来ないので、自分で確かめ続ける。
+    /// If approval was already pending at launch, macOS never reports when it is granted, so keep checking.
     private func watchApproval() {
         guard approvalWatch == nil else { return }
         approvalWatch = Task { [weak self] in
@@ -46,7 +46,7 @@ final class CameraExtensionManager: NSObject {
     }
 
     func install() {
-        // 有効化できるのは「アプリケーション」に置いたアプリだけ
+        // Only apps in the Applications folder can activate an extension
         guard Bundle.main.bundlePath.hasPrefix("/Applications/") else {
             state = .failed("「アプリケーション」フォルダに移してから、もう一度開いてください")
             return
@@ -55,7 +55,7 @@ final class CameraExtensionManager: NSObject {
         submit(.activationRequest(forExtensionWithIdentifier: CameraIdentity.extensionBundleID, queue: .main), .install)
     }
 
-    /// 動いている古い拡張を終わらせてから、同梱の拡張に入れ替える。
+    /// Shuts down the running extension, then replaces it with the bundled one.
     private func replace(version: String) {
         state = .installing
         retirement.request(version: version)
@@ -65,9 +65,9 @@ final class CameraExtensionManager: NSObject {
         }
     }
 
-    /// 古い拡張が終わり、起動し直されてまた終わるまで待つ時間。macOS が次に起動し直す（約 10 秒後）より短くする
+    /// Time for the old extension to exit, get relaunched, and exit again. Shorter than the time macOS waits before relaunching it once more (about 10 seconds)
     private static let retirementTime = Duration.seconds(1)
-    /// 新しい拡張が起動し、カメラを登録し終えるまで待つ時間
+    /// Time for the new extension to start and register its camera
     private static let registrationTime = Duration.seconds(2)
 
     func openSystemSettings() {
@@ -120,7 +120,7 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
             case .install:
                 retirement.cancel()
                 guard result != .willCompleteAfterReboot else { return state = .needsRestart }
-                // 拡張がカメラを登録し終える前に一覧を読むと、このアプリからはずっと見えなくなる
+                // If the app reads the camera list before the extension registers its camera, it never sees that camera
                 Task {
                     try? await Task.sleep(for: Self.registrationTime)
                     if state == .installing { state = .installed }
@@ -134,7 +134,7 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
         MainActor.assumeIsolated {
             let kind = kinds.removeValue(forKey: ObjectIdentifier(request))
             if kind == .install { retirement.cancel() }
-            // 調べられないのは、まだ入れていないときと同じ扱いにする
+            // Treat a failed check as not installed
             state = kind == .check ? .notInstalled : .failed(Self.message(for: error))
         }
     }
@@ -142,7 +142,7 @@ extension CameraExtensionManager: OSSystemExtensionRequestDelegate {
     nonisolated func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
         MainActor.assumeIsolated {
             kinds[ObjectIdentifier(request)] = nil
-            // インストールの途中なら、その結果を待つ
+            // If an installation is in progress, wait for its result
             guard state != .installing else { return }
             let current = properties.filter { !$0.isUninstalling }
             if current.contains(where: \.isAwaitingUserApproval) {

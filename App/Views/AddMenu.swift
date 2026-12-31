@@ -1,11 +1,11 @@
 import MinamoCore
 import SwiftUI
 
-/// 追加の一覧の 1 項目。
+/// An item in the add menu.
 struct AddEntry: Identifiable {
     enum Section: Hashable {
         case source, otherScenes, merge, value, file
-        /// 分類ごとに分ける。分類のないものは nil
+        /// Grouped by category. nil if there is none
         case filter(String?)
 
         var title: String {
@@ -19,7 +19,7 @@ struct AddEntry: Identifiable {
             }
         }
 
-        /// 数が増えやすいので、右クリックのメニューでは 1 段下げる
+        /// These tend to grow in number, so they go in a submenu of the context menu
         var isNested: Bool {
             switch self {
             case .otherScenes, .filter: true
@@ -28,7 +28,7 @@ struct AddEntry: Identifiable {
         }
     }
 
-    /// 見出しごとにまとめて、出す順に並べる
+    /// Groups the entries by section, in display order
     static func grouped(_ entries: [AddEntry]) -> [(section: Section, entries: [AddEntry])] {
         let groups = Dictionary(grouping: entries, by: \.content.section)
         let categories = groups.keys.compactMap { section -> String?? in
@@ -38,15 +38,15 @@ struct AddEntry: Identifiable {
         return order.compactMap { section in groups[section].map { (section, $0) } }
     }
 
-    /// 何を足すか。名前と説明は、どこから足すときも同じものを出す
+    /// What to add. The name and description are the same wherever it is added from
     struct Content {
         var title: String
         var section: Section
         var symbol: String
-        /// 日本語入力にしなくても探せるように、名前のほかに照らす文字
+        /// Extra text to match, so that items can be found without a Japanese input method
         var keyword: String
         var about: String
-        /// 見本を出すフィルターのファイル名
+        /// The file name of the filter to show a sample of
         var sample: String?
 
         static let syphon = Content(
@@ -73,7 +73,7 @@ struct AddEntry: Identifiable {
             Content(title: source.name, section: .otherScenes, symbol: source.kind.symbolName, keyword: "", about: "ほかのシーンと同じソースを、このシーンにも置く")
         }
 
-        /// - Parameter parameter: つなぐ設定まで選ぶときの、その設定
+        /// - Parameter parameter: The parameter to connect to, when the choice includes one
         static func filter(_ entry: FilterLibrary.Entry, parameter: FilterDefinition.Parameter? = nil) -> Content {
             Content(
                 title: parameter.map { "\(entry.name) › \($0.label)" } ?? entry.name, section: .filter(entry.definition?.category),
@@ -96,13 +96,13 @@ struct AddEntry: Identifiable {
     }
 }
 
-/// 名前を打って絞り込める追加の一覧。↑↓ で選び、Return で決める。右側に、選んでいるものの説明と見本を出す。
+/// An add menu that filters as you type. ↑↓ selects and Return confirms. The right side shows a description and a sample of the selection.
 struct AddMenu: View {
     let studio: Studio
     let entries: [AddEntry]
-    /// これより高くはしない。すべて並べてもこれより低ければ、その高さにする
+    /// Never taller than this. Shrinks to fit when all items need less
     let maximumHeight: CGFloat
-    /// 選んだもの。Escape でやめたときは nil
+    /// The chosen entry, or nil if canceled with Escape
     let onChoose: (AddEntry?) -> Void
 
     @State private var query = ""
@@ -123,7 +123,7 @@ struct AddMenu: View {
         }
     }
 
-    /// それぞれの項目の下端
+    /// The bottom edge of each item
     private static func rowEnds(_ entries: [AddEntry]) -> [CGFloat] {
         var y: CGFloat = 0
         return entries.indices.map { index in
@@ -139,7 +139,7 @@ struct AddMenu: View {
 
     var body: some View {
         let matches = matches
-        // 絞り込んでも大きさが変わらないように、全部を並べたときの高さにする
+        // Use the height of the full list, so that the size stays the same while filtering
         let full = Self.searchHeight + 1 + (Self.rowEnds(AddEntry.grouped(entries).flatMap(\.entries)).last ?? 0) + Self.bottom
         let height = min(max(full, Self.minimumHeight), max(maximumHeight, Self.minimumHeight))
         HStack(spacing: 0) {
@@ -148,7 +148,7 @@ struct AddMenu: View {
             AddDetail(studio: studio, content: matches.indices.contains(selection) ? matches[selection].content : nil)
         }
         .frame(height: height)
-        // 後ろのノードが透けて、文字が読みにくくならないようにする
+        // Keep the nodes behind from showing through and making the text hard to read
         .background(Color(nsColor: Theme.node).opacity(0.9))
         .onAppear { isFocused = true }
         .onChange(of: query) { selection = 0 }
@@ -199,7 +199,7 @@ struct AddMenu: View {
         }
     }
 
-    /// 下に続きがあることを知らせる。押すと、続きを出す。
+    /// Shows that there are more items below. Clicking it reveals them.
     private func more(_ count: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label("あと\(count)件", systemImage: "chevron.down")
@@ -232,12 +232,12 @@ struct AddMenu: View {
 
     private struct ScrolledKey: PreferenceKey {
         static let defaultValue: CGFloat = 0
-        // 位置を伝えない部品は 0 を返すので、足せば位置だけが残る
+        // Views that don't report a position return 0, so adding them up leaves only the position
         static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
     }
 }
 
-/// 選んでいるものの説明。フィルターなら、動く見本も出す。
+/// Describes the selection. Filters also get a moving sample.
 private struct AddDetail: View {
     let studio: Studio
     let content: AddEntry.Content?
@@ -277,7 +277,7 @@ private struct AddDetail: View {
     }
 }
 
-/// 見本の映像。
+/// The sample video.
 private struct FilterSampleView: NSViewRepresentable {
     let studio: Studio
     let shows: KeyPath<FilterSampler.Frame, CVPixelBuffer>
@@ -301,7 +301,7 @@ private final class SampleCanvas: NSView {
         setAccessibilityElement(false)
     }
 
-    required init?(coder: NSCoder) { fatalError("使わない") }
+    required init?(coder: NSCoder) { fatalError("Not used") }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -315,7 +315,7 @@ private final class SampleCanvas: NSView {
     }
 
     @objc private func update() {
-        // 次の見本を描き始めるまでは、前の絵を残してちらつかせない
+        // Keep the previous image until the next sample is drawn, to avoid flicker
         guard let frame = sampler?.latestFrame else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

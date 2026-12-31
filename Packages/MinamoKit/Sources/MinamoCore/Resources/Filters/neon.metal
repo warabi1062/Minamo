@@ -2,12 +2,12 @@
 // @about "輪郭が光る線になる"
 // @category "光"
 //
-// 輪郭を見つけて、光る線にする。
+// Finds the edges and turns them into glowing lines.
 //
-// ■ 輪郭の見つけ方
-//   左右と上下の、少し離れた 2 か所の色を比べる。違いが大きいところが輪郭になる。
-// ■ 光のにじみ
-//   まわりの輪郭も調べて足すと、光が広がって見える。
+// Finding edges:
+//   Compares colors at two points slightly apart, both horizontally and vertically. Large differences are edges.
+// Glow:
+//   Looking at the edges nearby and adding them up makes the light appear to spread.
 
 // @param strength "強さ"           0.0 1.0  0.8
 // @param width    "線の太さ"       1.0 8.0  2.0
@@ -19,7 +19,7 @@
 
 float edge(float2 uv, Input in) {
     float2 step = width / in.size;
-    // 絵の端を輪郭と間違えないように、内側に収めて読む
+    // Read only inside the image, so that its border isn't mistaken for an edge
     float2 low = 0.5 / in.size, high = 1.0 - low;
     float4 left = in.source(clamp(uv - float2(step.x, 0.0), low, high)), right = in.source(clamp(uv + float2(step.x, 0.0), low, high));
     float4 up = in.source(clamp(uv - float2(0.0, step.y), low, high)), down = in.source(clamp(uv + float2(0.0, step.y), low, high));
@@ -42,7 +42,7 @@ float4 filter(float2 uv, Input in) {
     float line = edge(uv, in);
     light = saturate(line + light / float(samples) * 1.5) * strength;
 
-    // 暗くした元の絵に、光を重ねる。線の中心は白に近づけると、まぶしく見える
+    // Add the light over the darkened original. Lines look bright when their center gets close to white
     c.rgb *= 1.0 - darkness * strength;
     float a = c.a + light * (1.0 - c.a);
     if (a <= 0.0) { return float4(0.0); }

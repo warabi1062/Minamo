@@ -2,10 +2,10 @@
 // @about "輪郭と斜めの線だけの、手描き風の絵にする"
 // @category "色と質感"
 //
-// ■ しくみ
-//   明るさの差が大きいところに輪郭を引き、暗いところには斜めの線を重ねる。暗いほど、線の向きを増やす。
-// ■ 手描きらしさ
-//   読む場所を少しゆがめて、線を揺らす。1 秒に数回だけ描き直すと、手描きのアニメのように動く。
+// How it works:
+//   Draws outlines where the brightness changes sharply, and slanted lines in dark areas. The darker it is, the more directions the lines have.
+// Hand-drawn look:
+//   Distorts the reading position a little to make lines wobble. Redrawing only a few times per second makes it move like hand-drawn animation.
 
 // @param strength "強さ"         0.0 1.0 1.0
 // @param outline  "輪郭の濃さ"   0.0 1.0 0.8
@@ -15,7 +15,7 @@
 // @param wobble   "線の揺れ"     0.0 1.0 0.4
 // @sample size 5
 
-// 0〜1 の、でたらめな数。同じ数を渡すと、必ず同じ数が返る
+// A random number from 0 to 1. The same input always returns the same number
 float random(float a, float b) {
     uint2 v = uint2(int2(floor(float2(a, b))));
     v = v * 1664525u + 1013904223u;
@@ -27,7 +27,7 @@ float random(float a, float b) {
     return float(v.x >> 8u) / 16777216.0;
 }
 
-// でたらめな数の間をなめらかにつないだ、雲のような模様
+// A cloud-like pattern that smoothly connects random numbers
 float noise(float2 p) {
     float2 cell = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
@@ -40,7 +40,7 @@ float brightness(float3 rgb) {
     return dot(rgb, float3(0.299, 0.587, 0.114));
 }
 
-// 透明なところは、白い紙とみなす
+// Treat transparent areas as white paper
 float paper(float2 uv, Input in) {
     float4 c = in.source(clamp(uv, 0.5 / in.size, 1.0 - 0.5 / in.size));
     return mix(1.0, brightness(c.rgb), c.a);

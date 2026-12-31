@@ -2,7 +2,7 @@ import Foundation
 import MinamoCore
 import Observation
 
-/// 編集画面の並べ方。変えたものは、次に起動したときも使う。
+/// The layout of the editor window. Remembered across launches.
 @MainActor
 @Observable
 final class WindowLayout {
@@ -14,7 +14,7 @@ final class WindowLayout {
         didSet { UserDefaults.standard.set(arrangement.rawValue, forKey: Self.arrangementKey) }
     }
 
-    /// プレビューの割合。縦に並べたときと横に並べたときで、別々に覚える
+    /// The preview's share of the window, kept separately for vertical and horizontal layouts
     private var fractions: [PaneArrangement.Axis: Double]
 
     init() {
@@ -25,7 +25,7 @@ final class WindowLayout {
         }
     }
 
-    /// 今の並べ方での、プレビューの割合
+    /// The preview's share in the current layout
     var fraction: Double {
         get { arrangement.axis.flatMap { fractions[$0] } ?? Self.defaultFraction }
         set {

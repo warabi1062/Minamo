@@ -1,8 +1,9 @@
 import AppKit
 
-/// メニューバーの「編集」。文字入力でもコピーや取り消しを使えるようにする。
+/// The Edit menu. Makes copy and undo work in text fields.
 ///
-/// macOS は「編集」に作文ツールや自動入力などを足すが、止める公式の設定がない。開くたびに、足された項目を隠す。
+/// macOS adds Writing Tools, AutoFill and so on to the Edit menu, with no documented way to turn all of them off.
+/// Hides the added items every time the menu opens.
 @MainActor
 final class EditMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: "編集")
