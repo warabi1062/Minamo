@@ -135,7 +135,7 @@ cd Packages/MinamoKit && swift test
 | `CameraExtension/` | 仮想カメラ。受け取った映像を出し、途切れたら待機画像を出す |
 | `Packages/MinamoKit/Sources/MinamoCore/` | ソース・ノードのつながり・合成・フィルター・設定の保存・拡張への送信 |
 | `Packages/MinamoKit/Sources/MinamoShared/` | アプリと拡張で共有する ID と映像の大きさ |
-| `Packages/MinamoKit/Sources/Syphon/` | [Syphon](https://github.com/Syphon/Syphon-Framework) の受信部分（同じフォルダの License.txt に従う） |
+| `Packages/MinamoKit/Sources/Syphon/` | [Syphon](https://github.com/Syphon/Syphon-Framework) の受信部分（同じフォルダの License.txt に従う）。ライセンス文はアプリにも同梱し、「Minamo」メニューの「ライセンス」で読める |
 | `Config/` | 表示名、Info.plist、権限 |
 
 設定は `~/Library/Application Support/Minamo/document.json` に保存する。

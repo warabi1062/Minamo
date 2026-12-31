@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var sceneMenu: SceneMenu?
     private var cameraMenu: CameraMenu?
     private var window: NSWindow?
+    private var licenseWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !waitForPreviousInstance(), activateRunningInstance() { return }
@@ -115,7 +116,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         window?.contentView = nil
         window = nil
+        // メニューも Dock のアイコンも消えるので、ライセンスだけを残さない
+        licenseWindow?.close()
         NSApp.setActivationPolicy(.accessory)
+    }
+
+    // MARK: ライセンス
+
+    @objc func showLicenses(_ sender: Any?) {
+        if licenseWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 600, height: 520),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.title = "ライセンス"
+            window.isReleasedWhenClosed = false
+            window.contentMinSize = NSSize(width: 400, height: 300)
+            let content = NSHostingView(rootView: LicenseView())
+            content.sizingOptions = []
+            window.contentView = content
+            window.center()
+            licenseWindow = window
+        }
+        licenseWindow?.makeKeyAndOrderFront(sender)
     }
 
     /// ログイン時の自動起動なら、画面を開かずに常駐だけする。

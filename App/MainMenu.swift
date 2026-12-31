@@ -7,6 +7,7 @@ enum MainMenu {
         let main = NSMenu()
         add("", to: main, items: [
             item("\(AppInfo.name)について", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            item("ライセンス", #selector(AppDelegate.showLicenses(_:)), ""),
             .separator(),
             item("\(AppInfo.name)を隠す", #selector(NSApplication.hide(_:)), "h"),
             .separator(),
