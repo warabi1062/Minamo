@@ -41,10 +41,7 @@ struct NodeEditor: View {
             IconButton("trash", "削除（X）") { studio.removeSelection() }
                 .disabled(studio.selectedNodeIDs.isEmpty && studio.selectedLink == nil)
             Divider().frame(height: 16)
-            IconButton("rectangle.3.group", "整列") {
-                studio.arrangeNodes()
-                state.fit(studio.nodeLayouts)
-            }
+            IconButton("rectangle.3.group", "ノードを整列（⌥⌘L）") { studio.arrangeNodes() }
             IconButton("arrow.up.left.and.down.right.magnifyingglass", "全体を表示（Home）") { state.fit(studio.nodeLayouts) }
             IconButton("questionmark.circle", "ノードの操作") { showsHelp.toggle() }
                 .popover(isPresented: $showsHelp, arrowEdge: .top) { NodeHelp() }
@@ -129,6 +126,7 @@ struct NodeEditor: View {
             if needsFit { state.fit(studio.nodeLayouts) }
         }
         .onChange(of: studio.document.currentSceneID) { state.fit(studio.nodeLayouts) }
+        .onChange(of: studio.arrangeCount) { state.fit(studio.nodeLayouts) }
         // フィルターの読み込みが終わるとノードの高さが決まる
         .onChange(of: studio.filterEntries.isEmpty) { state.fit(studio.nodeLayouts) }
     }
@@ -438,7 +436,7 @@ private struct NodeHelp: View {
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
         ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),
-        ("M", "オン・オフ"), ("X・Delete", "削除"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
+        ("M", "オン・オフ"), ("X・Delete", "削除"), ("⌥⌘L", "ノードを整列"), ("Home", "全体を表示"), ("⌘スクロール", "拡大縮小"),
     ]
 
     var body: some View {

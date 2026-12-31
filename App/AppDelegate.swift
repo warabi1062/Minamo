@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var studio: Studio?
     private var statusMenu: StatusMenu?
     private let layout = WindowLayout()
-    private lazy var viewMenu = ViewMenu(layout: layout)
+    private var viewMenu: ViewMenu?
     private var sceneMenu: SceneMenu?
     private var cameraMenu: CameraMenu?
     private var window: NSWindow?
@@ -18,7 +18,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             let studio = try Studio()
             self.studio = studio
+            let viewMenu = ViewMenu(layout: layout, studio: studio)
             let sceneMenu = SceneMenu(studio: studio), cameraMenu = CameraMenu(studio: studio)
+            self.viewMenu = viewMenu
             self.sceneMenu = sceneMenu
             self.cameraMenu = cameraMenu
             NSApp.mainMenu = MainMenu.make(view: viewMenu.menu, scene: sceneMenu.menu, camera: cameraMenu.menu)
