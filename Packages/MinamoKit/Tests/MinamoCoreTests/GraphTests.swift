@@ -113,7 +113,7 @@ struct GraphTests {
         let merge = try #require(document.currentScene.graph.output?.mainInput)
         document.updateGraph {
             $0.connect(a, to: InputSocket(node: filter, index: 0))
-            $0.disconnectAll(from: a, .image)
+            $0.disconnectAll(from: a)
         }
         #expect(document.currentScene.graph[merge]?.inputs == [])
         #expect(document.currentScene.graph[filter]?.inputs == [nil])

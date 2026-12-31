@@ -62,6 +62,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     private enum Hit {
         case output(UUID, Signal)
         case input(InputSocket)
+        /// 塞がっている●。つかんでも、線もノードも動かさない
+        case blocked(UUID)
         /// エフェクトの設定項目を開け閉めするところ
         case fold(UUID)
         case shared(UUID)
@@ -85,7 +87,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
         var node: UUID? {
             switch self {
-            case .output(let id, _), .toggle(let id), .original(let id), .shared(let id), .fold(let id), .addEffect(let id, _),
+            case .output(let id, _), .blocked(let id), .toggle(let id), .original(let id), .shared(let id), .fold(let id), .addEffect(let id, _),
                  .parameter(let id, _, _), .lock(let id), .name(let id, _), .setting(let id, _, _),
                  .message(let id, _, _), .value(let id, _, _), .cycle(let id, _, _), .fire(let id), .node(let id): id
             case .input(let socket), .entry(let socket, _): socket.node
@@ -102,6 +104,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                nearest.point.distance(to: point) <= reach { return .output(layout.node.id, nearest.signal) }
             if let nearest = layout.inputSockets.min(by: { $0.point.distance(to: point) < $1.point.distance(to: point) }),
                nearest.point.distance(to: point) <= reach { return .input(nearest.socket) }
+            if layout.blockedSockets.contains(where: { $0.point.distance(to: point) <= reach }) { return .blocked(layout.node.id) }
             guard layout.frame.contains(point) else { continue }
             if layout.lockFrame?.contains(point) == true { return .lock(layout.node.id) }
             if layout.foldFrame?.contains(point) == true { return .fold(layout.node.id) }
@@ -185,6 +188,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case .input(let socket):
             state.pending = .init(from: graph.source(of: socket), signal: socket.signal, socket: socket, end: point)
             drag = .link
+        case .blocked(let id): studio.selectedNodeIDs = [id]
         case .toggle(let id):
             studio.selectedNodeIDs = [id]
             studio.toggleSwitches([id])
@@ -260,7 +264,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     /// Option を押している間は「外す」操作になる。●なら線をすべて外し、ノードならドラッグで線から抜く。
     private func beginDetaching(_ hit: Hit?, at point: CGPoint) -> Bool {
         switch hit {
-        case .output(let id, let signal): studio.document.updateGraph { $0.disconnectAll(from: id, signal) }
+        case .output(let id, _): studio.document.updateGraph { $0.disconnectAll(from: id) }
         case .input(let socket): studio.document.updateGraph { $0.disconnect(socket) }
         case .link, nil: return false
         default:
@@ -766,7 +770,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
             }
             return menu
-        case .output(let node, _), .toggle(let node), .original(let node), .shared(let node), .fold(let node), .addEffect(let node, _),
+        case .output(let node, _), .blocked(let node), .toggle(let node), .original(let node), .shared(let node), .fold(let node), .addEffect(let node, _),
              .node(let node),
              .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _),
              .value(let node, _, _), .cycle(let node, _, _), .fire(let node): id = node

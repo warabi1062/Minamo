@@ -43,10 +43,9 @@ extension Document {
         let graph = currentScene.graph
         let chain = Set(graph.chain(from: itemID).nodes)
         // ほかの映像にもかけているエフェクトは残す
-        removeNodes(chain.union(chain.flatMap { graph[$0]?.effects ?? [] }).filter { id in
-            graph[id]?.isEffect != true
-                || graph.links.allSatisfy { $0.from != id || $0.to.signal == .image && chain.contains(id) || chain.contains($0.to.node) }
-        })
+        removeNodes(chain.union(chain.flatMap { graph[$0]?.effects ?? [] }.filter { effect in
+            graph.links.allSatisfy { $0.from != effect || chain.contains($0.to.node) }
+        }))
     }
 
     /// 重なりの順を変える。

@@ -286,7 +286,8 @@ private struct NodeView: View {
         switch row {
         case .output(let label): outputRow(label)
         case .through: entryRow("映像", isMovable: false, isMoving: false).overlay { outputRow("映像") }
-        case .effectOutput: outputRow("エフェクト")
+            .opacity(layout.isBlocked(.image) ? 0.4 : 1)
+        case .effectOutput: outputRow("エフェクト").opacity(layout.isBlocked(.effect) ? 0.4 : 1)
         case .message(let message):
             Label(message.split(separator: "\n").last.map(String.init) ?? "", systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange).lineLimit(1)
@@ -458,7 +459,18 @@ private struct NodeView: View {
             ForEach(layout.inputSockets + layout.foldedSockets, id: \.socket) { socket, point in
                 dot(point, socket.signal, isFilled: graph.source(of: socket) != nil)
             }
+            ForEach(Array(layout.blockedSockets.enumerated()), id: \.offset) { _, socket in plug(socket.point) }
         }
+    }
+
+    /// 塞がっていて、つなげない●
+    private func plug(_ point: CGPoint) -> some View {
+        let size = 11 * zoom
+        return Circle().fill(Color(white: 0.45))
+            .overlay { Image(systemName: "xmark").font(.system(size: 6.5 * zoom, weight: .heavy)).foregroundStyle(.black.opacity(0.75)) }
+            .overlay { Circle().strokeBorder(.black.opacity(0.5), lineWidth: zoom) }
+            .frame(width: size, height: size)
+            .offset(x: (point.x - node.x) * zoom - size / 2, y: (point.y - node.y) * zoom - size / 2)
     }
 
     /// 同じ色の●どうしをつなげる。色は Blender に合わせ、映像は黄色、エフェクトは紫、数は灰色、オン・オフは桃色
@@ -483,7 +495,7 @@ private struct NodeHelp: View {
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
         ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」や「数値の周期」をつないで変える"), ("オン・オフの桃色の●", "「オン・オフの周期」をつないで切り替える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
-        ("エフェクトを映像の線の上へ", "その映像に直接かける"), ("エフェクトの紫の●", "「エフェクト合成」につないで、まとめてかける"),
+        ("エフェクトを映像の線の上へ", "その映像に直接かける"), ("エフェクトの紫の●", "「エフェクト合成」につないで、まとめてかける"), ("×の付いた●", "反対の使い方をしている間は、つなげない"),
         ("エフェクト合成の行を上下にドラッグ", "かける順を変える（上から順）"), ("エフェクトの見出しの矢印・H", "設定を開く・閉じる"),
         ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),

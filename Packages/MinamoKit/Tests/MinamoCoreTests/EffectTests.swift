@@ -94,39 +94,31 @@ struct EffectTests {
         #expect(graph[next.stack]?.inputs == [second.id])
     }
 
-    @Test mutating func 直接かけながらエフェクト合成にもつなげる() throws {
-        let effect = document.addEffect("c.metal").id, stack = first.id, link = graph.links.first { $0.from == second.id }!
-        document.updateGraph { graph in
-            graph.insert(existing: effect, into: link)
-            graph.connect(effect, to: InputSocket(node: stack, effect: 1))
-        }
-        // 自分の後ろにある「エフェクト合成」につないだので、輪になる
-        #expect(files(stack) == ["a.metal"])
+    @Test mutating func 直接かけるかエフェクト合成につなぐかのどちらか片方だけになる() throws {
+        let effect = document.addEffect("c.metal").id, link = graph.links.first { $0.from == second.id }!
+        let entry = InputSocket(node: effect, index: 0)
+        let other = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0))).id
+        let purple = InputSocket(node: document.addStack(after: other).id, effect: 0), merge = InputSocket(node: graph.output!.mainInput!, index: 0)
+        func outputs() -> [Signal] { graph.availableOutputs(of: graph[effect]!) }
+        #expect(outputs() == [.image, .effect])
 
-        let other = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0))).id, own = document.addStack(after: other).id
-        document.updateGraph { $0.connect(effect, to: InputSocket(node: own, effect: 0)) }
-        #expect(files(own) == ["c.metal"] && graph[effect]?.mainInput == second.id)
+        // 入口か出口のどちらかだけでも、映像をつなぐと「エフェクト合成」にはつなげない
+        document.updateGraph { $0.connect(other, to: entry) }
+        #expect(outputs() == [.image] && !graph.canConnect(effect, to: purple))
+        document.updateGraph { $0.disconnect(entry) }
+        document.updateGraph { $0.connect(effect, to: merge) }
+        #expect(outputs() == [.image] && !graph.canConnect(effect, to: purple))
+        document.updateGraph { $0.disconnectAll(from: effect) }
+
+        // 「エフェクト合成」につなぐと、映像はつなげず、線にも挟めない。ほかの「エフェクト合成」と、追加の入力にはつなげる
+        document.updateGraph { $0.connect(effect, to: purple) }
+        #expect(outputs() == [.effect] && !graph.canConnect(other, to: entry) && !graph.canConnect(effect, to: merge))
+        #expect(graph.canConnect(effect, to: InputSocket(node: first.id, effect: 0)) && graph.canConnect(item, to: InputSocket(node: effect, index: 1)))
+        document.updateGraph { let inserted = $0.insert(existing: effect, into: link); #expect(!inserted) }
         try expectReadable()
 
-        // 出口ごとに線を外せる
-        var copy = graph
-        copy.disconnectAll(from: effect, .effect)
-        #expect(copy[own]?.effects == [] && copy.links.contains { $0.from == effect && $0.to.signal == .image })
-        copy = graph
-        copy.disconnectAll(from: effect, .image)
-        #expect(copy[own]?.effects == [effect] && !copy.links.contains { $0.from == effect && $0.to.signal == .image })
-
-        // 元のソースを消しても、ほかの映像にかけている間は残る
-        document.removeItem(item)
-        #expect(files(own) == ["c.metal"] && graph[effect]?.mainInput == nil)
-        document.removeItem(other)
-        #expect(!graph.nodes.contains { $0.isStack })
-    }
-
-    @Test mutating func エフェクト合成だけにつないだエフェクトの一本目の映像は使わない() {
-        let other = document.addSource(name: "B", kind: .color(ColorSettings(red: 0, green: 1, blue: 0)), at: .zero, to: InputSocket(node: first.effect, index: 0)).id
-        #expect(graph[first.effect]?.mainInput == other && !graph.usedNodes.contains(other))
-        #expect(graph.items.map(\.id) == [item, other])
+        document.updateGraph { $0.disconnect(purple) }
+        #expect(outputs() == [.image, .effect])
     }
 
     @Test mutating func 一つのエフェクトをいくつにもつなげる() throws {

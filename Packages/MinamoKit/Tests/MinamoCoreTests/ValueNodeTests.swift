@@ -60,7 +60,7 @@ struct ValueNodeTests {
         var removed = document, detached = document, disconnected = document
         removed.removeNodes([value])
         detached.updateGraph { $0.detach([value]) }
-        disconnected.updateGraph { $0.disconnectAll(from: value, .number) }
+        disconnected.updateGraph { $0.disconnectAll(from: value) }
         for result in [removed, detached, disconnected] {
             #expect(result.currentScene.graph[filter.effect]?.effect?.valueInputs == [:])
             #expect(result.currentScene.graph[filter.id]?.inputs == [item])

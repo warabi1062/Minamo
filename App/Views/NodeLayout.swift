@@ -4,7 +4,8 @@ import SwiftUI
 /// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
 ///
 /// 上から、見出し → 映像の入口 → 出口 → スイッチ → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
-/// エフェクトの出口は、かけた後の映像と、「エフェクト合成」につなぐものの 2 つ。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
+/// エフェクトの出口は、かけた後の映像と、「エフェクト合成」につなぐものの 2 つで、
+/// 片方をつなぐと、もう片方は塞がる。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
@@ -58,9 +59,12 @@ struct NodeLayout {
     let node: Node
     let rows: [Row]
     private let isShared: Bool
+    /// 今つなげる出口。エフェクトの、残りの出口（映像なら入口も）は塞がっている
+    private let availableOutputs: [Signal]
 
     init(_ node: Node, studio: Studio) {
         self.node = node
+        availableOutputs = studio.document.currentScene.graph.availableOutputs(of: node)
         isShared = node.effect.map { studio.document.users(ofFilter: $0.filterID) > 1 } ?? false
         switch node.kind {
         case .source(let item):
@@ -200,7 +204,21 @@ struct NodeLayout {
             case .effectOutput: .effect
             default: nil
             }
-            return signal.map { ($0, CGPoint(x: frame.maxX, y: frame(ofRow: index).midY)) }
+            return signal.flatMap { isBlocked($0) ? nil : $0 }.map { ($0, CGPoint(x: frame.maxX, y: frame(ofRow: index).midY)) }
+        }
+    }
+
+    func isBlocked(_ signal: Signal) -> Bool { !availableOutputs.contains(signal) }
+
+    /// 塞がっている●。つかめず、線もつなげない
+    var blockedSockets: [(signal: Signal, point: CGPoint)] {
+        rows.enumerated().flatMap { index, row -> [(signal: Signal, point: CGPoint)] in
+            let y = frame(ofRow: index).midY
+            return switch row {
+            case .through where isBlocked(.image): [(.image, CGPoint(x: node.x, y: y)), (.image, CGPoint(x: frame.maxX, y: y))]
+            case .effectOutput where isBlocked(.effect): [(.effect, CGPoint(x: frame.maxX, y: y))]
+            default: []
+            }
         }
     }
 
@@ -220,6 +238,7 @@ struct NodeLayout {
             let socket: InputSocket
             switch value {
             case .input(let index, _): socket = InputSocket(node: node.id, index: index)
+            case .through where isBlocked(.image): return nil
             case .through: socket = InputSocket(node: node.id, index: 0)
             case .toggle: socket = InputSocket(switchOf: node.id)
             case .effect(let index, _): socket = InputSocket(node: node.id, effect: index)
