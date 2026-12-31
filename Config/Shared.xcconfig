@@ -1,7 +1,7 @@
-// 表示名はここだけで決める。アプリ名、カメラ名、待機画像のすべてに使われる
+// The only place that defines the display name. Used for the app, the camera and the standby image
 MINAMO_DISPLAY_NAME = Minamo
 
-// 拡張は、この番号が上がったときに入れ替わる（Scripts/build.sh が日時を入れる）
+// macOS replaces the extension when this changes (Scripts/build.sh sets it to a date and time)
 CURRENT_PROJECT_VERSION = 1
 MARKETING_VERSION = 0.1.0
 
@@ -12,5 +12,5 @@ SUPPORTED_PLATFORMS = macosx
 GENERATE_INFOPLIST_FILE = NO
 ALWAYS_SEARCH_USER_PATHS = NO
 
-// 署名は Scripts/build.sh が Developer ID で行う
+// Scripts/build.sh signs with a Developer ID
 CODE_SIGNING_ALLOWED = NO

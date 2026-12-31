@@ -1,12 +1,12 @@
 #!/bin/bash
-# ビルド → 署名 → 公証 → （--install なら）/Applications へ配置
+# Builds, signs and notarizes the app, and optionally installs it in /Applications. See docs/release.md for the setup.
 #
-#   Scripts/build.sh                 公証済みのアプリを dist/ に作る
-#   Scripts/build.sh --install       さらに /Applications に入れて起動する
+#   Scripts/build.sh                 Create a notarized app in dist/
+#   Scripts/build.sh --install       Also install it in /Applications and open it
 #   Scripts/build.sh --install --skip-notarize
-#                                    公証を省いて素早く試す（拡張に変更がないときだけ使える）
+#                                    Try changes quickly (only if the extension has not changed)
 #   Scripts/build.sh --dmg --version 0.2.0
-#                                    配布用の DMG も dist/ に作る（CI が使う）
+#                                    Also create a DMG in dist/ (used by CI)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,7 +15,7 @@ EXT_ID=$APP_ID.CameraExtension
 TEAM_ID=B2YWFAZNR6
 IDENTITY="${MINAMO_IDENTITY:-Developer ID Application: Kohei Miura ($TEAM_ID)}"
 PROFILE="${MINAMO_PROFILE:-Config/Minamo_Developer_ID.provisionprofile}"
-# 公証の認証情報。CI では API キー、手元ではキーチェーンに保存したものを使う
+# Notarization credentials: an API key on CI, or a profile saved in the keychain locally
 if [ -n "${MINAMO_NOTARY_KEY:-}" ]; then
   NOTARY_AUTH=(--key "$MINAMO_NOTARY_KEY" --key-id "$MINAMO_NOTARY_KEY_ID" --issuer "$MINAMO_NOTARY_ISSUER")
 else
@@ -32,32 +32,32 @@ while [ $# -gt 0 ]; do
     --install) INSTALL=true ;;
     --dmg) DMG=true ;;
     --skip-notarize) NOTARIZE=false ;;
-    --version) APP_VERSION="${2:?--version の後にバージョンを書いてください}"; shift ;;
-    *) echo "使い方: $0 [--install] [--dmg] [--skip-notarize] [--version バージョン]" >&2; exit 2 ;;
+    --version) APP_VERSION="${2:?--version needs a value}"; shift ;;
+    *) echo "Usage: $0 [--install] [--dmg] [--skip-notarize] [--version VERSION]" >&2; exit 2 ;;
   esac
   shift
 done
 
-fail() { echo "エラー: $*" >&2; exit 1; }
+fail() { echo "Error: $*" >&2; exit 1; }
 step() { echo "==> $*"; }
 
-# notarize <送るファイル> <結果を付けるもの>
+# notarize <file to submit> <item to staple the ticket to>
 notarize() {
-  # notarytool は不合格でも成功扱いで終わるので、結果の文字を確かめる
+  # notarytool exits successfully even when the submission is rejected, so check the status it prints
   xcrun notarytool submit "$1" "${NOTARY_AUTH[@]}" --wait 2>&1 | tee .build/notary.log
   if ! grep -q 'status: Accepted' .build/notary.log; then
     ID=$(awk '/^ *id:/ {print $2; exit}' .build/notary.log)
     [ -z "$ID" ] || xcrun notarytool log "$ID" "${NOTARY_AUTH[@]}" >&2 || true
-    fail "公証に通りませんでした"
+    fail "Notarization was rejected"
   fi
   for attempt in 1 2 3 4 5; do
     xcrun stapler staple "$2" && break
-    [ "$attempt" = 5 ] && fail "公証の結果を付けられませんでした: $2"
+    [ "$attempt" = 5 ] && fail "Could not staple the ticket: $2"
     sleep 15
   done
 }
 
-[ -f "$PROFILE" ] || fail "プロビジョニングプロファイルがありません: $PROFILE"
+[ -f "$PROFILE" ] || fail "Provisioning profile not found: $PROFILE"
 
 INSTALLED=/Applications/Minamo.app
 DERIVED=.build/release
@@ -66,48 +66,48 @@ APP=dist/Minamo.app
 EXT_PATH=Contents/Library/SystemExtensions/$EXT_ID.systemextension
 VERSION=$(date -u +%Y%m%d.%H%M%S)
 
-# 拡張は、番号が変わると使う人の Mac で入れ替わる。中身が同じなら、どこで作っても同じ番号になるように、
-# もとになるファイルを最後にコミットした日時を使う。コミットしていない変更があるときは、今の日時にする
+# A new version makes macOS replace the extension. To give the same contents the same version wherever they are built,
+# use the time of the last commit that touched the source files. With uncommitted changes, use the current time
 EXT_SOURCES=(CameraExtension Packages/MinamoKit/Sources/MinamoShared Config/CameraExtension-Info.plist
   Config/CameraExtension.entitlements Config/Shared.xcconfig Minamo.xcodeproj/project.pbxproj)
-[ "$(git rev-parse --is-shallow-repository)" = false ] || fail "Git の履歴が途中までしかないため、拡張の番号を決められません"
+[ "$(git rev-parse --is-shallow-repository)" = false ] || fail "The extension version needs the full Git history, but this is a shallow clone"
 EXT_VERSION=$VERSION
 if [ -z "$(git status --porcelain -- "${EXT_SOURCES[@]}")" ]; then
   EXT_VERSION=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d.%H%M%S -- "${EXT_SOURCES[@]}")
 fi
 
-step "ビルド（${VERSION}、拡張は ${EXT_VERSION}）"
+step "Building ${VERSION} (extension ${EXT_VERSION})"
 mkdir -p .build dist
 xcodebuild -project Minamo.xcodeproj -scheme Minamo -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$DERIVED" \
   CURRENT_PROJECT_VERSION="$VERSION" ${APP_VERSION:+MARKETING_VERSION="$APP_VERSION"} build > .build/build.log 2>&1 \
-  || { grep -E 'error:' .build/build.log >&2 || tail -20 .build/build.log >&2; fail "ビルドに失敗しました（.build/build.log）"; }
+  || { grep -E 'error:' .build/build.log >&2 || tail -20 .build/build.log >&2; fail "Build failed (see .build/build.log)"; }
 
 rm -rf "$APP"
 ditto "$BUILT" "$APP"
 
-# 同じ番号の拡張が入っていれば、公証を待たずに試せるように、それをそのまま使う。
+# If the installed extension has the same version, reuse it, so that changes can be tried without notarizing
 INSTALLED_EXT_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INSTALLED/$EXT_PATH/Contents/Info.plist" 2>/dev/null || true)
 if [ "$EXT_VERSION" = "$INSTALLED_EXT_VERSION" ]; then
-  step "拡張は変更がないので、入っているものを使います"
+  step "The extension has not changed, so using the installed one"
   rm -rf "${APP:?}/$EXT_PATH"
   ditto "$INSTALLED/$EXT_PATH" "$APP/$EXT_PATH"
 else
-  $NOTARIZE || fail "拡張に変更があるため、公証を省けません（--skip-notarize を外してください）"
+  $NOTARIZE || fail "The extension has changed, so it has to be notarized (remove --skip-notarize)"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $EXT_VERSION" "$APP/$EXT_PATH/Contents/Info.plist"
-  step "署名（拡張）"
+  step "Signing the extension"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" \
     --entitlements Config/CameraExtension.entitlements "$APP/$EXT_PATH"
 fi
 
-step "署名（アプリ）"
+step "Signing the app"
 cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
 xattr -cr "$APP"
 codesign --force --options runtime --timestamp --sign "$IDENTITY" --entitlements Config/App.entitlements "$APP"
 codesign --verify --deep --strict "$APP"
 
 if $NOTARIZE; then
-  step "公証（数分かかります）"
+  step "Notarizing (takes a few minutes)"
   ditto -c -k --keepParent "$APP" .build/Minamo.zip
   notarize .build/Minamo.zip "$APP"
   spctl --assess --type execute --verbose=2 "$APP"
@@ -115,34 +115,34 @@ fi
 
 if $DMG; then
   DMG_PATH=dist/Minamo-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist").dmg
-  step "DMG（${DMG_PATH}）"
-  # 開いた窓に、アプリと「アプリケーション」を並べる。背景と並びは Scripts/make-dmg-layout.sh で作ったもの
+  step "Creating ${DMG_PATH}"
+  # The window shows the app next to Applications. The background and layout come from Scripts/make-dmg-layout.sh
   rm -rf .build/dmg
   mkdir .build/dmg
   ditto "$APP" .build/dmg/Minamo.app
   ln -s /Applications .build/dmg/Applications
   cp Design/dmg/background.tiff .build/dmg/.background.tiff
   cp Design/dmg/window.dsstore .build/dmg/.DS_Store
-  # 背景は「ボリューム名と場所」で探されるので、ボリューム名にバージョンを入れない
+  # Finder locates the background by volume name and path, so keep the version out of the volume name
   hdiutil create -quiet -ov -volname Minamo -fs HFS+ -format UDZO -srcfolder .build/dmg "$DMG_PATH"
   hdiutil verify -quiet "$DMG_PATH"
   codesign --force --timestamp --sign "$IDENTITY" --identifier "$APP_ID.dmg" "$DMG_PATH"
   if $NOTARIZE; then
-    # 中のアプリにも結果を付けてあるので、取り出した後はネットにつながっていなくても開ける
-    step "DMG の公証（数分かかります）"
+    # The app inside has its own ticket too, so it opens offline after being copied out
+    step "Notarizing the DMG (takes a few minutes)"
     notarize "$DMG_PATH" "$DMG_PATH"
     spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
   fi
 fi
 
 if $INSTALL; then
-  step "$INSTALLED に入れます"
+  step "Installing $INSTALLED"
   pkill -x Minamo || true
   while pgrep -x Minamo > /dev/null; do sleep 0.2; done
   rm -rf "$INSTALLED"
   ditto "$APP" "$INSTALLED"
-  # ditto は元の更新日時を引き継ぐ。新しくしないと、Finder などに古いアイコンが残ることがある
+  # ditto keeps the modification date. Update it, or Finder may keep showing an old icon
   touch "$INSTALLED"
   open "$INSTALLED"
 fi
-step "できました: $($INSTALL && echo "$INSTALLED" || echo "$APP")${DMG_PATH:+ と $DMG_PATH}"
+step "Done: $($INSTALL && echo "$INSTALLED" || echo "$APP")${DMG_PATH:+ and $DMG_PATH}"

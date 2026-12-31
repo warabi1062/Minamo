@@ -1,18 +1,18 @@
 #!/usr/bin/env swift
-// Design/AppIcon.svg から App/AppIcon.icns を作る。SVG を変えたら、リポジトリの直下で実行する。
+// Creates App/AppIcon.icns from Design/AppIcon.svg. Run it at the root of the repository after changing the SVG.
 //
 //   swift Scripts/make-icon.swift
 
 import SwiftUI
 
 let source = "Design/AppIcon.svg", output = "App/AppIcon.icns"
-guard let artwork = NSImage(contentsOfFile: source) else { fatalError("\(source) を読めません") }
+guard let artwork = NSImage(contentsOfFile: source) else { fatalError("Could not read \(source)") }
 
 let iconset = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).iconset")
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
 defer { try? FileManager.default.removeItem(at: iconset) }
 
-/// macOS のアイコンの枠。1024 のうち 824 を角丸の白地にし、まわりに影の余白を残す。
+/// The macOS icon shape: a white rounded square of 824 out of 1024, with room for the shadow around it.
 func render(pixels: Int) -> Data {
     let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
@@ -28,7 +28,7 @@ func render(pixels: Int) -> Data {
     let frame = CGRect(x: 100, y: 100, width: 824, height: 824)
     let tile = RoundedRectangle(cornerRadius: 185, style: .continuous).path(in: frame).cgPath
     context.saveGState()
-    // 影の大きさは拡大率の影響を受けないので、自分で掛ける
+    // Shadow sizes ignore the scale, so multiply them here
     context.setShadow(offset: CGSize(width: 0, height: -10 * scale), blur: 20 * scale, color: CGColor(gray: 0, alpha: 0.3))
     context.setFillColor(.white)
     context.addPath(tile)
@@ -39,7 +39,7 @@ func render(pixels: Int) -> Data {
     return bitmap.representation(using: .png, properties: [:])!
 }
 
-// 32 以下の画像も入れると、macOS 27 で小さく表示したときに灰色の枠が付く。入れなければ、大きい画像をきれいに縮めてくれる
+// Adding images of 32 or less makes macOS 27 draw a gray frame around small icons. Without them, it scales down the larger ones nicely
 for size in [128, 256, 512] {
     try render(pixels: size).write(to: iconset.appending(path: "icon_\(size)x\(size).png"))
     try render(pixels: size * 2).write(to: iconset.appending(path: "icon_\(size)x\(size)@2x.png"))
@@ -47,4 +47,4 @@ for size in [128, 256, 512] {
 
 let iconutil = try Process.run(URL(filePath: "/usr/bin/iconutil"), arguments: ["-c", "icns", "-o", output, iconset.path])
 iconutil.waitUntilExit()
-guard iconutil.terminationStatus == 0 else { fatalError("\(output) を作れませんでした") }
+guard iconutil.terminationStatus == 0 else { fatalError("Could not create \(output)") }

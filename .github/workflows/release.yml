@@ -1,12 +1,12 @@
-# 手動で実行する。入力したバージョンで、テスト・ビルド・署名・公証をして、Releases に下書きを作る。
-# 必要な Secrets と手順は docs/release.md にある。
+# Run manually. Tests, builds, signs and notarizes the given version, and creates a draft release.
+# See docs/release.md for the steps and the required secrets.
 name: Release
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: バージョン（例 0.2.0）
+        description: Version (such as 0.2.0)
         type: string
         required: true
 
@@ -25,21 +25,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # 拡張の番号を、Git の履歴から決めるため
+          fetch-depth: 0 # The extension version comes from the Git history
 
-      - name: バージョンを確かめる
+      - name: Check the version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::main で実行してください"; exit 1; }
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::バージョンは 0.2.0 の形にしてください"; exit 1; }
-          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then echo "::error::v$VERSION のタグはもうあります"; exit 1; fi
-          if gh release view "v$VERSION" > /dev/null 2>&1; then echo "::error::v$VERSION の下書きがもうあります。作り直すときは、先に消してください"; exit 1; fi
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Run this on main"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The version must look like 0.2.0"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then echo "::error::The tag v$VERSION already exists"; exit 1; fi
+          if gh release view "v$VERSION" > /dev/null 2>&1; then echo "::error::A draft for v$VERSION already exists. Delete it first to redo it"; exit 1; fi
 
-      - name: テスト
+      - name: Test
         run: swift test --package-path Packages/MinamoKit
 
-      - name: 証明書などを用意する
+      - name: Set up signing
         env:
           CERTIFICATE_P12_BASE64: ${{ secrets.CERTIFICATE_P12_BASE64 }}
           CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
@@ -47,7 +47,7 @@ jobs:
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
         run: |
           for name in CERTIFICATE_P12_BASE64 CERTIFICATE_PASSWORD PROVISIONING_PROFILE_BASE64 NOTARY_KEY_P8; do
-            [ -n "${!name}" ] || { echo "::error::Secrets に $name がありません（docs/release.md）"; exit 1; }
+            [ -n "${!name}" ] || { echo "::error::The secret $name is missing (see docs/release.md)"; exit 1; }
           done
           umask 077
           printf '%s' "$CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
@@ -64,7 +64,7 @@ jobs:
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm "$RUNNER_TEMP/certificate.p12"
 
-      - name: ビルド・署名・公証
+      - name: Build, sign and notarize
         env:
           MINAMO_PROFILE: ${{ runner.temp }}/minamo.provisionprofile
           MINAMO_NOTARY_KEY: ${{ runner.temp }}/notary.p8
@@ -72,9 +72,9 @@ jobs:
           MINAMO_NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
         run: Scripts/build.sh --dmg --version "$VERSION"
 
-      - name: Releases に下書きを作る
+      - name: Create a draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # タグは、下書きを公開したときに、このコミットに付く
+          # Publishing the draft adds the tag to this commit
           gh release create "v$VERSION" "dist/Minamo-$VERSION.dmg" --draft --target "$GITHUB_SHA" --generate-notes --title "Minamo $VERSION"
