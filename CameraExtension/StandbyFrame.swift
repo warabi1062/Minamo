@@ -6,14 +6,15 @@ import MinamoShared
 final class StandbyFrame {
     private let buffer: CVPixelBuffer
     private let format: CMFormatDescription
+    private let duration: CMTime
 
-    init?(name: String) {
+    init?(name: String, format output: OutputFormat) {
         let attributes: [CFString: Any] = [
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
             kCVPixelBufferCGBitmapContextCompatibilityKey: true,
         ]
         var created: CVPixelBuffer?
-        CVPixelBufferCreate(nil, OutputFormat.width, OutputFormat.height, kCVPixelFormatType_32BGRA,
+        CVPixelBufferCreate(nil, output.width, output.height, kCVPixelFormatType_32BGRA,
                             attributes as CFDictionary, &created)
         guard let created else { return nil }
         Self.draw(name: name, into: created)
@@ -22,11 +23,12 @@ final class StandbyFrame {
         guard let description else { return nil }
         buffer = created
         format = description
+        duration = output.frameDuration
     }
 
     func makeSample() -> CMSampleBuffer? {
         var timing = CMSampleTimingInfo(
-            duration: CMTime(value: 1, timescale: CMTimeScale(OutputFormat.framesPerSecond)),
+            duration: duration,
             presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         CMSampleBufferCreateReadyWithImageBuffer(
@@ -37,12 +39,16 @@ final class StandbyFrame {
     private static func draw(name: String, into buffer: CVPixelBuffer) {
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         guard let space = CGColorSpace(name: CGColorSpace.sRGB), let context = CGContext(
-            data: CVPixelBufferGetBaseAddress(buffer), width: OutputFormat.width, height: OutputFormat.height,
+            data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
             bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: space,
             bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
 
-        let bounds = CGRect(x: 0, y: 0, width: OutputFormat.width, height: OutputFormat.height)
+        // 高さ 1080 のつもりで描き、実際の大きさに合わせる
+        let scale = CGFloat(height) / 1080
+        context.scaleBy(x: scale, y: scale)
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(width) / scale, height: 1080)
         let colors = [CGColor(srgbRed: 0.05, green: 0.10, blue: 0.16, alpha: 1), CGColor(srgbRed: 0.12, green: 0.26, blue: 0.34, alpha: 1)]
         if let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 1]) {
             context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: bounds.maxY), options: [])

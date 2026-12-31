@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// プレビュー上での移動・拡大縮小・吸着の計算。座標はすべて出力（1920×1080、左上原点）。
+/// プレビュー上での移動・拡大縮小・吸着の計算。座標はすべて 1920×1080、左上原点。実際に出す大きさには、描いた後で合わせる。
 public enum ResizeHandle: CaseIterable, Sendable {
     case topLeft, top, topRight, left, right, bottomLeft, bottom, bottomRight
 

@@ -2,6 +2,7 @@ import CoreVideo
 import Foundation
 import ImageIO
 import Testing
+import MinamoShared
 import UniformTypeIdentifiers
 @testable import MinamoCore
 
@@ -672,7 +673,7 @@ struct RenderTests {
 
     @Test func 映像が30fpsで出続ける() async throws {
         let engine = try engine()
-        engine.start { _ in }
+        engine.start { _, _ in }
         try await Task.sleep(for: .seconds(2.5))
         let info = try #require(engine.latestFrame).info
         engine.stop()

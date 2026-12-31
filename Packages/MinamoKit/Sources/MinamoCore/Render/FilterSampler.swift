@@ -60,7 +60,7 @@ public final class FilterSampler: @unchecked Sendable {
             guard let file else { return }
             let start = ProcessInfo.processInfo.systemUptime
             let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now(), repeating: 1.0 / Double(OutputFormat.framesPerSecond))
+            timer.schedule(deadline: .now(), repeating: 1.0 / Double(OutputFormat.standard.framesPerSecond))
             timer.setEventHandler { [weak self] in
                 autoreleasepool {
                     guard let self, let frame = self.draw(file, time: ProcessInfo.processInfo.systemUptime - start) else { return }
@@ -77,10 +77,11 @@ public final class FilterSampler: @unchecked Sendable {
         guard let definition = filters.compiled(file)?.definition,
               let original = frames.next(), let filtered = frames.next(), let commands = commandQueue.makeCommandBuffer() else { return nil }
         let isLifted = definition.drawsBehind && definition.padding != .pixels(0)
-        let before = originalCompositor.render(scene.document(at: time, isLifted: isLifted), time: time, into: original.texture, commands: commands)
+        let canvas = CGSize(width: Self.width, height: Self.height)
+        let before = originalCompositor.render(scene.document(at: time, isLifted: isLifted), time: time, canvas: canvas, into: original.texture, commands: commands)
         let after = filteredCompositor.render(
             scene.document(at: time, isLifted: isLifted, filter: (file, definition)),
-            time: time, into: filtered.texture, commands: commands)
+            time: time, canvas: canvas, into: filtered.texture, commands: commands)
         commands.commit()
         commands.waitUntilCompleted()
         guard commands.status == .completed, [before, after].allSatisfy({ $0.values.allSatisfy { $0.size != nil } }) else { return nil }
