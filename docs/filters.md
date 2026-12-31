@@ -1,22 +1,22 @@
-# フィルターの書き方
+# Writing filters
 
-フィルターは、拡張子が `.metal` のファイル 1 つ。次のフォルダに置くと一覧に出て、保存するたびに映像へ反映される。
+A filter is a single file with the extension `.metal`. Put it in this folder, and it appears in the app. The video updates every time you save.
 
 ```
 ~/Library/Application Support/Minamo/Filters
 ```
 
-ノード欄の「追加」の一覧の「新しく作る…」でひな形ができる。もらったファイルは、「追加」の一覧の「取り込む…」で選ぶか、ノード欄にドラッグすると、このフォルダにコピーされる。
+- To start from a template, open the add menu (追加) in the node editor and choose 新しく作る… (New)
+- To start from a built-in filter, right-click its node and choose コピーを作って編集… (Edit a Copy)
+- To use a file from someone else, drop it on the node editor. It is copied to the folder
 
-拡張子は同じでも、ほかのアプリやゲーム用に書かれた `.metal` は使えない。
+`.metal` files written for other apps or games don't work, even though they have the same extension.
 
-同梱のフィルターは、ノードの右クリックの「コピーを作って編集…」で手本にできる。
-
-## いちばん小さい例
+## A minimal example
 
 ```metal
-// @name "反転"
-// @param strength "強さ" 0.0 1.0 0.5
+// @name "Invert"
+// @param strength "Strength" 0.0 1.0 0.5
 
 float4 filter(float2 uv, Input in) {
     float4 c = in.source(uv);
@@ -25,71 +25,60 @@ float4 filter(float2 uv, Input in) {
 }
 ```
 
-`filter` は 1 ピクセルごとに呼ばれ、返した色がそのまま新しい色になる。`#include` などの準備はいらない。補助の関数は自由に足せる。
+`filter` is called for every pixel, and the color it returns becomes the new color. No `#include` or other setup is needed. Add helper functions freely.
 
-## 使えるもの
+## What you can use
 
-| 書き方 | 内容 |
+| Code | Meaning |
 |---|---|
-| `uv` | 位置。左上が (0, 0)、右下が (1, 1) |
-| `in.source(uv)` | その位置の色。範囲の外は透明 |
-| `in.size` | 元の絵の大きさ（ピクセル）。`offset / in.size` で、ピクセル数を uv の幅に直せる |
-| `in.time` | 経過時間（秒） |
+| `uv` | The position. (0, 0) is the top left and (1, 1) is the bottom right |
+| `in.source(uv)` | The color at that position. Transparent outside the image |
+| `in.size` | The size of the original image in pixels. `offset / in.size` converts pixels to `uv` |
+| `in.time` | Elapsed time in seconds |
 
-色は `rgb` も `a`（不透明度）も 0〜1。`rgb` は画像編集ソフトなどで見るのと同じ値（sRGB）で、`a` は掛かっていない。返すときも同じ形にする。
+Both `rgb` and `a` (opacity) are 0 to 1. `rgb` holds sRGB values, the same as in an image editor, and is not premultiplied by `a`. Return colors in the same form.
 
-## 名前: `@name`
+## Sliders: `@param`
 
 ```metal
-// @name "名前"
+// @param name "Label" minimum maximum default
 ```
 
-画面に出る名前になる。書かなければファイル名が出る。設定はファイル名で結び付いているので、名前は後から変えてよい。
+This adds a slider to the node. Any function can use the name directly as a `float`. When you edit the file, parameters with the same name keep their values.
 
-## 説明・分類・見本: `@about`・`@category`・`@sample`
+## Name and description: `@name`, `@about`, `@category`, `@sample`
 
 ```metal
-// @about "色を反転する"
-// @category "色と質感"
+// @name "Invert"
+// @about "Inverts the colors"
+// @category "Color"
 // @sample strength 1.0
 ```
 
-追加の一覧で選ぶと、`@about` の説明と、そのフィルターを実際にかけた動く見本が出る。どれも書かなくてもよい。
+All of these are optional.
 
-- `@category` は、一覧で出す見出し。同梱のフィルターは「基本」「光」「色と質感」「動きと変形」「背景」に分けてある。ほかの名前を書くと、新しい見出しができる。書かなければ「その他」に入る
-- 見本には `@param` の初期値を使う。初期値では効果がわからないときだけ、`@sample 名前 値` で見本用の値を書く。1 行に 1 つ、いくつでも書ける
-- `@sample` は、足したノードの値には影響しない
-- 見本は、背景の前でキャラクターが動く映像。`@padding` で外側にも描くフィルターと、`@behind` のフィルターは、キャラクターだけにかかる。`@input` には、動く丸がつながる
+- `@name` is the name shown in the app. Without it, the file name is used. Settings are tied to the file name, so the name can change at any time
+- `@about` is shown in the add menu, next to a moving sample of the filter
+- `@category` is the section of the add menu. The built-in ones are 基本 (basic), 光 (light), 色と質感 (color and texture), 動きと変形 (motion and distortion) and 背景 (background). Any other name creates a new section
+- `@sample` sets a value for the sample only, for when the defaults don't show what the filter does. Write one per line
 
-## スライダー: `@param`
+## Drawing outside the image: `@padding`
 
-```metal
-// @param 名前 "ラベル" 最小 最大 初期値
-```
-
-画面にスライダーが出て、どの関数の中でも名前をそのまま `float` として使える。ファイルを書き換えても、名前が同じ項目の値は引き継ぐ。
-
-## 外側にも描く: `@padding`
-
-ふつうは元の絵の大きさの中にしか描けない。縁取りや影のように外へはみ出すときは、広げるピクセル数を書く。
+Filters normally draw only within the size of the original image. For outlines, shadows and anything else that goes beyond it, write how many pixels to add.
 
 ```metal
 // @padding 20
 // @padding width
 ```
 
-`@param` の名前を書くと、その値と同じだけ広がる。広げたところでは `uv` が 0 より小さく、または 1 より大きくなる。上限は 256。
+The name of a `@param` adds as much as its value. In the added area, `uv` is below 0 or above 1. The maximum is 256.
 
-## 後ろに敷く: `@behind`
+## Drawing behind the image: `@behind`
 
-```metal
-// @behind
-```
-
-影や縁取りのように、元の絵の後ろに何かを足すときに書く。`filter` は**足すものだけ**を返し、元の絵はアプリが上に重ねる。
+Use this to add something behind the original, such as a shadow. `filter` returns **only the addition**, and the app draws the original on top.
 
 ```metal
-// @name "かんたんな影"
+// @name "Simple shadow"
 // @behind
 // @padding 20
 
@@ -98,34 +87,29 @@ float4 filter(float2 uv, Input in) {
 }
 ```
 
-- エフェクトに「元の絵も重ねる」のスイッチが付く。オフにすると、足したものだけが出るので、影だけに別のフィルターをかけられる
-- 元の絵に隠れるところも、省かずに返す。省くと、足したものだけを動かしたときに穴が見える
-- 「元の絵も重ねる」がオフのエフェクトは、オフにすると何も出さない
-- `@previous` とは一緒に使えない
-- 色を変える、ゆがめるなど、絵そのものを変えるフィルターには書かない
+- The node gets a switch, 元の絵も重ねる (overlay the original). With it off, only the addition comes out, so other filters can be applied to the shadow alone. An effect set this way outputs nothing while it is switched off
+- Fill the area hidden by the original too. Otherwise a hole shows when the addition is moved on its own
+- Can't be combined with `@previous`
+- Don't use it for filters that change the image itself
 
-## 入力を増やす: `@input`
+## More inputs: `@input`
 
 ```metal
-// @input 名前 "ラベル"
+// @input name "Label"
 ```
 
-ノードに入力が増え、`in.名前(uv)` でその絵の色を読める。4 つまで足せる。同梱の「マスク」が見本。
+This adds an input to the node, and `in.name(uv)` reads its color. Up to 4 can be added. The built-in mask filter (マスク) is an example.
 
-- 位置は画面で見たとおりに重なる。`uv` は 1 本目の絵の位置のまま使えばよい
-- つないでいない入力がある間は、フィルター全体が素通しになる
-- `source`・`size`・`time` は名前に使えない
+- Images line up as they appear on screen, so use the same `uv` as for the first one
+- While any input is unconnected, the whole filter passes the image through
+- `source`, `size` and `time` can't be used as names
 
-## 前の絵を使う: `@previous`
+## The previous image: `@previous`
 
-```metal
-// @previous
-```
-
-`in.previous(uv)` で、1 つ前のフレームで自分が返した絵の色を読める。残像のように、時間をまたぐ見た目を作れる。同梱の「残像」「フィードバック」が見本。
+With this, `in.previous(uv)` reads the color this filter returned one frame ago. It makes effects that span time, such as trails.
 
 ```metal
-// @name "かんたんな残像"
+// @name "Simple trail"
 // @previous
 
 float4 filter(float2 uv, Input in) {
@@ -133,40 +117,31 @@ float4 filter(float2 uv, Input in) {
 }
 ```
 
-- 映像は毎秒 30 フレーム。返した絵が次にまた読まれるので、混ぜるたびに薄くなっていく
-- `uv` の意味は `in.source(uv)` と同じ。`@padding` で広げたところも読める
-- 最初のフレームでは透明。シーンを切り替えたとき、オフから戻したとき、元の絵の大きさが変わったとき、ファイルを保存したときも、透明から始まる
-- かけた映像ごとに絵を 1 枚覚えておくので、使わないフィルターには書かない
-- `@input` の名前に `previous` を使っているファイルには書けない
+- The returned image is read again in the next frame, so it fades a little each time. How fast depends on the frame rate, which is 30 or 60 fps
+- `uv` means the same as in `in.source(uv)`, including the area added by `@padding`
+- It starts out transparent. It also starts over after switching scenes, switching the filter back on, a change in the size of the image, or saving the file
+- One image is kept for every video the filter applies to, so leave it out if you don't need it
+- Can't be used in a file that has an `@input` named `previous`
 
-## ときどき効かせるには
+## Effects that come and go
 
-どのフィルターにもスイッチが付くので、「オン・オフの周期」をつなぐだけで、ときどき効く見た目になる。ファイルに書くことはない。
+Every filter has a switch, so connecting an on/off cycle (オン・オフの周期) is enough. The file needs nothing for this.
 
-効くたびに強さを変えたいときは、「強さ」の設定を作り、「数値の周期」をつなぐ。同梱の動きのあるフィルターは、どれも「強さ」が 0 のとき元の絵をそのまま返す。
+To vary the strength each time, add a `strength` parameter and connect a number cycle (数値の周期). Built-in filters that have a `strength` return the original image when it is 0:
 
 ```metal
 if (strength <= 0.0) { return in.source(uv); }
 ```
 
-## かける場所
+## Before and after a merge
 
-フィルターはエフェクトのノードとして置き、映像の線に直接挟むか、「エフェクト合成」につないでかける。「エフェクト合成」では上から順にかかり、同じ順で直列に挟んだときと結果は同じになる。
+- Before a merge node (レイヤー合成), a filter applies to the source at its original size, before it is positioned and scaled
+- After a merge node, it always applies to a 1920×1080 image, which is scaled to the output size at the very end. `@padding` has no effect there
+- Empty areas after a merge are still transparent. The black background is added by the final output, so shadows and outlines follow the combined shape
 
-- 「レイヤー合成」より前では、置く位置や大きさを決める前の絵にかかる。`in.size` は元の映像の大きさ
-- 「レイヤー合成」より後では、いつも 1920×1080 の絵にかかる（出力の大きさには、最後に合わせる）。`@padding` を書いても広がらない
-- 重ねた絵の、何も置いていないところは透明。黒い背景は「最終出力」で付くので、影や縁取りはまとめた輪郭にかかる
+## Mistakes and limits
 
-## 間違えたとき
+If the file has an error, the app shows the reason with a line number and keeps using the last version that worked.
 
-画面に行番号付きで理由が出て、直前の動いていた版で映像を出し続ける。直して保存すると元に戻る。
-
-## できないこと
-
-1 枚の絵に 1 回だけ描く仕組みなので、何段にも分けて描く処理はできない。読める前の絵は、1 つ前に自分が返したものだけ。
-
-ファイルの直下に `constant` の定数は書けない。代わりに `#define` を使う。
-
-```metal
-#define PI 3.14159
-```
+- A filter draws once per frame, so effects that need several passes aren't possible
+- `constant` values can't be declared at the top level of the file. Use `#define` instead
