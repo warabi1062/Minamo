@@ -285,7 +285,7 @@ struct RenderTests {
         var direct = stacked
         direct.updateGraph { graph in
             for effect in graph[node.id]!.effects.reversed() {
-                graph.disconnectAll(from: effect, .effect)
+                graph.disconnectAll(from: effect)
                 graph.insert(existing: effect, into: graph.links.first { $0.from == node.id }!)
             }
         }

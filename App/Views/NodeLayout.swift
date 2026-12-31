@@ -4,7 +4,8 @@ import SwiftUI
 /// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
 ///
 /// 上から、見出し → 映像の入口 → 出口 → スイッチ → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
-/// エフェクトの出口は、かけた後の映像と、「エフェクト合成」につなぐものの 2 つ。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
+/// エフェクトの出口は、かけた後の映像と、「エフェクト合成」につなぐものの 2 つで、
+/// 片方をつなぐと、もう片方は消える。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
@@ -70,7 +71,9 @@ struct NodeLayout {
             if let message = studio.frameInfo.statuses[item.sourceID]?.message { rows.append(.message(message)) }
             self.rows = rows
         case .effect(let effect):
-            rows = [.through, .effectOutput, .toggle] + Self.rows(effect, inputs: Array(node.inputs.dropFirst()), studio: studio)
+            let outputs = studio.document.currentScene.graph.availableOutputs(of: node)
+            rows = (outputs.contains(.image) ? [.through] : []) + (outputs.contains(.effect) ? [.effectOutput] : []) + [.toggle]
+                + Self.rows(effect, inputs: Array(node.inputs.dropFirst()), studio: studio)
         case .stack(let effects):
             let graph = studio.document.currentScene.graph
             rows = [.input(0, "映像"), .output("映像"), .toggle]

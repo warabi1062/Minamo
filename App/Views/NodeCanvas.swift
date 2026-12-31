@@ -260,7 +260,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     /// Option を押している間は「外す」操作になる。●なら線をすべて外し、ノードならドラッグで線から抜く。
     private func beginDetaching(_ hit: Hit?, at point: CGPoint) -> Bool {
         switch hit {
-        case .output(let id, let signal): studio.document.updateGraph { $0.disconnectAll(from: id, signal) }
+        case .output(let id, _): studio.document.updateGraph { $0.disconnectAll(from: id) }
         case .input(let socket): studio.document.updateGraph { $0.disconnect(socket) }
         case .link, nil: return false
         default:
