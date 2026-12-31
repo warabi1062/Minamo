@@ -11,6 +11,7 @@ struct ArrangeTests {
         var inputs: [InputSocket.Port: Double] = [:]
         let count = node.hasImageInput ? node.inputs.count + 1 : 0
         for index in 0..<count { inputs[.image(index)] = Double(40 + index * 24) }
+        if node.filterID != nil { inputs[.toggle] = Double(64 + count * 24) }
         for (row, name) in parameters.enumerated() { inputs[.value(name)] = Double(64 + (count + row) * 24) }
         return NodeShape(height: Double(58 + (count + parameters.count) * 24), output: Double(40 + count * 24), inputs: inputs)
     }

@@ -100,7 +100,7 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 102, g: 102, b: 102)))
         document.updateFilter(second.filterID!) { $0.values["amount"] = 0.6 }
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 204, g: 204, b: 204)))
-        document.updateGraph { $0.update(second.id) { $0.isMuted = true } }
+        document.updateGraph { $0.update(second.id) { $0.isSwitchedOn = false } }
         #expect(try draw(engine, document)[50, 50].isClose(to: Pixel(r: 51, g: 51, b: 51)))
     }
 
@@ -119,7 +119,7 @@ struct RenderTests {
         #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
     }
 
-    @Test func 周期が起きている間だけフィルターに効く() throws {
+    @Test func 数値の周期が選び直した値がフィルターに効く() throws {
         let engine = try engine(filters: ["red.metal": """
             // @param level "強さ" 0 1 1
             float4 filter(float2 uv, Input in) { return float4(level, 0, 0, 1); }
@@ -128,14 +128,52 @@ struct RenderTests {
         let item = document.addSource(name: "a", kind: color(0, 0, 1))
         let filter = document.addFilter("red.metal", after: item.id)
         let cycle = document.addCycle(to: InputSocket(node: filter.id, parameter: "level"))
-        for field in [CycleSettings.Field.peakMaximum, .peakMinimum, .lengthMaximum, .lengthMinimum] { document.updateCycle(cycle.id, field, to: 1) }
+        document.updateCycle(cycle.id, .intervalMinimum, to: 0.1)
+        document.updateCycle(cycle.id, .intervalMaximum, to: 100)
+        document.updateCycle(cycle.id, .valueMinimum, to: 0)
+        document.updateCycle(cycle.id, .valueMaximum, to: 1)
         engine.setDocument(document)
         func red(at time: Double) throws -> Int { Image(try #require(engine.drawFrame(time: time)).buffer)[50, 50].r }
-        #expect(try red(at: 0) == 0)
+        let values = try (0..<8).map { step in
+            engine.fireCycle(cycle.id)
+            return try red(at: Double(step))
+        }
+        #expect(Set(values).count > 3)
+    }
+
+    @Test func オンオフの周期が起きている間だけフィルターがかかる() throws {
+        let engine = try engine(filters: ["half.metal": half])
+        var document = Document()
+        let item = document.addSource(name: "a", kind: color(1, 1, 1))
+        let filter = document.addFilter("half.metal", after: item.id)
+        let cycle = document.addSwitchCycle(to: InputSocket(switchOf: filter.id))
+        for field in [CycleSettings.Field.lengthMaximum, .lengthMinimum] { document.updateCycle(cycle.id, field, to: 1) }
+        engine.setDocument(document)
+        func red(at time: Double) throws -> Int { Image(try #require(engine.drawFrame(time: time)).buffer)[50, 50].r }
+        #expect(try red(at: 0) == 255)
         engine.fireCycle(cycle.id)
-        #expect(try red(at: 1) == 255)
-        #expect(try red(at: 1.9) == 255)
-        #expect(try red(at: 2.1) == 0)
+        #expect(try abs(red(at: 1) - 128) <= 2)
+        #expect(try abs(red(at: 1.9) - 128) <= 2)
+        #expect(try red(at: 2.1) == 255)
+    }
+
+    @Test func ソースとレイヤー合成も周期で切り替わる() throws {
+        let engine = try engine()
+        var document = Document()
+        document.addSource(name: "後ろ", kind: color(1, 0, 0))
+        let front = document.addSource(name: "手前", kind: color(0, 1, 0))
+        let cycle = document.addSwitchCycle(to: InputSocket(switchOf: front.id))
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 255, g: 0, b: 0))
+        engine.fireCycle(cycle.id)
+        #expect(try draw(engine, document)[50, 50] == Pixel(r: 0, g: 255, b: 0))
+
+        // 「レイヤー合成」は、オフの間いちばん上の入力だけを通す
+        document = Document()
+        document.addSource(name: "後ろ", kind: color(1, 0, 0, width: 200))
+        document.addSource(name: "手前", kind: color(0, 1, 0))
+        document.addSwitchCycle(to: InputSocket(switchOf: document.currentScene.graph.output!.mainInput!))
+        let image = try draw(engine, document)
+        #expect(image[50, 50] == Pixel(r: 0, g: 255, b: 0) && image[150, 50] == Pixel(r: 0, g: 0, b: 0))
     }
 
     /// 色と不透明度がなめらかに変わる絵。左上の角のあたりは透明
@@ -216,9 +254,9 @@ struct RenderTests {
 
         // オフにして戻したときと、ソースの大きさが変わったとき
         let copy = document.currentScene.graph.nodes.first { $0.filterID != nil }!.id
-        document.updateGraph { $0.update(copy) { $0.isMuted = true } }
+        document.updateGraph { $0.update(copy) { $0.isSwitchedOn = false } }
         try expect(0)
-        document.updateGraph { $0.update(copy) { $0.isMuted = false } }
+        document.updateGraph { $0.update(copy) { $0.isSwitchedOn = true } }
         try expect(51)
         document.updateSource(item.sourceID) { $0.kind = color(0, 0, 0, width: 104) }
         try expect(51)

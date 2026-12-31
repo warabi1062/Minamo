@@ -73,7 +73,7 @@ final class Compositor {
     }
 
     func render(
-        _ document: Document, numbers: [UUID: Double] = [:], time: Double, into output: MTLTexture, commands: MTLCommandBuffer
+        _ document: Document, cycles: [UUID: CycleReading] = [:], time: Double, into output: MTLTexture, commands: MTLCommandBuffer
     ) -> [UUID: SourceInfo] {
         defer {
             // 次のフレームで読む絵に、上書きしないようにする
@@ -97,7 +97,7 @@ final class Compositor {
 
         var frame = Frame(
             graph: document.currentScene.graph, sources: sources,
-            filters: Dictionary(document.filters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), numbers: numbers,
+            filters: Dictionary(document.filters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), cycles: cycles,
             size: (output.width, output.height), time: time, commands: commands)
         let layer = frame.graph.output?.mainInput.flatMap { draw($0, in: &frame) }
         let final = layer.flatMap { $0.isCanvas ? $0 : merge([$0], in: frame) } ?? merge([], in: frame)
@@ -178,7 +178,7 @@ final class Compositor {
         let graph: Graph
         let sources: [UUID: MTLTexture]
         let filters: [UUID: FilterInstance]
-        let numbers: [UUID: Double]
+        let cycles: [UUID: CycleReading]
         let size: (width: Int, height: Int)
         let time: Double
         let commands: MTLCommandBuffer
@@ -194,17 +194,17 @@ final class Compositor {
         let layer: Layer?
         switch node.kind {
         case .source(let item):
-            layer = item.isVisible
+            layer = frame.graph.isOn(node, cycles: frame.cycles)
                 ? frame.sources[item.sourceID].map { Layer(texture: $0, placement: item.placement) } : nil
         case .filter(let filterID):
             layer = drawFilter(frame.filters[filterID], node: node, in: &frame)
-        case .merge where node.isMuted:
+        case .merge where !frame.graph.isOn(node, cycles: frame.cycles):
             layer = node.mainInput.flatMap { draw($0, in: &frame) }
         case .merge:
             var layers: [Layer] = []
             for case let input? in node.inputs { draw(input, in: &frame).map { layers.append($0) } }
             layer = merge(layers, in: frame)
-        case .output, .value, .cycle:
+        case .output, .value, .cycle, .switchCycle:
             layer = nil
         }
         frame.finished[id] = .some(layer)
@@ -242,9 +242,9 @@ final class Compositor {
     /// 読めないフィルターと、つないでいない入力があるフィルターは、絵をそのまま通す。
     private func drawFilter(_ instance: FilterInstance?, node: Node, in frame: inout Frame) -> Layer? {
         guard var layer = node.mainInput.flatMap({ draw($0, in: &frame) }) else { return nil }
-        guard let instance, !node.isMuted, let filter = library.compiled(instance.file) else { return layer }
+        guard let instance, frame.graph.isOn(node, cycles: frame.cycles), let filter = library.compiled(instance.file) else { return layer }
         let definition = filter.definition
-        let settings = frame.graph.values(of: instance, at: node, numbers: frame.numbers)
+        let settings = frame.graph.values(of: instance, at: node, cycles: frame.cycles)
         let input = layer.texture
 
         var textures = [input]

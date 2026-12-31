@@ -104,7 +104,7 @@ final class PreviewCanvas: NSView {
         if let buffer = studio.engine.latestFrame?.buffer {
             video.contents = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue()
         }
-        guard let item = studio.selectedItem, item.isVisible else {
+        guard let item = studio.selectedItem, studio.isPlaceable(item) else {
             outline.path = nil
             handles.path = nil
             return
@@ -135,7 +135,7 @@ final class PreviewCanvas: NSView {
     // MARK: 操作
 
     private func handle(at point: CGPoint) -> ResizeHandle? {
-        guard let item = studio.selectedItem, item.isVisible, !item.isLocked else { return nil }
+        guard let item = studio.selectedItem, studio.isPlaceable(item), !item.isLocked else { return nil }
         let frame = toView(studio.frame(of: item))
         return ResizeHandle.allCases
             .map { (handle: $0, position: $0.position(in: frame)) }
@@ -150,7 +150,7 @@ final class PreviewCanvas: NSView {
         let scene = studio.document.currentScene
         let used = scene.graph.usedNodes
         return scene.items.first {
-            used.contains($0.id) && $0.isVisible && !$0.isLocked && studio.frame(of: $0).contains(location)
+            used.contains($0.id) && studio.isShown($0) && !$0.isLocked && studio.frame(of: $0).contains(location)
         }
     }
 
@@ -163,7 +163,7 @@ final class PreviewCanvas: NSView {
         }
         // OBS と同じく、選択中のソースは隠れていてもドラッグで動かせる。動かさずに離したら、手前のものを選ぶ
         let hit = item(at: point)
-        if let selected = studio.selectedItem, selected.isVisible, !selected.isLocked,
+        if let selected = studio.selectedItem, studio.isPlaceable(selected), !selected.isLocked,
            studio.frame(of: selected).contains(toCanvas(point)) {
             begin(selected, at: point, handle: nil, clicked: hit?.id)
             return
@@ -188,7 +188,7 @@ final class PreviewCanvas: NSView {
         let snap = event.modifierFlags.contains(.command) ? nil : SnapLines(
             canvas: PlacementEditing.canvas,
             others: studio.document.currentScene.items
-                .filter { $0.id != drag.item.id && $0.isVisible }.map(studio.frame(of:)))
+                .filter { $0.id != drag.item.id && studio.isPlaceable($0) }.map(studio.frame(of:)))
         let distance = Self.snapDistance / scale
         let frame: CGRect
         if let handle = drag.handle {

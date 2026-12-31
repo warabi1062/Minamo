@@ -3,8 +3,8 @@ import SwiftUI
 
 /// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
 ///
-/// 上から、見出し → 映像の入口 → 出口 → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
-/// フィルターの設定項目は、「値」をつなぐ入口も兼ねる。
+/// 上から、見出し → 映像の入口 → 出口 → スイッチ → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
+/// スイッチとフィルターの設定項目は、「値」や周期をつなぐ入口も兼ねる。
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
@@ -12,14 +12,15 @@ struct NodeLayout {
         /// 知らせ。押すと全文が出る
         case message(String)
         case setting(SourceSetting)
+        /// ノードのスイッチ
+        case toggle
         case parameter(FilterDefinition.Parameter)
         /// 「値」ノードの数。出口も兼ねる
         case value(String)
         /// 「周期」ノードの、最小と最大がある設定
         case range(String, CycleSettings.Field, CycleSettings.Field)
-        case field(String, CycleSettings.Field)
-        /// 「周期」ノードを今すぐ起こすボタン
-        case fire
+        /// 「周期」ノードの次の回を、今すぐ始めるボタン
+        case fire(String, symbol: String)
         case input(Int, String)
     }
 
@@ -38,12 +39,10 @@ struct NodeLayout {
     static let header: CGFloat = 28
     static let row: CGFloat = 24
     static let bottom: CGFloat = 6
-    /// 見出しの右端の、オン・オフのボタン
-    static let muteWidth: CGFloat = 28
-    /// その左の、設定を共有している数
+    /// 見出しの右端の、設定を共有している数
     static let sharedWidth: CGFloat = 34
     /// ソースでは同じ場所に、ロックのボタンを置く
-    static let lockWidth: CGFloat = 24
+    static let lockWidth: CGFloat = 30
 
     let node: Node
     let rows: [Row]
@@ -58,13 +57,13 @@ struct NodeLayout {
         switch node.kind {
         case .source(let item):
             let source = studio.document.source(item.sourceID)
-            var rows: [Row] = [.output(source?.kind.label ?? "")]
+            var rows: [Row] = [.output(source?.kind.label ?? ""), .toggle]
             rows += (source.map { Self.settings($0.kind) } ?? []).map { .setting($0) }
             if let message = studio.frameInfo.statuses[item.sourceID]?.message { rows.append(.message(message)) }
             self.rows = rows
         case .filter(let id):
             let entry = studio.document.filter(id).flatMap { studio.filterEntry($0.file) }
-            var rows = inputs(["映像"] + (entry?.definition?.inputs.map(\.label) ?? [])) + [.output("映像")]
+            var rows = inputs(["映像"] + (entry?.definition?.inputs.map(\.label) ?? [])) + [.output("映像"), .toggle]
             if let entry {
                 if let error = entry.error {
                     let state = entry.definition == nil ? "エラーのため、このフィルターは効いていません。ファイルを直して保存すると、また効きます。"
@@ -80,17 +79,24 @@ struct NodeLayout {
             let graph = studio.document.currentScene.graph
             rows = node.inputs.enumerated().map { index, id in
                 .input(index, id.flatMap { graph[$0] }.map { studio.pathTitle(of: $0, in: graph) } ?? "")
-            } + [.input(node.inputs.count, node.inputs.isEmpty ? "ここにつなぐ" : "いちばん後ろに追加"), .output("映像")]
+            } + [.input(node.inputs.count, node.inputs.isEmpty ? "ここにつなぐ" : "いちばん後ろに追加"), .output("映像"), .toggle]
         case .output:
             rows = inputs(["映像"])
         case .value(let value):
             rows = [.value(value.formatted(.number.precision(studio.isCoarseValue(node.id) ? .fractionLength(0...2) : .fractionLength(2...3))))]
         case .cycle:
             let reading = studio.cycles[node.id]
-            let status = reading.map { $0.isActive ? "起きています" : "あと\(Self.duration($0.remaining))" } ?? ""
+            let status = reading.map { "あと\(Self.duration($0.remaining))" } ?? ""
+            rows = [
+                .output(status), .range("間隔（秒）", .intervalMinimum, .intervalMaximum), .range("値", .valueMinimum, .valueMaximum),
+                .fire("今すぐ選び直す", symbol: "arrow.clockwise"),
+            ]
+        case .switchCycle:
+            let reading = studio.cycles[node.id]
+            let status = reading.map { $0.isActive ? "オン" : "オフ・あと\(Self.duration($0.remaining))" } ?? ""
             rows = [
                 .output(status), .range("間隔（秒）", .intervalMinimum, .intervalMaximum), .range("長さ（秒）", .lengthMinimum, .lengthMaximum),
-                .range("起きたときの値", .peakMinimum, .peakMaximum), .field("ふだんの値", .rest), .field("なめらかさ", .smoothness), .fire,
+                .fire("今すぐ試す", symbol: "play.fill"),
             ]
         }
     }
@@ -130,26 +136,21 @@ struct NodeLayout {
         return (maximum.offsetBy(dx: -rangeWidth - rangeGap, dy: 0), maximum)
     }
 
-    var muteFrame: CGRect? {
-        if !node.hasImageOutput { return nil }
-        return CGRect(x: frame.maxX - Self.muteWidth, y: node.y, width: Self.muteWidth, height: Self.header)
-    }
-
     /// 設定を共有しているときだけ押せる
     var sharedFrame: CGRect? {
-        guard node.filterID != nil, let muteFrame else { return nil }
-        return CGRect(x: muteFrame.minX - Self.sharedWidth, y: node.y, width: Self.sharedWidth, height: Self.header)
+        guard node.filterID != nil else { return nil }
+        return CGRect(x: frame.maxX - Self.sharedWidth, y: node.y, width: Self.sharedWidth, height: Self.header)
     }
 
     var lockFrame: CGRect? {
-        guard node.isSource, let muteFrame else { return nil }
-        return CGRect(x: muteFrame.minX - Self.lockWidth, y: node.y, width: Self.lockWidth, height: Self.header)
+        guard node.isSource else { return nil }
+        return CGRect(x: frame.maxX - Self.lockWidth, y: node.y, width: Self.lockWidth, height: Self.header)
     }
 
     /// ノードの名前。ダブルクリックで変えられる
     var nameFrame: CGRect? {
         if node.kind == .output { return nil }
-        let end = (lockFrame ?? sharedFrame ?? muteFrame)?.minX ?? frame.maxX - 8
+        let end = (lockFrame ?? sharedFrame)?.minX ?? frame.maxX - 8
         return CGRect(x: node.x + 24, y: node.y, width: end - node.x - 24, height: Self.header)
     }
 
@@ -179,8 +180,9 @@ struct NodeLayout {
             let socket: InputSocket
             switch value {
             case .input(let index, _): socket = InputSocket(node: node.id, index: index)
+            case .toggle: socket = InputSocket(switchOf: node.id)
             case .parameter(let parameter): socket = InputSocket(node: node.id, parameter: parameter.name)
-            case .output, .message, .setting, .value, .range, .field, .fire: return nil
+            case .output, .message, .setting, .value, .range, .fire: return nil
             }
             return (socket, CGPoint(x: node.x, y: frame(ofRow: row).midY))
         }
@@ -198,7 +200,8 @@ extension Studio {
         case .merge: "レイヤー合成"
         case .output: "最終出力"
         case .value: "値"
-        case .cycle: "周期"
+        case .cycle: "数値の周期"
+        case .switchCycle: "オン・オフの周期"
         }
     }
 
@@ -207,8 +210,7 @@ extension Studio {
         let digits = switch field {
         case .intervalMinimum, .intervalMaximum: 0...1
         case .lengthMinimum, .lengthMaximum: 0...2
-        case .peakMinimum, .peakMaximum, .rest: isCoarseValue(node) ? 0...1 : 2...2
-        case .smoothness: 2...2
+        case .valueMinimum, .valueMaximum: isCoarseValue(node) ? 0...1 : 2...2
         }
         return settings[field].formatted(.number.precision(.fractionLength(digits)).grouping(.never))
     }
@@ -218,8 +220,7 @@ extension Studio {
         switch field {
         case .intervalMinimum, .intervalMaximum: value < 10 ? (20, 0.1) : (200, 1)
         case .lengthMinimum, .lengthMaximum: (10, 0.1)
-        case .peakMinimum, .peakMaximum, .rest: (valueSpan(node), isCoarseValue(node) ? 1 : 0.01)
-        case .smoothness: (1, 0.01)
+        case .valueMinimum, .valueMaximum: (valueSpan(node), isCoarseValue(node) ? 1 : 0.01)
         }
     }
 

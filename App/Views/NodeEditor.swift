@@ -74,9 +74,10 @@ struct NodeEditor: View {
             }
         }
         Section("合成") { Button("レイヤー合成") { add { studio.insertNode(.merge) } } }
-        Section("数値") { 
+        Section("値と周期") {
             Button("値") { add { studio.addValue() } }
-            Button("周期") { add { studio.addCycle() } }
+            Button("数値の周期") { add { studio.addCycle() } }
+            Button("オン・オフの周期") { add { studio.addSwitchCycle() } }
         }
         Divider()
         Button("フィルターを新しく作る…") { studio.createFilter() }
@@ -209,7 +210,8 @@ private struct NodeView: View {
 
     private var node: Node { layout.node }
     private var isSelected: Bool { studio.selectedNodeIDs.contains(node.id) }
-    private var isOff: Bool { node.item.map { !$0.isVisible } ?? node.isMuted }
+    /// 周期で切り替わるノードは、点滅して読みにくくならないように、オフの間も薄くしない
+    private var isOff: Bool { node.hasSwitch && node.switchInput == nil && !node.isSwitchedOn }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -245,10 +247,6 @@ private struct NodeView: View {
             }
             if let item = node.item {
                 Image(systemName: item.isLocked ? "lock.fill" : "lock.open").opacity(item.isLocked ? 1 : 0.5)
-                    .frame(width: (NodeLayout.lockWidth - 5) * zoom)
-            }
-            if node.hasImageOutput {
-                Image(systemName: isOff ? "eye.slash" : "eye").frame(width: (NodeLayout.muteWidth - 10) * zoom)
             }
         }
         .foregroundStyle(.white)
@@ -265,6 +263,7 @@ private struct NodeView: View {
         case .output: "video"
         case .value: "number"
         case .cycle: "metronome"
+        case .switchCycle: "switch.2"
         }
     }
 
@@ -274,7 +273,7 @@ private struct NodeView: View {
         case .filter: Color(red: 0.36, green: 0.31, blue: 0.58)
         case .merge: Color(red: 0.27, green: 0.38, blue: 0.55)
         case .output: Color(red: 0.55, green: 0.25, blue: 0.27)
-        case .value, .cycle: Color(white: 0.38)
+        case .value, .cycle, .switchCycle: Color(white: 0.38)
         }
     }
 
@@ -288,6 +287,7 @@ private struct NodeView: View {
                 .foregroundStyle(.orange).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12 * zoom)
         case .setting(let setting): settingBar(setting)
+        case .toggle: switchBar
         case .parameter(let parameter): parameterBar(parameter)
         case .value(let text): valueBar("", text, ratio: 0)
         case .range(let label, let minimum, let maximum):
@@ -299,10 +299,8 @@ private struct NodeView: View {
                 numberBox(maximum)
             }
             .padding(.leading, 17 * zoom).padding(.trailing, 10 * zoom)
-        case .field(let label, let field):
-            valueBar(label, text(field), ratio: field == .smoothness ? node.cycle?[.smoothness] ?? 0 : 0)
-        case .fire:
-            Label("今すぐ試す", systemImage: "play.fill")
+        case .fire(let label, let symbol):
+            Label(label, systemImage: symbol)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.primary.opacity(0.14)).clipShape(.rect(cornerRadius: 4 * zoom))
                 .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
@@ -370,11 +368,30 @@ private struct NodeView: View {
         .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
     }
 
+    /// 周期をつないだスイッチは、ここでは変えられないので、枠をなくして今の様子だけを見せる。
+    private var switchBar: some View {
+        let isOn = studio.document.currentScene.graph.isOn(node, cycles: studio.cycles)
+        let isLinked = node.switchInput != nil
+        return HStack(spacing: 5 * zoom) {
+            Text(isOn ? "オン" : "オフ")
+            Spacer(minLength: 0)
+            Capsule().fill(isOn ? Color.accentColor : .primary.opacity(0.25))
+                .frame(width: 26 * zoom, height: 14 * zoom)
+                .overlay(alignment: isOn ? .trailing : .leading) { Circle().fill(.white).padding(2 * zoom) }
+                .opacity(isLinked ? 0.6 : 1)
+        }
+        .padding(.horizontal, 7 * zoom)
+        .frame(maxHeight: .infinity)
+        .background(.primary.opacity(isLinked ? 0 : 0.08))
+        .clipShape(.rect(cornerRadius: 4 * zoom))
+        .padding(.horizontal, 10 * zoom).padding(.vertical, 2 * zoom)
+    }
+
     /// 「値」や「周期」をつないだ設定は、ここでは変えられないので、枠をなくして数だけを見せる。
     @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter) -> some View {
         let graph = studio.document.currentScene.graph
         let filter = node.filterID.flatMap { studio.document.filter($0) }
-        let value = parameter.value(in: filter.map { graph.values(of: $0, at: node, numbers: studio.cycles.mapValues(\.value)) } ?? [:])
+        let value = parameter.value(in: filter.map { graph.values(of: $0, at: node, cycles: studio.cycles) } ?? [:])
         let text = value.formatted(parameter.format)
         if node.valueInputs[parameter.name] != nil {
             HStack(spacing: 4 * zoom) {
@@ -408,19 +425,23 @@ private struct NodeView: View {
     private var sockets: some View {
         let graph = studio.document.currentScene.graph
         return ZStack(alignment: .topLeading) {
-            if let point = layout.outputSocket {
-                dot(point, isValue: node.number != nil, isFilled: graph.links.contains { $0.from == node.id })
+            if let point = layout.outputSocket, let signal = node.signal {
+                dot(point, signal, isFilled: graph.links.contains { $0.from == node.id })
             }
             ForEach(layout.inputSockets, id: \.socket) { socket, point in
-                dot(point, isValue: socket.isValue, isFilled: graph.source(of: socket) != nil)
+                dot(point, socket.signal, isFilled: graph.source(of: socket) != nil)
             }
         }
     }
 
-    /// 同じ色の●どうしをつなげる。映像は黄色、数は灰色
-    private func dot(_ point: CGPoint, isValue: Bool, isFilled: Bool) -> some View {
+    /// 同じ色の●どうしをつなげる。色は Blender に合わせ、映像は黄色、数は灰色、オン・オフは桃色
+    private func dot(_ point: CGPoint, _ signal: Signal, isFilled: Bool) -> some View {
         let size = 11 * zoom
-        let color = isValue ? Color(white: 0.6) : .yellow
+        let color: Color = switch signal {
+        case .image: .yellow
+        case .number: Color(white: 0.6)
+        case .toggle: Color(red: 0.9, green: 0.5, blue: 0.75)
+        }
         return Circle().fill(isFilled ? color : Color(nsColor: Theme.node))
             .overlay { Circle().strokeBorder(isFilled ? .black.opacity(0.5) : color, lineWidth: 1.5 * zoom) }
             .frame(width: size, height: size)
@@ -432,7 +453,7 @@ private struct NodeView: View {
 private struct NodeHelp: View {
     private let rows = [
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
-        ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」や「周期」をつないで変える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
+        ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」や「数値の周期」をつないで変える"), ("オン・オフの桃色の●", "「オン・オフの周期」をつないで切り替える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
         ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),

@@ -122,7 +122,7 @@ public final class RenderEngine: @unchecked Sendable {
 
         // テスト映像の間も、ソースの状態は更新し続ける
         let infos = compositor.render(
-            document, numbers: cycles.mapValues(\.value), time: time, into: output, commands: commands)
+            document, cycles: cycles, time: time, into: output, commands: commands)
         if showsTestPattern { compositor.renderTestPattern(time: time, into: output, commands: commands) }
         commands.commit()
         commands.waitUntilCompleted()
