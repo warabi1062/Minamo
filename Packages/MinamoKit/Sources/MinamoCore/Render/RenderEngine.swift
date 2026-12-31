@@ -9,8 +9,6 @@ public final class RenderEngine: @unchecked Sendable {
         /// ソースの元の大きさ。映像がまだないソースは含まない
         public var sourceSizes: [UUID: CGSize] = [:]
         public var statuses: [UUID: SourceStatus] = [:]
-        /// 直近 1 秒に出したフレーム数
-        public var framesPerSecond = 0
         /// 「周期」ノードの今の様子
         public var cycles: [UUID: CycleReading] = [:]
 
@@ -30,7 +28,6 @@ public final class RenderEngine: @unchecked Sendable {
     private let queue = DispatchQueue(label: "minamo.render", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private let startTime = ProcessInfo.processInfo.systemUptime
-    private var frameTimes: [TimeInterval] = []
     private var clock = CycleClock()
     private var frames: FramePool
     /// `frames` と `timer` を合わせてある形式
@@ -101,15 +98,12 @@ public final class RenderEngine: @unchecked Sendable {
     }
 
     private func renderFrame() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard let (buffer, infos, cycles) = drawFrame(time: now - startTime) else { return }
+        let time = ProcessInfo.processInfo.systemUptime - startTime
+        guard let (buffer, infos, cycles) = drawFrame(time: time) else { return }
 
-        frameTimes.append(now)
-        frameTimes.removeAll { $0 <= now - 1 }
         var info = FrameInfo()
         info.sourceSizes = infos.compactMapValues(\.size)
         info.statuses = infos.mapValues(\.status)
-        info.framesPerSecond = frameTimes.count
         info.cycles = cycles
 
         let handler = lock.withLock { () -> (@Sendable (CVPixelBuffer, OutputFormat) -> Void)? in
