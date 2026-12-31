@@ -672,7 +672,6 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             for source in studio.sourcesInOtherScenes { addSource(.source(source), .existing(source.id)) }
         }
         for entry in studio.filterEntries { addNode(.filter(entry), .filter(file: entry.id)) }
-        for filter in studio.document.filters { addNode(.sharedFilter(filter, studio: studio), .sharedFilter(filter.id)) }
         addNode(.merge, .merge)
         return entries
     }

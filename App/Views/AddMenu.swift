@@ -4,14 +4,13 @@ import SwiftUI
 /// 追加の一覧の 1 項目。
 struct AddEntry: Identifiable {
     enum Section: CaseIterable {
-        case source, otherScenes, filter, sharedFilter, merge, value, file
+        case source, otherScenes, filter, merge, value, file
 
         var title: String {
             switch self {
             case .source: "ソース"
             case .otherScenes: "ほかのシーンのソース"
             case .filter: "フィルター"
-            case .sharedFilter: "既存のフィルターと設定を共有"
             case .merge: "合成"
             case .value: "値と周期"
             case .file: "フィルターのファイル"
@@ -19,7 +18,7 @@ struct AddEntry: Identifiable {
         }
 
         /// 数が増えやすいので、右クリックのメニューでは 1 段下げる
-        var isNested: Bool { self == .otherScenes || self == .sharedFilter }
+        var isNested: Bool { self == .otherScenes }
     }
 
     /// 何を足すか。名前と説明は、どこから足すときも同じものを出す
@@ -30,8 +29,8 @@ struct AddEntry: Identifiable {
         /// 日本語入力にしなくても探せるように、名前のほかに照らす文字
         var keyword: String
         var about: String
-        /// フィルターの見本
-        var sample: FilterSampler.Subject?
+        /// 見本を出すフィルターのファイル名
+        var sample: String?
 
         static let syphon = Content(
             title: "Syphon", section: .source, symbol: "antenna.radiowaves.left.and.right", keyword: "syphon",
@@ -58,15 +57,7 @@ struct AddEntry: Identifiable {
         static func filter(_ entry: FilterLibrary.Entry, parameter: FilterDefinition.Parameter? = nil) -> Content {
             Content(
                 title: parameter.map { "\(entry.name) › \($0.label)" } ?? entry.name, section: .filter, symbol: "camera.filters",
-                keyword: entry.id, about: about(entry), sample: entry.definition == nil ? nil : .init(file: entry.id))
-        }
-
-        @MainActor static func sharedFilter(_ filter: FilterInstance, studio: Studio) -> Content {
-            let entry = studio.filterEntry(filter.file)
-            return Content(
-                title: studio.sharedFilterTitle(filter.id), section: .sharedFilter, symbol: "link", keyword: filter.file,
-                about: "今あるノードと設定を共有する。どちらで変えても、両方に反映される",
-                sample: entry?.definition == nil ? nil : .init(file: filter.file, values: filter.values))
+                keyword: entry.id, about: about(entry), sample: entry.definition == nil ? nil : entry.id)
         }
 
         private static func about(_ entry: FilterLibrary.Entry) -> String {

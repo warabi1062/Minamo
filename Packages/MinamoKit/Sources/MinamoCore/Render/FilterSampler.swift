@@ -10,17 +10,6 @@ public final class FilterSampler: @unchecked Sendable {
     public static let width = 640
     public static let height = 360
 
-    public struct Subject: Equatable, Sendable {
-        var file: String
-        /// nil なら、フィルターに書かれた見本の値
-        var values: [String: Double]?
-
-        public init(file: String, values: [String: Double]? = nil) {
-            self.file = file
-            self.values = values
-        }
-    }
-
     public struct Frame: @unchecked Sendable {
         /// かける前
         public let original: CVPixelBuffer
@@ -58,8 +47,8 @@ public final class FilterSampler: @unchecked Sendable {
     /// 最後に描いた 1 枚。描き始めるまでは nil
     public var latestFrame: Frame? { lock.withLock { latest } }
 
-    /// `subject` の見本を描き続ける。nil なら止める。
-    public func show(_ subject: Subject?) {
+    /// `file` のフィルターの見本を描き続ける。nil なら止める。
+    public func show(_ file: String?) {
         let generation = lock.withLock { () -> Int in
             latest = nil
             self.generation += 1
@@ -68,13 +57,13 @@ public final class FilterSampler: @unchecked Sendable {
         queue.async { [self] in
             timer?.cancel()
             timer = nil
-            guard let subject else { return }
+            guard let file else { return }
             let start = ProcessInfo.processInfo.systemUptime
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now(), repeating: 1.0 / Double(OutputFormat.framesPerSecond))
             timer.setEventHandler { [weak self] in
                 autoreleasepool {
-                    guard let self, let frame = self.draw(subject, time: ProcessInfo.processInfo.systemUptime - start) else { return }
+                    guard let self, let frame = self.draw(file, time: ProcessInfo.processInfo.systemUptime - start) else { return }
                     self.lock.withLock { if self.generation == generation { self.latest = frame } }
                 }
             }
@@ -84,12 +73,12 @@ public final class FilterSampler: @unchecked Sendable {
     }
 
     /// 絵やフィルターをまだ読み込めていなければ nil
-    func draw(_ subject: Subject, time: Double) -> Frame? {
-        guard let definition = filters.compiled(subject.file)?.definition,
+    func draw(_ file: String, time: Double) -> Frame? {
+        guard let definition = filters.compiled(file)?.definition,
               let original = frames.next(), let filtered = frames.next(), let commands = commandQueue.makeCommandBuffer() else { return nil }
         let before = originalCompositor.render(scene.document(at: time), time: time, into: original.texture, commands: commands)
         let after = filteredCompositor.render(
-            scene.document(at: time, filter: (subject.file, subject.values ?? definition.sampleValues, definition)),
+            scene.document(at: time, filter: (file, definition)),
             time: time, into: filtered.texture, commands: commands)
         commands.commit()
         commands.waitUntilCompleted()
@@ -123,7 +112,7 @@ private struct SampleScene {
         shapeItem = SceneItem(sourceID: shape.id)
     }
 
-    func document(at time: Double, filter: (file: String, values: [String: Double], definition: FilterDefinition)? = nil) -> Document {
+    func document(at time: Double, filter: (file: String, definition: FilterDefinition)? = nil) -> Document {
         let sway = sin(time * 2 * .pi / 4)
         var item = characterItem
         item.placement = Placement(x: 200 + sway * 110, y: 92 + abs(cos(time * 2 * .pi / 2)) * 8)
@@ -131,7 +120,7 @@ private struct SampleScene {
         var document = Document()
         document.sources = [background, character]
         var instance = filter.map { FilterInstance(file: $0.file) }
-        instance?.values = filter?.values ?? [:]
+        instance?.values = filter?.definition.sampleValues ?? [:]
         document.filters = instance.map { [$0] } ?? []
         let usesShape = filter?.definition.inputs.isEmpty == false
         if usesShape { document.sources.append(shape) }
@@ -145,7 +134,7 @@ private struct SampleScene {
 
             graph.add(Node(id: filterNodeID, kind: .filter(instance.id), x: 0, y: 0))
             // 外側にも描くフィルターは、切り抜かれた絵にかけないと効果が見えない
-            if filter.definition.paddingPixels(values: filter.values) > 0 {
+            if filter.definition.paddingPixels(values: instance.values) > 0 {
                 graph.connect(item.id, to: InputSocket(node: filterNodeID, index: 0))
                 graph.disconnect(InputSocket(node: merge, index: 0))
                 graph.connect(filterNodeID, to: InputSocket(node: merge, index: 0))

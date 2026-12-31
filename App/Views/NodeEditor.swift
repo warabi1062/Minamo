@@ -75,9 +75,6 @@ struct NodeEditor: View {
         ]
             + studio.sourcesInOtherScenes.map { source in entry(.source(source)) { studio.addSource(.existing(source.id)) } }
             + studio.filterEntries.map { filter in entry(.filter(filter)) { studio.insertNode(.filter(file: filter.id)) } }
-            + studio.document.filters.map { filter in
-                entry(.sharedFilter(filter, studio: studio)) { studio.insertNode(.sharedFilter(filter.id)) }
-            }
             + [
                 entry(.merge) { studio.insertNode(.merge) },
                 entry(.value) { studio.addValue() }, entry(.cycle) { studio.addCycle() }, entry(.switchCycle) { studio.addSwitchCycle() },

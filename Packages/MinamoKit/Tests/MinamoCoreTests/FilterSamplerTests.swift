@@ -36,17 +36,16 @@ struct FilterSamplerTests {
         #expect(library.entries.count >= 14)
         for entry in library.entries {
             #expect(entry.definition?.about != nil, "\(entry.id) に説明がない")
-            let subject = FilterSampler.Subject(file: entry.id)
             // 見本の絵は、別のスレッドで読み込まれる
-            for _ in 0..<200 where sampler.draw(subject, time: 0) == nil { try await Task.sleep(for: .milliseconds(10)) }
+            for _ in 0..<200 where sampler.draw(entry.id, time: 0) == nil { try await Task.sleep(for: .milliseconds(10)) }
             var frame: FilterSampler.Frame?
-            for step in 0..<40 { frame = sampler.draw(subject, time: Double(step) / 30) }
+            for step in 0..<40 { frame = sampler.draw(entry.id, time: Double(step) / 30) }
             let last = try #require(frame)
             save(last.filtered, (entry.id as NSString).deletingPathExtension)
             save(last.original, "original")
             #expect(difference(last) > 0.01, "\(entry.id) の見本に違いが出ない")
         }
-        #expect(sampler.draw(.init(file: "missing.metal"), time: 0) == nil)
+        #expect(sampler.draw("missing.metal", time: 0) == nil)
     }
 
     @Test func 説明と見本の値を読み取る() throws {
