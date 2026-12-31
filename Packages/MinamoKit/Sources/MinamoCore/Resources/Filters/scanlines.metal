@@ -1,4 +1,5 @@
 // @name "走査線"
+// @about "古いテレビのような横線を入れる"
 //
 // 古いテレビのような横線を入れる。
 //
@@ -8,6 +9,7 @@
 // @param strength "強さ"       0.0  1.0   0.5
 // @param count    "線の数"     50.0 500.0 200.0
 // @param speed    "流れる速さ" 0.0  10.0  1.0
+// @sample count 60
 
 float4 filter(float2 uv, Input in) {
     float4 c = in.source(uv);

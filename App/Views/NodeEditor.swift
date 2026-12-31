@@ -16,6 +16,7 @@ struct NodeEditor: View {
         var arrangement: PaneArrangement
     }
     @State private var showsHelp = false
+    @State private var showsAddMenu = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,8 +31,17 @@ struct NodeEditor: View {
     private var toolbar: some View {
         HStack(spacing: 4) {
             Text("ノード").font(.headline).padding(.trailing, 6)
-            Menu { addMenu } label: { Label("追加", systemImage: "plus") }
-                .menuStyle(.borderlessButton).fixedSize()
+            Button { showsAddMenu = true } label: {
+                Label("追加", systemImage: "plus")
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            }
+            .buttonStyle(.borderless)
+            .popover(isPresented: $showsAddMenu, arrowEdge: .bottom) {
+                AddMenu(studio: studio, entries: addEntries, maximumHeight: addMenuHeight) { entry in
+                    showsAddMenu = false
+                    entry?.action()
+                }
+            }
                 .help("ソースは、いちばん手前に重ねます。フィルターは、選択中のノードの後（なければ最終出力の直前）に挟みます")
             Spacer()
             IconButton("plus.square.on.square", "複製（⇧D）") { studio.duplicateSelectedNodes(linked: false) }
@@ -49,40 +59,29 @@ struct NodeEditor: View {
         .padding(.horizontal, 10).frame(height: 32)
     }
 
-    @ViewBuilder private var addMenu: some View {
-        Section("ソース") {
-            Button("Syphon") { add { studio.addSource(.syphon) } }
-            Button("画像…") { add { studio.addSource(.image) } }
-            Button("単色") { add { studio.addSource(.color) } }
-            let others = studio.sourcesInOtherScenes
-            if !others.isEmpty {
-                Menu("ほかのシーンのソース") {
-                    ForEach(others) { source in Button(source.name) { add { studio.addSource(.existing(source.id)) } } }
-                }
-            }
+    /// 「追加」ボタンの下から、画面の下端まで
+    private var addMenuHeight: CGFloat {
+        guard let window = NSApp.keyWindow, let screen = window.screen else { return 600 }
+        return window.frame.maxY - screen.visibleFrame.minY - 90
+    }
+
+    private var addEntries: [AddEntry] {
+        func entry(_ content: AddEntry.Content, _ action: @escaping () -> Void) -> AddEntry { AddEntry(content) { add(action) } }
+        func file(_ title: String, _ symbol: String, _ about: String) -> AddEntry.Content {
+            .init(title: title, section: .file, symbol: symbol, keyword: "file", about: about)
         }
-        Section("フィルター") {
-            ForEach(studio.filterEntries) { entry in
-                Button(entry.name) { add { studio.insertNode(.filter(file: entry.id)) } }
-            }
-            if !studio.document.filters.isEmpty {
-                Menu("既存のフィルターと設定を共有") {
-                    ForEach(studio.document.filters) { filter in
-                        Button(studio.sharedFilterTitle(filter.id)) { add { studio.insertNode(.sharedFilter(filter.id)) } }
-                    }
-                }
-            }
-        }
-        Section("合成") { Button("レイヤー合成") { add { studio.insertNode(.merge) } } }
-        Section("値と周期") {
-            Button("値") { add { studio.addValue() } }
-            Button("数値の周期") { add { studio.addCycle() } }
-            Button("オン・オフの周期") { add { studio.addSwitchCycle() } }
-        }
-        Divider()
-        Button("フィルターを新しく作る…") { studio.createFilter() }
-        Button("フィルターのファイルを取り込む…") { add { studio.chooseFilterFiles() } }
-        Button("フィルターのフォルダを開く") { studio.openFilterFolder() }
+        return [
+            entry(.syphon) { studio.addSource(.syphon) }, entry(.image) { studio.addSource(.image) }, entry(.color) { studio.addSource(.color) },
+        ]
+            + studio.sourcesInOtherScenes.map { source in entry(.source(source)) { studio.addSource(.existing(source.id)) } }
+            + studio.filterEntries.map { filter in entry(.filter(filter)) { studio.insertNode(.filter(file: filter.id)) } }
+            + [
+                entry(.merge) { studio.insertNode(.merge) },
+                entry(.value) { studio.addValue() }, entry(.cycle) { studio.addCycle() }, entry(.switchCycle) { studio.addSwitchCycle() },
+                AddEntry(file("新しく作る…", "doc.badge.plus", "ひな形のファイルを作って、編集するアプリで開く")) { studio.createFilter() },
+                entry(file("取り込む…", "square.and.arrow.down", "もらったフィルターのファイルを選んで、使えるようにする")) { studio.chooseFilterFiles() },
+                AddEntry(file("フォルダを開く", "folder", "自作のフィルターが入っているフォルダを開く")) { studio.openFilterFolder() },
+            ]
     }
 
     private func add(_ action: () -> Void) {

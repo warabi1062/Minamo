@@ -41,6 +41,8 @@ final class Studio {
 
     let cameraExtension = CameraExtensionManager()
     @ObservationIgnored let engine: RenderEngine
+    /// 追加の一覧に出す、フィルターの見本。初めて一覧を開いたときに用意する
+    @ObservationIgnored private(set) lazy var sampler = try? engine.makeSampler()
     @ObservationIgnored private let sink = CameraSink()
     @ObservationIgnored private let store = DocumentStore.standard
     @ObservationIgnored private var canSave = true
@@ -325,7 +327,6 @@ final class Studio {
     /// 足すノードの種類
     enum NewNode {
         case filter(file: String)
-        case sharedFilter(UUID)
         case merge
     }
 
@@ -360,7 +361,6 @@ final class Studio {
     func addNode(_ new: NewNode, after previous: UUID? = nil, at point: CGPoint = .zero) -> UUID {
         let node = switch new {
         case .filter(let file): document.addFilter(file, after: previous, x: point.x, y: point.y)
-        case .sharedFilter(let id): document.addFilter(sharing: id, after: previous, x: point.x, y: point.y)
         case .merge: document.addMerge(after: previous, x: point.x, y: point.y)
         }
         selectedNodeIDs = [node.id]
@@ -435,15 +435,6 @@ final class Studio {
         let name = filterEntry(file)?.name ?? (file as NSString).deletingPathExtension
         let number = document.number(ofFilter: id)
         return number == 1 ? name : "\(name) \(number)"
-    }
-
-    /// 設定を選ぶ一覧に出す名前。その設定のノードに名前を付けていれば、それも書く。
-    func sharedFilterTitle(_ id: UUID) -> String {
-        var names: [String] = []
-        for node in document.scenes.flatMap(\.graph.nodes) where node.filterID == id {
-            if let name = node.name, !names.contains(name) { names.append(name) }
-        }
-        return names.isEmpty ? filterTitle(id) : "\(filterTitle(id))（\(names.joined(separator: "、"))）"
     }
 
     func perform(_ work: () throws -> Void) {

@@ -83,12 +83,6 @@ extension Document {
         return add(.filter(filter.id), after: previous, x: x, y: y)
     }
 
-    /// すでにある設定を使うノードを足す。値は連動する。
-    @discardableResult
-    public mutating func addFilter(sharing id: UUID, after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
-        add(.filter(id), after: previous, x: x, y: y)
-    }
-
     @discardableResult
     public mutating func addMerge(after previous: UUID? = nil, x: Double = 0, y: Double = 0) -> Node {
         add(.merge, after: previous, x: x, y: y)

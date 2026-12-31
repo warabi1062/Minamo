@@ -602,10 +602,12 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.animates = false
-        popover.contentViewController = NSHostingController(rootView: AddMenu(entries: entries) { [weak popover] entry in
-            popover?.close()
-            entry?.action()
-        })
+        let height = (window?.screen?.visibleFrame.height ?? 700) - 40
+        popover.contentViewController = NSHostingController(
+            rootView: AddMenu(studio: studio, entries: entries, maximumHeight: height) { [weak popover] entry in
+                popover?.close()
+                entry?.action()
+            })
         addPopover = popover
         popover.show(relativeTo: CGRect(origin: state.toView(point), size: CGSize(width: 1, height: 1)), of: self, preferredEdge: .maxX)
     }
@@ -624,20 +626,18 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         var entries: [AddEntry] = []
         let addsAnywhere = from == nil && previous == nil && link == nil
         if addsAnywhere, socket == nil || socket?.signal == .number {
-            entries.append(AddEntry(title: "値", section: .value, keyword: "value number") { [studio] in studio.addValue(at: place, to: socket) })
-            entries.append(AddEntry(title: "数値の周期", section: .value, keyword: "cycle timer random") { [studio] in studio.addCycle(at: place, to: socket) })
+            entries.append(AddEntry(.value) { [studio] in studio.addValue(at: place, to: socket) })
+            entries.append(AddEntry(.cycle) { [studio] in studio.addCycle(at: place, to: socket) })
         }
         if addsAnywhere, socket == nil || socket?.signal == .toggle {
-            entries.append(AddEntry(title: "オン・オフの周期", section: .value, keyword: "cycle timer random switch toggle") { [studio] in
-                studio.addSwitchCycle(at: place, to: socket)
-            })
+            entries.append(AddEntry(.switchCycle) { [studio] in studio.addSwitchCycle(at: place, to: socket) })
         }
         if let socket, socket.signal != .image { return entries }
         if let from, graph[from]?.signal == .number {
             // どの設定につなぐかまで選べるようにする
             for entry in studio.filterEntries {
                 for parameter in entry.definition?.parameters ?? [] {
-                    entries.append(AddEntry(title: "\(entry.name) › \(parameter.label)", section: .filter, keyword: entry.id) { [studio] in
+                    entries.append(AddEntry(.filter(entry, parameter: parameter)) { [studio] in
                         let id = studio.addNode(.filter(file: entry.id), at: place)
                         studio.document.updateGraph { $0.connect(from, to: InputSocket(node: id, parameter: parameter.name)) }
                     })
@@ -647,8 +647,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
         // オン・オフを出すノードから引いた線は、足したノードのスイッチにつなぐ
         let togglesNew = from.flatMap { graph[$0] }?.signal == .toggle
-        func addNode(_ title: String, _ section: AddEntry.Section, _ keyword: String, _ new: Studio.NewNode) {
-            entries.append(AddEntry(title: title, section: section, keyword: keyword) { [studio] in
+        func addNode(_ content: AddEntry.Content, _ new: Studio.NewNode) {
+            entries.append(AddEntry(content) { [studio] in
                 let id = studio.addNode(new, after: previous, at: place)
                 studio.document.updateGraph { graph in
                     if let from { graph.connect(from, to: togglesNew ? InputSocket(switchOf: id) : InputSocket(node: id, index: 0)) }
@@ -657,8 +657,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 }
             })
         }
-        func addSource(_ title: String, _ section: AddEntry.Section, _ keyword: String, _ new: Studio.NewSource) {
-            entries.append(AddEntry(title: title, section: section, keyword: keyword) { [studio] in
+        func addSource(_ content: AddEntry.Content, _ new: Studio.NewSource) {
+            entries.append(AddEntry(content) { [studio] in
                 guard let id = studio.addSource(new, at: place, to: socket), let from else { return }
                 studio.document.updateGraph { $0.connect(from, to: InputSocket(switchOf: id)) }
             })
@@ -666,16 +666,13 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
         // ソースには映像の入口がないので、映像の線の先や途中には置けない
         if addsAnywhere || togglesNew {
-            addSource("Syphon", .source, "syphon", .syphon)
-            addSource("画像…", .source, "image", .image)
-            addSource("単色", .source, "color", .color)
-            for source in studio.sourcesInOtherScenes { addSource(source.name, .otherScenes, "", .existing(source.id)) }
+            addSource(.syphon, .syphon)
+            addSource(.image, .image)
+            addSource(.color, .color)
+            for source in studio.sourcesInOtherScenes { addSource(.source(source), .existing(source.id)) }
         }
-        for entry in studio.filterEntries { addNode(entry.name, .filter, entry.id, .filter(file: entry.id)) }
-        for filter in studio.document.filters {
-            addNode(studio.sharedFilterTitle(filter.id), .sharedFilter, filter.file, .sharedFilter(filter.id))
-        }
-        addNode("レイヤー合成", .merge, "merge", .merge)
+        for entry in studio.filterEntries { addNode(.filter(entry), .filter(file: entry.id)) }
+        addNode(.merge, .merge)
         return entries
     }
 
@@ -683,7 +680,11 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     private func insertItem(_ title: String, _ entries: [AddEntry]) -> NSMenuItem {
         let menu = NSMenu()
         for section in AddEntry.Section.allCases {
-            let items = entries.filter { $0.section == section }.map { ClosureMenuItem(title: $0.title, action: $0.action) }
+            let items = entries.filter { $0.content.section == section }.map { entry in
+                let item = ClosureMenuItem(title: entry.content.title, action: entry.action)
+                item.toolTip = entry.content.about
+                return item
+            }
             guard !items.isEmpty else { continue }
             if section.isNested {
                 let submenu = NSMenu()
