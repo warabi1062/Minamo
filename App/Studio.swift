@@ -41,6 +41,8 @@ final class Studio {
 
     let cameraExtension = CameraExtensionManager()
     @ObservationIgnored let engine: RenderEngine
+    /// 追加の一覧に出す、フィルターの見本。初めて一覧を開いたときに用意する
+    @ObservationIgnored private(set) lazy var sampler = try? engine.makeSampler()
     @ObservationIgnored private let sink = CameraSink()
     @ObservationIgnored private let store = DocumentStore.standard
     @ObservationIgnored private var canSave = true
