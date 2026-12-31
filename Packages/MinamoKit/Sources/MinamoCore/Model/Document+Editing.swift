@@ -229,7 +229,8 @@ extension Document {
     }
 
     /// ノードをまとめて複製する。
-    /// - Parameter linked: フィルターの設定とソースの中身を、元と共有する
+    /// - Parameter linked: フィルターの設定とソースの中身を元と共有し、周期・値・エフェクトの線もつないだままにする。
+    ///   false なら、いっしょに複製したものどうしの線だけを残す
     /// - Returns: 複製したノード
     @discardableResult
     public mutating func duplicateNodes(
@@ -238,13 +239,14 @@ extension Document {
         clip(ids).map { paste($0, linked: linked, offset: offset) } ?? []
     }
 
-    /// 中身を別々に変えられるコピーを、元のすぐ手前に重ねる。フィルターも同じようにかける。
+    /// 中身を別々に変えられるコピーを、元のすぐ手前に重ねる。エフェクトや、つないだ周期と値も複製する。
     @discardableResult
     public mutating func duplicateItem(_ itemID: UUID) -> SceneItem? {
         guard currentScene.graph[itemID]?.item != nil else { return nil }
         let (chain, target) = currentScene.graph.chain(from: itemID)
         let before = Set(currentScene.graph.nodes.map(\.id))
-        let original = Set(chain + chain.flatMap { currentScene.graph[$0]?.effects ?? [] })
+        let content = Set(chain + chain.flatMap { currentScene.graph[$0]?.effects ?? [] })
+        let original = content.union(content.flatMap { currentScene.graph[$0]?.controlInputs ?? [] })
         let bottom = currentScene.graph.nodes.map(\.y).max() ?? 0
         let top = original.compactMap { currentScene.graph[$0]?.y }.min() ?? 0
         duplicateNodes(original, linked: false, offset: (0, bottom - top + 240))

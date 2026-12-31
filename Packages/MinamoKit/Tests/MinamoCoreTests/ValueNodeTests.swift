@@ -92,8 +92,11 @@ struct ValueNodeTests {
 
     @Test func 複製しても貼っても見た目は変わらない() throws {
         var (document, item, filter, value) = document()
-        // 同じシーンでは、同じ値につないだままにする
-        document.duplicateNodes([filter.effect], linked: false)
+        // 値から切り離し、数を引き継ぐ
+        let clone = document.duplicateNodes([filter.effect], linked: false).first!
+        #expect(document.currentScene.graph[clone]?.effect?.valueInputs == [:] && strength(document, clone) == 0.8)
+        // 設定を共有した複製は、同じ値につないだままにする
+        document.duplicateNodes([filter.effect], linked: true)
         #expect(document.currentScene.graph.links.count { $0.from == value } == 2)
         // 値も一緒に選んだときは、複製した値につなぐ
         let copies = document.duplicateNodes([filter.effect, value], linked: false)

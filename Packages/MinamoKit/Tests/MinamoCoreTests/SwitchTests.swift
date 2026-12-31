@@ -92,11 +92,23 @@ struct SwitchTests {
 
         let clip = try #require(document.clip([filter.id]))
         document.paste(clip, offset: (0, 0))
-        #expect(graph.nodes.last?.switchInput == cycle.id)
+        #expect(graph.nodes.last?.switchInput == nil && graph.nodes.last?.isSwitchedOn == false)
+        // 設定を共有した複製は、同じ周期につないだままにする
+        let shared = document.duplicateNodes([filter.id], linked: true).first!
+        #expect(graph[shared]?.switchInput == cycle.id)
         document.addScene()
         document.paste(clip, offset: (0, 0))
         let pasted = try #require(graph.nodes.first { $0.isStack })
         #expect(pasted.switchInput == nil && !pasted.isSwitchedOn)
+    }
+
+    @Test mutating func ソースの複製では周期も複製する() throws {
+        let item = graph.items[0].id, original = cycle.id
+        document.updateGraph { $0.connect(original, to: InputSocket(switchOf: item)) }
+        let result = document.duplicateItem(item)
+        let copy = try #require(result)
+        let copied = try #require(graph[copy.id]?.switchInput)
+        #expect(copied != original && graph[copied]?.outputs == [.toggle] && graph[item]?.switchInput == original)
     }
 
     @Test mutating func ソースも周期で切り替わり置いてきたらオフになる() throws {
