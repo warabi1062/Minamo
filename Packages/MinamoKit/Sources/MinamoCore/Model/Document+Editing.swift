@@ -42,10 +42,11 @@ extension Document {
         guard currentScene.graph[itemID]?.item != nil else { return }
         let graph = currentScene.graph
         let chain = Set(graph.chain(from: itemID).nodes)
-        let effects = chain.flatMap { graph[$0]?.effects ?? [] }.filter { effect in
-            graph.links.allSatisfy { $0.from != effect || chain.contains($0.to.node) }
-        }
-        removeNodes(chain.union(effects))
+        // ほかの映像にもかけているエフェクトは残す
+        removeNodes(chain.union(chain.flatMap { graph[$0]?.effects ?? [] }).filter { id in
+            graph[id]?.isEffect != true
+                || graph.links.allSatisfy { $0.from != id || $0.to.signal == .image && chain.contains(id) || chain.contains($0.to.node) }
+        })
     }
 
     /// 重なりの順を変える。
@@ -93,7 +94,7 @@ extension Document {
     /// `previous` の映像に、エフェクトを 1 つかける。
     ///
     /// 同じ見た目になるなら、隣の「エフェクト合成」に加え、なければ作る。
-    /// - Parameter previous: 「エフェクト合成」なら、その最後にかける。エフェクトなら、そのすぐ後にかける。出力なら、その直前にかける
+    /// - Parameter previous: 「エフェクト合成」なら、その最後にかける。「エフェクト合成」につないだエフェクトなら、そのすぐ後にかける。出力なら、その直前にかける
     @discardableResult
     public mutating func applyFilter(_ file: String, after previous: UUID) -> (stack: UUID, effect: UUID) {
         let graph = currentScene.graph
@@ -101,18 +102,19 @@ extension Document {
         func isPlain(_ id: UUID?) -> Bool {
             id.flatMap { graph[$0] }.map { $0.isStack && $0.switchInput == nil && $0.isSwitchedOn } ?? false
         }
-        let users = graph.links.filter { $0.from == previous }
+        let links = graph.links.filter { $0.from == previous }, users = links.filter { $0.to.signal == .image }
+        let isOnImagePath = graph.isOnImagePath(previous)
         let socket: InputSocket
         if let stack = graph[previous], stack.isStack {
             socket = InputSocket(node: previous, effect: stack.effects.count)
-        } else if let user = users.first(where: { $0.to.signal == .effect }), case .effect(let index) = user.to.port {
+        } else if !isOnImagePath, let user = links.first(where: { $0.to.signal == .effect }), case .effect(let index) = user.to.port {
             socket = InputSocket(node: user.to.node, effect: index + 1)
         } else if let output = graph[previous], output.kind == .output, let last = output.mainInput, isPlain(last) {
             socket = InputSocket(node: last, effect: graph[last]!.effects.count)
         } else if users.count == 1, users[0].to.port == .image(0), isPlain(users[0].to.node) {
             socket = InputSocket(node: users[0].to.node, effect: 0)
         } else {
-            let place = graph[previous].flatMap { $0.isControl ? nil : $0.id } ?? graph.output?.id
+            let place = isOnImagePath ? previous : graph.output?.id
             socket = InputSocket(node: addStack(after: place).id, effect: 0)
         }
         return (socket.node, addEffect(file, to: socket).id)
@@ -149,7 +151,7 @@ extension Document {
         addControl(.switchCycle(settings), at: point, to: socket)
     }
 
-    /// 映像ではなく、数やオン・オフ、エフェクトを出すノードを足す。
+    /// 映像の線の途中に入らない、数やオン・オフ、エフェクトのノードを足す。
     /// - Parameters:
     ///   - point: 置く場所。nil なら、つなぎ先（なければ出力）の左の列の、いちばん上に置く
     ///   - socket: つなぐところ
@@ -191,7 +193,7 @@ extension Document {
             graph.update(id) { node in
                 guard var settings = node.cycle else { return }
                 settings[field] = value
-                node.kind = node.signal == .toggle ? .switchCycle(settings) : .cycle(settings)
+                node.kind = node.outputs == [.toggle] ? .switchCycle(settings) : .cycle(settings)
             }
         }
     }

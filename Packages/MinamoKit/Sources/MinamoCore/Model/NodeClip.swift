@@ -27,7 +27,7 @@ extension Document {
     /// - Returns: 貼ったノード
     @discardableResult
     public mutating func paste(_ clip: NodeClip, linked: Bool = false, offset: (x: Double, y: Double)) -> Set<UUID> {
-        let existing = Set(currentScene.graph.nodes.filter(\.isControl).map(\.id))
+        let existing = Set(currentScene.graph.nodes.filter { $0.isControl || $0.isEffect }.map(\.id))
         let copies = Dictionary(clip.nodes.map { ($0.id, UUID()) }, uniquingKeysWith: { first, _ in first })
         var pasted: Set<UUID> = []
         for original in clip.nodes {

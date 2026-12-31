@@ -162,7 +162,7 @@ private struct SampleScene {
             var mask = shapeItem
             mask.placement = Placement(x: 170 + sway * 60, y: 30)
             graph.add(Node(item: mask, x: 0, y: 0))
-            for index in filter.definition.inputs.indices { graph.connect(mask.id, to: InputSocket(node: effectID, index: index)) }
+            for index in filter.definition.inputs.indices { graph.connect(mask.id, to: InputSocket(node: effectID, index: index + 1)) }
         }
         return document
     }

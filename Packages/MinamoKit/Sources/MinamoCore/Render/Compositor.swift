@@ -36,9 +36,10 @@ final class Compositor {
         var filter: CompiledFilter
     }
 
-    /// 同じエフェクトをいくつもの「エフェクト合成」につないでも、絵が混ざらないようにする
+    /// 同じエフェクトをいくつもの映像にかけても、絵が混ざらないようにする
     private struct HistoryKey: Hashable {
-        var stack: UUID
+        /// 映像が通る「エフェクト合成」か、エフェクトのノード
+        var owner: UUID
         var index: Int
     }
 
@@ -208,7 +209,7 @@ final class Compositor {
             for (index, id) in effects.enumerated() {
                 guard let effect = frame.graph[id] else { continue }
                 let isOn = isOn && frame.graph.isOn(effect, cycles: frame.cycles)
-                current = current.flatMap { apply(effect, isOn: isOn, to: $0, key: HistoryKey(stack: node.id, index: index), in: &frame) }
+                current = current.flatMap { apply(effect, isOn: isOn, to: $0, key: HistoryKey(owner: node.id, index: index), in: &frame) }
             }
             layer = current
         case .merge where !frame.graph.isOn(node, cycles: frame.cycles):
@@ -217,7 +218,11 @@ final class Compositor {
             var layers: [Layer] = []
             for case let input? in node.inputs { draw(input, in: &frame).map { layers.append($0) } }
             layer = merge(layers, in: frame)
-        case .effect, .output, .value, .cycle, .switchCycle:
+        case .effect:
+            let isOn = frame.graph.isOn(node, cycles: frame.cycles)
+            layer = node.mainInput.flatMap { draw($0, in: &frame) }
+                .flatMap { apply(node, isOn: isOn, to: $0, key: HistoryKey(owner: node.id, index: 0), in: &frame) }
+        case .output, .value, .cycle, .switchCycle:
             layer = nil
         }
         frame.finished[id] = .some(layer)
@@ -281,7 +286,7 @@ final class Compositor {
         let input = layer.texture
 
         var textures = [input]
-        for index in definition.inputs.indices {
+        for index in definition.inputs.indices.map({ $0 + 1 }) {
             guard node.inputs.indices.contains(index), let id = node.inputs[index] else { return unfiltered }
             guard let aligned = align(draw(id, in: &frame), to: layer, commands: frame.commands) else { return unfiltered }
             textures.append(aligned)

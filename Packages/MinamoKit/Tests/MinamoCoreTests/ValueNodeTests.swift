@@ -38,12 +38,11 @@ struct ValueNodeTests {
         document.updateGraph { graph in
             expectRefused(graph.connect(value, to: InputSocket(node: filter.id, index: 0)))
             expectRefused(graph.connect(value, to: InputSocket(node: filter.id, effect: 0)))
-            expectRefused(graph.connect(filter.effect, to: InputSocket(node: filter.id, index: 0)))
             expectRefused(graph.connect(item, to: InputSocket(node: filter.id, effect: 0)))
             expectRefused(graph.connect(value, to: InputSocket(node: graph.output!.id, index: 0)))
             expectRefused(graph.connect(item, to: InputSocket(node: filter.effect, parameter: "strength")))
             expectRefused(graph.connect(item, to: InputSocket(node: value, index: 0)))
-            for link in graph.links { expectRefused(graph.insert(existing: value, into: link) != nil) }
+            for link in graph.links { expectRefused(graph.insert(existing: value, into: link)) }
         }
         #expect(document == before)
     }
@@ -61,7 +60,7 @@ struct ValueNodeTests {
         var removed = document, detached = document, disconnected = document
         removed.removeNodes([value])
         detached.updateGraph { $0.detach([value]) }
-        disconnected.updateGraph { $0.disconnectAll(from: value) }
+        disconnected.updateGraph { $0.disconnectAll(from: value, .number) }
         for result in [removed, detached, disconnected] {
             #expect(result.currentScene.graph[filter.effect]?.effect?.valueInputs == [:])
             #expect(result.currentScene.graph[filter.id]?.inputs == [item])
@@ -130,7 +129,7 @@ struct ValueNodeTests {
     @Test func シーンの複製と整列でも線は残る() throws {
         var (document, _, _, _) = document()
         document.duplicateScene(document.currentSceneID)
-        document.updateGraph { $0.arrange { _ in NodeShape(height: 100, output: 40, inputs: [:]) } }
+        document.updateGraph { $0.arrange { _ in NodeShape(height: 100, outputs: [:], inputs: [:]) } }
         let graph = document.currentScene.graph
         let value = try #require(graph.nodes.first { $0.value != nil }), filter = try #require(graph.nodes.first { $0.isEffect })
         #expect(filter.effect?.valueInputs == ["strength": value.id])

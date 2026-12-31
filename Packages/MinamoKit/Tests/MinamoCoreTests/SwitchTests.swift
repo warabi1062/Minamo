@@ -50,7 +50,7 @@ struct SwitchTests {
     @Test mutating func 使われているノードとして数え消すと線も消える() {
         #expect(graph.usedNodes.contains(cycle.id))
         document.updateCycle(cycle.id, .intervalMinimum, to: 5)
-        #expect(graph[cycle.id]?.signal == .toggle && graph[cycle.id]?.cycle?[.intervalMinimum] == 5)
+        #expect(graph[cycle.id]?.outputs == [.toggle] && graph[cycle.id]?.cycle?[.intervalMinimum] == 5)
         document.removeNodes([cycle.id])
         #expect(switchInput == nil && graph[filter.id] != nil)
     }
@@ -88,7 +88,7 @@ struct SwitchTests {
     @Test mutating func コピーした周期につなぎ直し置いてきたらオフにする() throws {
         document.duplicateNodes([filter.id, cycle.id], linked: false)
         let copied = try #require(graph.nodes.first { $0.isStack && $0.id != filter.id })
-        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.signal == .toggle)
+        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.outputs == [.toggle])
 
         let clip = try #require(document.clip([filter.id]))
         document.paste(clip, offset: (0, 0))
@@ -115,6 +115,6 @@ struct SwitchTests {
     @Test mutating func シーンを複製すると複製した周期につながる() throws {
         document.duplicateScene(document.currentSceneID)
         let copied = try #require(graph.nodes.first { $0.isStack })
-        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.signal == .toggle)
+        #expect(copied.switchInput != cycle.id && graph[copied.switchInput!]?.outputs == [.toggle])
     }
 }

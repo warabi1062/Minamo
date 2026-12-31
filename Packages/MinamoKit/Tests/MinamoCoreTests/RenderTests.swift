@@ -281,9 +281,20 @@ struct RenderTests {
             for frame in 0..<4 { _ = engine.drawFrame(time: Double(frame) / 30) }
             return Image(try #require(engine.drawFrame(time: 0.2)).buffer)
         }
-        let a = try frames(serial), b = try frames(stacked)
+        // エフェクトを、映像の線に 1 つずつ直接挟む。いつも同じノードのすぐ後に挟むので、最後にかけるものから入れる
+        var direct = stacked
+        direct.updateGraph { graph in
+            for effect in graph[node.id]!.effects.reversed() {
+                graph.disconnectAll(from: effect, .effect)
+                graph.insert(existing: effect, into: graph.links.first { $0.from == node.id }!)
+            }
+        }
+        for effect in stacked.currentScene.graph[node.id]!.effects {
+            #expect(direct.currentScene.graph[effect]?.mainInput != nil)
+        }
+        let a = try frames(serial), b = try frames(stacked), c = try frames(direct)
         var differences = 0
-        for y in stride(from: 0, to: 480, by: 3) { for x in stride(from: 0, to: 480, by: 3) where a[x, y] != b[x, y] { differences += 1 } }
+        for y in stride(from: 0, to: 480, by: 3) { for x in stride(from: 0, to: 480, by: 3) where a[x, y] != b[x, y] || a[x, y] != c[x, y] { differences += 1 } }
         #expect(differences == 0)
         #expect(b[200, 200] != Pixel(r: 0, g: 0, b: 0))
     }
@@ -468,7 +479,7 @@ struct RenderTests {
         let engine = try engine()
         #expect(try draw(engine, document)[150, 150] == Pixel(r: 255, g: 0, b: 0), "つなぐまでは素通し")
 
-        document.updateGraph { $0.connect(shape.id, to: InputSocket(node: mask.effect, index: 0)) }
+        document.updateGraph { $0.connect(shape.id, to: InputSocket(node: mask.effect, index: 1)) }
         let image = try draw(engine, document)
         #expect(image[250, 250] == Pixel(r: 255, g: 0, b: 0))
         for (x, y) in [(150, 150), (190, 250), (310, 250)] { #expect(image[x, y] == Pixel(r: 0, g: 0, b: 0), "\(x), \(y)") }

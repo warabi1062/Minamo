@@ -4,11 +4,15 @@ import SwiftUI
 /// ノードの中の並び。絵と、つかめる場所の判定が必ず一致するように、どちらもここから計算する。
 ///
 /// 上から、見出し → 映像の入口 → 出口 → スイッチ → 設定項目。入口が出口より上にあるので、線をまっすぐにすると、左上から右下へ流れる。
-/// エフェクトでは、スイッチの行が出口も兼ねる。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
+/// エフェクトの出口は、かけた後の映像と、「エフェクト合成」につなぐものの 2 つ。スイッチと設定項目は、「値」や周期をつなぐ入口も兼ねる。
 @MainActor
 struct NodeLayout {
     enum Row: Equatable {
         case output(String)
+        /// エフェクトの、かける映像の入口と、かけた後の映像の出口
+        case through
+        /// エフェクトの、「エフェクト合成」につなぐ出口
+        case effectOutput
         /// 知らせ。押すと全文が出る
         case message(String)
         case setting(SourceSetting)
@@ -66,7 +70,7 @@ struct NodeLayout {
             if let message = studio.frameInfo.statuses[item.sourceID]?.message { rows.append(.message(message)) }
             self.rows = rows
         case .effect(let effect):
-            rows = [.toggle] + Self.rows(effect, inputs: node.inputs, studio: studio)
+            rows = [.through, .effectOutput, .toggle] + Self.rows(effect, inputs: Array(node.inputs.dropFirst()), studio: studio)
         case .stack(let effects):
             let graph = studio.document.currentScene.graph
             rows = [.input(0, "映像"), .output("映像"), .toggle]
@@ -112,7 +116,7 @@ struct NodeLayout {
         // 定義が読めない間も、つながっている線は見えるようにする
         let labels = definition?.inputs.map(\.label) ?? []
         let count = max(labels.count, (inputs.lastIndex { $0 != nil } ?? -1) + 1)
-        rows += (0..<count).map { .input($0, labels.indices.contains($0) ? labels[$0] : "入力 \($0 + 2)") }
+        rows += (0..<count).map { .input($0 + 1, labels.indices.contains($0) ? labels[$0] : "入力 \($0 + 2)") }
         if definition?.drawsBehind == true { rows.append(.original) }
         return rows + (definition?.parameters ?? []).map { .parameter($0) }
     }
@@ -188,21 +192,24 @@ struct NodeLayout {
         return min(max(index, 0), max((node.isStack ? node.effects.count : node.inputs.count) - 1, 0))
     }
 
-    var outputSocket: CGPoint? {
-        rows.firstIndex { row in
-            switch row {
-            case .output, .value: true
-            case .toggle: node.isEffect
-            default: false
+    var outputSockets: [(signal: Signal, point: CGPoint)] {
+        rows.enumerated().compactMap { index, row in
+            let signal: Signal? = switch row {
+            case .output, .value: node.outputs.first
+            case .through: .image
+            case .effectOutput: .effect
+            default: nil
             }
+            return signal.map { ($0, CGPoint(x: frame.maxX, y: frame(ofRow: index).midY)) }
         }
-            .map { CGPoint(x: frame.maxX, y: frame(ofRow: $0).midY) }
     }
+
+    func point(of signal: Signal) -> CGPoint? { outputSockets.first { $0.signal == signal }?.point }
 
     /// 整列に使う寸法
     var shape: NodeShape {
         NodeShape(
-            height: height, output: outputSocket.map { Double($0.y) - node.y } ?? 0,
+            height: height, outputs: Dictionary(uniqueKeysWithValues: outputSockets.map { ($0.signal, Double($0.point.y) - node.y) }),
             inputs: Dictionary(uniqueKeysWithValues: (inputSockets + foldedSockets).map { ($0.socket.port, Double($0.point.y) - node.y) }))
     }
 
@@ -213,11 +220,12 @@ struct NodeLayout {
             let socket: InputSocket
             switch value {
             case .input(let index, _): socket = InputSocket(node: node.id, index: index)
+            case .through: socket = InputSocket(node: node.id, index: 0)
             case .toggle: socket = InputSocket(switchOf: node.id)
             case .effect(let index, _): socket = InputSocket(node: node.id, effect: index)
             case .addEffect: socket = InputSocket(node: node.id, effect: node.effects.count)
             case .parameter(let parameter): socket = InputSocket(node: node.id, parameter: parameter.name)
-            case .output, .message, .original, .setting, .value, .range, .fire: return nil
+            case .output, .effectOutput, .message, .original, .setting, .value, .range, .fire: return nil
             }
             return (socket, CGPoint(x: node.x, y: frame(ofRow: row).midY))
         }
@@ -226,7 +234,7 @@ struct NodeLayout {
     /// 設定項目を閉じたエフェクトの、つないである入口。線が見えなくならないように、見出しに集める。開くまでつかめない
     var foldedSockets: [(socket: InputSocket, point: CGPoint)] {
         guard let effect = node.effect, !effect.isExpanded else { return [] }
-        let sockets = node.inputs.indices.filter { node.inputs[$0] != nil }.map { InputSocket(node: node.id, index: $0) }
+        let sockets = node.inputs.indices.dropFirst().filter { node.inputs[$0] != nil }.map { InputSocket(node: node.id, index: $0) }
             + effect.valueInputs.keys.sorted().map { InputSocket(node: node.id, parameter: $0) }
         return sockets.map { ($0, CGPoint(x: node.x, y: node.y + Self.header / 2)) }
     }
@@ -284,10 +292,10 @@ extension Studio {
         return filterEntry(file)?.definition?.parameters.first { $0.name == name }
     }
 
-    /// 「赤い札 › エフェクト合成」のように、元のソースから書いた名前。
+    /// 「赤い札 › 影」のように、元のソースから書いた名前。
     func pathTitle(of node: Node, in graph: Graph) -> String {
         var origin = node
-        while origin.isStack, let previous = origin.mainInput.flatMap({ graph[$0] }) { origin = previous }
+        while origin.isStack || origin.isEffect, let previous = origin.mainInput.flatMap({ graph[$0] }) { origin = previous }
         return origin.id == node.id ? title(of: node) : "\(title(of: origin)) › \(title(of: node))"
     }
 
@@ -325,6 +333,7 @@ final class NodeEditorState {
     struct PendingLink {
         /// nil なら、入口から逆向きに引いている
         var from: UUID?
+        var signal: Signal
         /// もともとつながっていたところ、または逆向きに引き始めた入口
         var socket: InputSocket?
         var end: CGPoint

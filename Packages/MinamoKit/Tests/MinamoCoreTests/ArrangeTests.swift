@@ -12,9 +12,9 @@ struct ArrangeTests {
         for index in 0..<count { inputs[.image(index)] = Double(40 + index * 24) }
         var ports: [InputSocket.Port] = node.hasSwitch ? [.toggle] : []
         ports += node.effects.indices.map { .effect($0) }
-        if node.isEffect { ports += [.image(0)] + ["a", "b", "c", "d", "e", "f"].map { .value($0) } }
+        if node.isEffect { ports += [.image(1)] + ["a", "b", "c", "d", "e", "f"].map { .value($0) } }
         for (row, port) in ports.enumerated() { inputs[port] = Double(64 + (count + row) * 24) }
-        return NodeShape(height: Double(58 + (count + ports.count) * 24), output: Double(40 + count * 24), inputs: inputs)
+        return NodeShape(height: Double(58 + (count + ports.count) * 24), outputs: Dictionary(uniqueKeysWithValues: node.outputs.map { ($0, Double(40 + count * 24)) }), inputs: inputs)
     }
 
     /// 整列して、重ならないこと・左から右へ流れること・つなぎ方が変わらないことを確かめる
@@ -40,7 +40,7 @@ struct ArrangeTests {
     /// 線の両端の高さの差
     private func slope(_ graph: Graph, _ from: UUID, to socket: InputSocket) -> Double {
         let start = graph[from]!, end = graph[socket.node]!
-        return start.y + shape(start).output - end.y - shape(end).inputs[socket.port]!
+        return start.y + shape(start).outputs[socket.signal]! - end.y - shape(end).inputs[socket.port]!
     }
 
     @Test func 一列につないだ映像の線はまっすぐになる() {
@@ -58,7 +58,7 @@ struct ArrangeTests {
             for (from, to) in zip(chain, chain.dropFirst()) {
                 #expect(slope(graph, from, to: InputSocket(node: to, index: 0)) == 0)
                 // 右へ進むほど下がる
-                #expect(graph[from]!.y + shape(graph[from]!).output < graph[to]!.y + shape(graph[to]!).output)
+                #expect(graph[from]!.y + shape(graph[from]!).outputs[.image]! < graph[to]!.y + shape(graph[to]!).outputs[.image]!)
             }
         }
         // いちばん手前のソースは、最終出力まで通してまっすぐになる
@@ -102,8 +102,8 @@ struct ArrangeTests {
         let value = document.addValue(1, to: InputSocket(node: near.effect, parameter: "a"))
         let detached = document.addFilter("detached.metal")
         document.updateGraph { graph in
-            graph.connect(a, to: InputSocket(node: far.effect, index: 0))
-            graph.connect(b, to: InputSocket(node: near.effect, index: 0))
+            graph.connect(a, to: InputSocket(node: far.effect, index: 1))
+            graph.connect(b, to: InputSocket(node: near.effect, index: 1))
             graph.connect(value.id, to: InputSocket(node: far.effect, parameter: "f"))
             // 出力につながらないほうにも、同じものをつなぐ
             graph.connect(b, to: InputSocket(node: detached.id, index: 0))

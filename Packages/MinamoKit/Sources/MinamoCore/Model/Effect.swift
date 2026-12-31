@@ -1,8 +1,8 @@
 import Foundation
 
-/// エフェクトのノードの中身。「エフェクト合成」につなぐと、その映像にかかる。
+/// エフェクトのノードの中身。映像の線の途中に挟むか、「エフェクト合成」につなぐと、その映像にかかる。
 ///
-/// `@input` に書いた追加の映像の入力は `Node.inputs` が、スイッチは `Node` が持つ。
+/// 映像の入力は `Node.inputs` が、スイッチは `Node` が持つ。
 public struct Effect: Codable, Equatable, Sendable {
     /// `Document.filters` にある設定の ID。複数のノードから同じ設定を使える
     public internal(set) var filterID: UUID
@@ -23,18 +23,6 @@ extension Graph {
             change(&effect)
             node.kind = .effect(effect)
         }
-    }
-
-    /// 置いてあるエフェクトを、映像の線の途中でかける。間に「エフェクト合成」を作る。
-    /// - Returns: 作った「エフェクト合成」。つなげないところなら、何も変えずに nil
-    mutating func apply(effect id: UUID, on link: NodeLink) -> UUID? {
-        guard let effect = self[id], effect.isEffect else { return nil }
-        var copy = self
-        let stack = Node(kind: .stack([]), x: effect.x, y: effect.y)
-        copy.add(stack)
-        guard copy.insert(existing: stack.id, into: link) != nil, copy.connect(id, to: InputSocket(node: stack.id, effect: 0)) else { return nil }
-        self = copy
-        return stack.id
     }
 }
 
@@ -96,7 +84,7 @@ struct StoredNode: Decodable {
                 id: stage.id == stack.id ? UUID() : stage.id, kind: .effect(effect),
                 x: stack.x - Graph.columnWidth, y: stack.y + 130 + Double(index) * 70)
             node.isMuted = !stage.isSwitchedOn
-            node.inputs = stage.inputs
+            node.inputs = stage.inputs.isEmpty ? [] : [nil] + stage.inputs
             return node
         }
         stack.kind = .stack(effects.map(\.id))

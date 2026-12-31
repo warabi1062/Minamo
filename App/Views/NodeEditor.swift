@@ -147,7 +147,7 @@ struct NodeEditor: View {
         for link in graph.links {
             // 引き直している線は、マウスの先に描く
             if let pending = state.pending, pending.from != nil, pending.socket == link.to { continue }
-            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.point(of: link.to)
+            guard let start = layouts[link.from]?.point(of: link.to.signal), let end = layouts[link.to.node]?.point(of: link.to)
             else { continue }
             let path = LinkCurve(start: state.toView(start), end: state.toView(end)).path
             let isTarget = state.insertionTarget == link || studio.selectedLink == link
@@ -161,7 +161,7 @@ struct NodeEditor: View {
             let end = state.toView(pending.end)
             func point(_ id: UUID?) -> NodeLayout? { layouts.first { $0.node.id == id } }
             let curve = if let from = pending.from {
-                point(from)?.outputSocket.map { LinkCurve(start: state.toView($0), end: end) }
+                point(from)?.point(of: pending.signal).map { LinkCurve(start: state.toView($0), end: end) }
             } else {
                 pending.socket.flatMap { point($0.node)?.point(of: $0) }.map { LinkCurve(start: end, end: state.toView($0)) }
             }
@@ -284,9 +284,9 @@ private struct NodeView: View {
 
     @ViewBuilder private func row(_ row: NodeLayout.Row) -> some View {
         switch row {
-        case .output(let label):
-            Text(label).foregroundStyle(.secondary).lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12 * zoom)
+        case .output(let label): outputRow(label)
+        case .through: entryRow("映像", isMovable: false, isMoving: false).overlay { outputRow("映像") }
+        case .effectOutput: outputRow("エフェクト")
         case .message(let message):
             Label(message.split(separator: "\n").last.map(String.init) ?? "", systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange).lineLimit(1)
@@ -323,6 +323,11 @@ private struct NodeView: View {
             entryRow(label, isMovable: node.kind == .merge && node.inputs.count > 1 && node.inputs.indices.contains(index),
                      isMoving: movingInput == .image(index))
         }
+    }
+
+    private func outputRow(_ label: String) -> some View {
+        Text(label).foregroundStyle(.secondary).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12 * zoom)
     }
 
     /// 入口の名前。上下に動かして順を変えられるものには、右端に印を付ける
@@ -447,8 +452,8 @@ private struct NodeView: View {
     private var sockets: some View {
         let graph = studio.document.currentScene.graph
         return ZStack(alignment: .topLeading) {
-            if let point = layout.outputSocket, let signal = node.signal {
-                dot(point, signal, isFilled: graph.links.contains { $0.from == node.id })
+            ForEach(layout.outputSockets, id: \.signal) { signal, point in
+                dot(point, signal, isFilled: graph.links.contains { $0.from == node.id && $0.to.signal == signal })
             }
             ForEach(layout.inputSockets + layout.foldedSockets, id: \.socket) { socket, point in
                 dot(point, socket.signal, isFilled: graph.source(of: socket) != nil)
@@ -478,7 +483,7 @@ private struct NodeHelp: View {
         ("値を横にドラッグ", "変える（⇧で細かく）"), ("値をダブルクリック", "数を打ち込む"), ("値を右クリック", "初期値に戻す"),
         ("●から●へドラッグ", "同じ色どうしをつなぐ"), ("設定の灰色の●", "「値」や「数値の周期」をつないで変える"), ("オン・オフの桃色の●", "「オン・オフの周期」をつないで切り替える"), ("線の端をドラッグ", "つなぎ替え・外す"), ("線をクリックしてDelete", "線を削除"),
         ("●を⌥クリック", "その●の線をすべて外す"), ("ノードを⌥ドラッグ", "線から外す"), ("ノードを線の上へ", "間に挟む"),
-        ("エフェクトの紫の●", "「エフェクト合成」につなぐと、映像にかかる"), ("エフェクトを映像の線の上へ", "「エフェクト合成」を作ってかける"),
+        ("エフェクトを映像の線の上へ", "その映像に直接かける"), ("エフェクトの紫の●", "「エフェクト合成」につないで、まとめてかける"),
         ("エフェクト合成の行を上下にドラッグ", "かける順を変える（上から順）"), ("エフェクトの見出しの矢印・H", "設定を開く・閉じる"),
         ("ノードの名前をダブルクリック", "名前を変更（空にすると元の名前）"), ("レイヤー合成の行を上下にドラッグ", "重なりの順を変える（上ほど手前）"),
         ("⇧A・右クリック", "ソースやフィルターを追加"), ("⇧D", "複製"), ("⌘C・⌘V", "コピー・ペースト（別のシーンにも貼れる）"), ("⌥D", "設定を共有して複製"),

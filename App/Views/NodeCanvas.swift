@@ -60,7 +60,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     // MARK: 当たり判定
 
     private enum Hit {
-        case output(UUID)
+        case output(UUID, Signal)
         case input(InputSocket)
         /// エフェクトの設定項目を開け閉めするところ
         case fold(UUID)
@@ -85,7 +85,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
         var node: UUID? {
             switch self {
-            case .output(let id), .toggle(let id), .original(let id), .shared(let id), .fold(let id), .addEffect(let id, _),
+            case .output(let id, _), .toggle(let id), .original(let id), .shared(let id), .fold(let id), .addEffect(let id, _),
                  .parameter(let id, _, _), .lock(let id), .name(let id, _), .setting(let id, _, _),
                  .message(let id, _, _), .value(let id, _, _), .cycle(let id, _, _), .fire(let id), .node(let id): id
             case .input(let socket), .entry(let socket, _): socket.node
@@ -98,7 +98,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         let reach = Self.socketReach / max(state.zoom, 0.5)
         let layouts = Array(studio.nodeLayouts.reversed())
         for layout in layouts {
-            if let socket = layout.outputSocket, socket.distance(to: point) <= reach { return .output(layout.node.id) }
+            if let nearest = layout.outputSockets.min(by: { $0.point.distance(to: point) < $1.point.distance(to: point) }),
+               nearest.point.distance(to: point) <= reach { return .output(layout.node.id, nearest.signal) }
             if let nearest = layout.inputSockets.min(by: { $0.point.distance(to: point) < $1.point.distance(to: point) }),
                nearest.point.distance(to: point) <= reach { return .input(nearest.socket) }
             guard layout.frame.contains(point) else { continue }
@@ -126,7 +127,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 case .message(let text): return .message(layout.node.id, text, frame)
                 case .input(let index, _) where layout.node.kind == .merge && layout.node.inputs.indices.contains(index):
                     return .entry(InputSocket(node: layout.node.id, index: index), index: index)
-                case .output, .input, .toggle, .parameter: break
+                case .output, .through, .effectOutput, .input, .toggle, .parameter: break
                 }
             }
             return .node(layout.node.id)
@@ -138,7 +139,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     private func link(at point: CGPoint) -> NodeLink? {
         let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
         return graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
-            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.point(of: link.to)
+            guard let start = layouts[link.from]?.point(of: link.to.signal), let end = layouts[link.to.node]?.point(of: link.to)
             else { return nil }
             let distance = LinkCurve(start: state.toView(start), end: state.toView(end)).distance(to: point)
             return distance <= Self.linkReach ? (link, distance) : nil
@@ -146,9 +147,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         .min { $0.distance < $1.distance }?.link
     }
 
-    /// `from` から引いた線を離せる入口。ノードの上ならどこで離しても、同じ種類のいちばん近い入口につなぐ。
-    private func dropSocket(_ point: CGPoint, from: UUID) -> InputSocket? {
-        let signal = graph[from]?.signal
+    /// `signal` の出口から引いた線を離せる入口。ノードの上ならどこで離しても、同じ種類のいちばん近い入口につなぐ。
+    private func dropSocket(_ point: CGPoint, _ signal: Signal) -> InputSocket? {
         let reach = Self.socketReach * 1.5 / max(state.zoom, 0.5)
         for layout in studio.nodeLayouts.reversed() where layout.frame.insetBy(dx: -reach, dy: 0).contains(point) {
             let sockets = layout.inputSockets.filter { $0.socket.signal == signal }
@@ -179,11 +179,11 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if event.modifierFlags.contains(.option), beginDetaching(hit, at: point) { return }
         switch hit {
         case .link(let link): studio.selectedLink = link
-        case .output(let id):
-            state.pending = .init(from: id, socket: nil, end: point)
+        case .output(let id, let signal):
+            state.pending = .init(from: id, signal: signal, socket: nil, end: point)
             drag = .link
         case .input(let socket):
-            state.pending = .init(from: graph.source(of: socket), socket: socket, end: point)
+            state.pending = .init(from: graph.source(of: socket), signal: socket.signal, socket: socket, end: point)
             drag = .link
         case .toggle(let id):
             studio.selectedNodeIDs = [id]
@@ -260,7 +260,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     /// Option を押している間は「外す」操作になる。●なら線をすべて外し、ノードならドラッグで線から抜く。
     private func beginDetaching(_ hit: Hit?, at point: CGPoint) -> Bool {
         switch hit {
-        case .output(let id): studio.document.updateGraph { $0.disconnectAll(from: id) }
+        case .output(let id, let signal): studio.document.updateGraph { $0.disconnectAll(from: id, signal) }
         case .input(let socket): studio.document.updateGraph { $0.disconnect(socket) }
         case .link, nil: return false
         default:
@@ -337,7 +337,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         switch drag {
         case .move(_, _, let clicked, let moved):
             if !moved { studio.selectedNodeIDs = [clicked] }
-            if let link = state.insertionTarget { insert(clicked, into: link) }
+            if let link = state.insertionTarget { studio.document.updateGraph { $0.insert(existing: clicked, into: link) } }
         case .detach(_, let clicked): studio.selectedNodeIDs = [clicked]
         case .link: finishLink(at: point, event: event)
         default: break
@@ -362,23 +362,16 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             }
             return
         }
-        if let socket = dropSocket(point, from: from), socket.node != from {
+        if let socket = dropSocket(point, pending.signal), socket.node != from {
             studio.document.updateGraph { $0.moveLink(from: from, at: pending.socket, to: socket) }
         } else if node(at: point) == nil {
             if let old = pending.socket {
                 studio.document.updateGraph { $0.moveLink(from: from, at: old, to: nil) }
             } else {
                 // 何もないところで離したら、その先につなぐノードを選べるようにする
-                popUpAddMenu(addEntries(at: point, connecting: from), at: point)
+                popUpAddMenu(addEntries(at: point, connecting: from, pending.signal), at: point)
             }
         }
-    }
-
-    /// 線の途中に挟む。エフェクトなら、できた「エフェクト合成」の脇へよける。
-    private func insert(_ id: UUID, into link: NodeLink) {
-        var inserted: UUID?
-        studio.document.updateGraph { inserted = $0.insert(existing: id, into: link) }
-        if let inserted, inserted != id { studio.tuck(id, beside: inserted) }
     }
 
     /// 動かしているノードの下を通っていて、間に挟める線。
@@ -387,10 +380,10 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
               !graph.links.contains(where: { $0.from == id }) else { return nil }
         let layouts = Dictionary(uniqueKeysWithValues: studio.nodeLayouts.map { ($0.node.id, $0) })
         let candidates = graph.links.compactMap { link -> (link: NodeLink, distance: CGFloat)? in
-            guard let start = layouts[link.from]?.outputSocket, let end = layouts[link.to.node]?.point(of: link.to),
+            guard let start = layouts[link.from]?.point(of: link.to.signal), let end = layouts[link.to.node]?.point(of: link.to),
                   let distance = LinkCurve(start: start, end: end).distance(through: frame) else { return nil }
             var copy = graph
-            return copy.insert(existing: node.id, into: link) != nil ? (link, distance) : nil
+            return copy.insert(existing: node.id, into: link) ? (link, distance) : nil
         }
         return candidates.min { $0.distance < $1.distance }?.link
     }
@@ -640,13 +633,13 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
     }
 
     /// - Parameters:
-    ///   - from: このノードから出るものを、足したノードにつなぐ
+    ///   - from: このノードの `signal` の出口を、足したノードにつなぐ
     ///   - socket: 足したノードから出るものを、ここにつなぐ
     ///   - previous: このノードのすぐ後（最終出力なら直前）に挟む
     ///   - link: この線の途中に挟む
     private func addEntries(
-        at point: CGPoint, connecting from: UUID? = nil, feeding socket: InputSocket? = nil, after previous: UUID? = nil,
-        into link: NodeLink? = nil
+        at point: CGPoint, connecting from: UUID? = nil, _ signal: Signal = .image, feeding socket: InputSocket? = nil,
+        after previous: UUID? = nil, into link: NodeLink? = nil
     ) -> [AddEntry] {
         // 逆向きに引いた線の先に置くときは、ノードの右端がマウスの位置に来るようにする
         let place = CGPoint(x: point.x - (socket == nil ? 0 : NodeLayout.width), y: point.y - NodeLayout.header / 2)
@@ -677,7 +670,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 AddEntry(.merge) { [studio] in studio.insertNode(.merge, after: previous) },
             ]
         }
-        if let from, graph[from]?.signal == .number {
+        if let from, signal == .number {
             // どの設定につなぐかまで選べるようにする
             for entry in studio.filterEntries {
                 for parameter in entry.definition?.parameters ?? [] {
@@ -690,12 +683,12 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             return entries
         }
         // オン・オフを出すノードから引いた線は、足したノードのスイッチにつなぐ
-        let togglesNew = from.flatMap { graph[$0] }?.signal == .toggle
+        let togglesNew = from != nil && signal == .toggle
         func connect(_ id: UUID) {
             studio.document.updateGraph { graph in
                 if let from {
                     let socket = togglesNew ? InputSocket(switchOf: id)
-                        : graph[from]?.isEffect == true ? InputSocket(node: id, effect: 0) : InputSocket(node: id, index: 0)
+                        : signal == .effect ? InputSocket(node: id, effect: 0) : InputSocket(node: id, index: 0)
                     graph.connect(from, to: socket)
                 }
                 if let socket { graph.connect(id, to: socket) }
@@ -705,7 +698,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         func addNode(_ content: AddEntry.Content, _ new: Studio.NewNode) {
             entries.append(AddEntry(content) { [studio] in connect(studio.addNode(new, at: place)) })
         }
-        if let from, graph[from]?.isEffect == true {
+        if from != nil, signal == .effect {
             addNode(.stack, .stack)
             return entries
         }
@@ -723,19 +716,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             addSource(.color, .color)
             for source in studio.sourcesInOtherScenes { addSource(.source(source), .existing(source.id)) }
         }
-        // 映像の線とは「エフェクト合成」を通してつなぐ
-        let needsStack = link != nil || socket != nil || (from != nil && !togglesNew)
-        for entry in studio.filterEntries {
-            guard needsStack else {
-                addNode(.filter(entry), .filter(file: entry.id))
-                continue
-            }
-            entries.append(AddEntry(.filter(entry)) { [studio] in
-                let stack = studio.addNode(.stack, at: place)
-                connect(stack)
-                studio.applyFilter(entry.id, after: stack)
-            })
-        }
+        for entry in studio.filterEntries { addNode(.filter(entry), .filter(file: entry.id)) }
         addNode(.stack, .stack)
         addNode(.merge, .merge)
         return entries
@@ -785,7 +766,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 menu.addItem(insertItem("ここに挟む", addEntries(at: CGPoint(x: point.x - NodeLayout.width / 2, y: point.y), into: link)))
             }
             return menu
-        case .output(let node), .toggle(let node), .original(let node), .shared(let node), .fold(let node), .addEffect(let node, _),
+        case .output(let node, _), .toggle(let node), .original(let node), .shared(let node), .fold(let node), .addEffect(let node, _),
              .node(let node),
              .lock(let node), .name(let node, _), .setting(let node, _, _), .message(let node, _, _),
              .value(let node, _, _), .cycle(let node, _, _), .fire(let node): id = node
@@ -809,7 +790,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             menu.insertItem(.separator(), at: 1)
         }
         if let effect = node.effect { addEffectItems(effect, of: id, to: menu) }
-        if !node.isControl {
+        if node.kind == .output || graph.isOnImagePath(id) {
             menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
             menu.addItem(.separator())
             guard node.kind != .output else {

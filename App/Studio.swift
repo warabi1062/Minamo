@@ -350,7 +350,7 @@ final class Studio {
         let graph = document.currentScene.graph
         let selected = selectedNodeIDs.count == 1 ? selectedNodeIDs.first.flatMap { graph[$0] } : nil
         if case .filter(let file) = new, let selected, selected.isEffect { return applyFilter(file, after: selected.id) }
-        guard let previous = selected.flatMap({ $0.isControl ? nil : $0.id }) ?? graph.output?.id else { return }
+        guard let previous = selected.flatMap({ $0.kind == .output || graph.isOnImagePath($0.id) ? $0.id : nil }) ?? graph.output?.id else { return }
         insertNode(new, after: previous)
     }
 
@@ -372,7 +372,7 @@ final class Studio {
     }
 
     /// エフェクトを、「エフェクト合成」の左の列の、空いているところに置く。
-    func tuck(_ effect: UUID, beside stack: UUID) {
+    private func tuck(_ effect: UUID, beside stack: UUID) {
         let layouts = nodeLayouts
         guard let size = layouts.first(where: { $0.node.id == effect })?.frame.size,
               let target = layouts.first(where: { $0.node.id == stack })?.frame else { return }

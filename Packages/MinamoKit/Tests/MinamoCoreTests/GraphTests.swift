@@ -113,7 +113,7 @@ struct GraphTests {
         let merge = try #require(document.currentScene.graph.output?.mainInput)
         document.updateGraph {
             $0.connect(a, to: InputSocket(node: filter, index: 0))
-            $0.disconnectAll(from: a)
+            $0.disconnectAll(from: a, .image)
         }
         #expect(document.currentScene.graph[merge]?.inputs == [])
         #expect(document.currentScene.graph[filter]?.inputs == [nil])
@@ -123,7 +123,7 @@ struct GraphTests {
         var (document, a, _, _) = document()
         let filter = document.addMerge()
         let link = document.currentScene.graph.links.first { $0.from == a }!
-        document.updateGraph { let inserted = $0.insert(existing: filter.id, into: link); #expect(inserted == filter.id) }
+        document.updateGraph { let inserted = $0.insert(existing: filter.id, into: link); #expect(inserted) }
         #expect(document.currentScene.graph[filter.id]?.inputs == [a])
         #expect(document.currentScene.graph.links.contains(NodeLink(from: filter.id, to: link.to)))
         #expect(document.currentScene.graph.links.count == 5)

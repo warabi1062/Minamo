@@ -4,13 +4,13 @@ import Foundation
 public struct NodeShape: Sendable {
     public var height: Double
     /// 出口の●の高さ
-    public var output: Double
+    public var outputs: [Signal: Double]
     /// 入口の●の高さ
     public var inputs: [InputSocket.Port: Double]
 
-    public init(height: Double, output: Double, inputs: [InputSocket.Port: Double]) {
+    public init(height: Double, outputs: [Signal: Double], inputs: [InputSocket.Port: Double]) {
         self.height = height
-        self.output = output
+        self.outputs = outputs
         self.inputs = inputs
     }
 }
@@ -36,7 +36,7 @@ extension Graph {
             var placed = Block()
             func place(_ feed: Feed, above: Bool?) {
                 var child = block(feed.from)
-                child.move(by: feed.height - shapes[feed.from]!.output)
+                child.move(by: feed.height - (shapes[feed.from]!.outputs[feed.to.signal] ?? 0))
                 if let above { child.avoid(placed, above: above, gap: Self.gap) }
                 placed.merge(child)
             }

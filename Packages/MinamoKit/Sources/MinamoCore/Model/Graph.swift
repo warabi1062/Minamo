@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 
-/// シーンの映像の作り方。ソース → エフェクト合成 → レイヤー合成 → 出力 を、ノードと線で表す。
+/// シーンの映像の作り方。ソース → エフェクト → レイヤー合成 → 出力 を、ノードと線で表す。
 ///
-/// どのノードも出口は 1 つで、線はつなぎ先のノードが持つ。線を流れるものの種類は `Signal`。
+/// 線はつなぎ先のノードが持つ。線を流れるものの種類は `Signal` で、出口が 2 つあるエフェクトも、つなぎ先の種類でどちらから出た線かがわかる。
 public struct Graph: Codable, Equatable, Sendable {
     /// ノードを並べるときの、列と列の間隔
     public static let columnWidth: Double = 280
@@ -69,12 +69,12 @@ public struct Graph: Codable, Equatable, Sendable {
 
     /// 種類の違うものはつなげない。輪になるつなぎ方と、自分自身へのつなぎ方もできない。
     public func canConnect(_ from: UUID, to socket: InputSocket) -> Bool {
-        guard let source = self[from], let node = self[socket.node], source.signal == socket.signal else { return false }
+        guard let source = self[from], let node = self[socket.node], source.outputs.contains(socket.signal) else { return false }
         switch socket.port {
         case .toggle: return node.hasSwitch
         case .value: return node.isEffect
         case .effect(let index): return index >= 0 && node.isStack && !isUsed(node.id, by: from)
-        case .image(let index): return index >= 0 && (node.hasImageInput || node.isEffect) && !isUsed(node.id, by: from)
+        case .image(let index): return index >= 0 && node.hasImageInput && !isUsed(node.id, by: from)
         }
     }
 
@@ -107,10 +107,13 @@ public struct Graph: Codable, Equatable, Sendable {
         }
     }
 
-    /// `id` の出口から出ている線を、すべて外す。
-    public mutating func disconnectAll(from id: UUID) {
+    /// `id` の出口のうち、`signal` を出すものから出ている線を、すべて外す。
+    public mutating func disconnectAll(from id: UUID, _ signal: Signal) {
         for index in nodes.indices {
-            nodes[index].disconnectControls { $0 == id }
+            guard signal == .image else {
+                nodes[index].disconnectControls { $0 == id }
+                continue
+            }
             if nodes[index].kind == .merge {
                 nodes[index].inputs.removeAll { $0 == id }
             } else {
@@ -175,8 +178,8 @@ public struct Graph: Codable, Equatable, Sendable {
     /// ノードを消す。通り道だったノードは前後をつなぎ直し、映像が途切れないようにする。
     public mutating func remove(_ id: UUID) {
         guard let node = self[id], node.kind != .output else { return }
-        if node.isControl { disconnectAll(from: id) }
         for index in nodes.indices {
+            nodes[index].disconnectControls { $0 == id }
             if nodes[index].kind == .merge {
                 nodes[index].inputs = nodes[index].inputs.flatMap { input -> [UUID?] in
                     guard input == id else { return [input] }
@@ -198,28 +201,33 @@ public struct Graph: Codable, Equatable, Sendable {
         nodes.append(node)
     }
 
-    /// 置いてあるノードを、映像の線の途中に挟む。エフェクトなら、間に「エフェクト合成」を作ってかける。
-    /// - Returns: 線の途中に入ったノード。挟めなければ、何も変えずに nil
+    /// 置いてあるノードを、映像の線の途中に挟む。
+    /// - Returns: 挟めなければ、何も変えずに false
     @discardableResult
-    public mutating func insert(existing id: UUID, into link: NodeLink) -> UUID? {
-        if self[id]?.isEffect == true { return apply(effect: id, on: link) }
+    public mutating func insert(existing id: UUID, into link: NodeLink) -> Bool {
         let entry = InputSocket(node: id, index: 0)
         guard links.contains(link), case .image(let index) = link.to.port, let node = self[id], node.hasImageOutput,
-              node.mainInput == nil, canConnect(link.from, to: entry), !isUsed(link.to.node, by: id) else { return nil }
+              node.mainInput == nil, canConnect(link.from, to: entry), !isUsed(link.to.node, by: id) else { return false }
         connect(link.from, to: entry)
         update(link.to.node) { $0.inputs[index] = id }
-        return id
+        return true
     }
 
-    /// ソースと、そのソースだけにかかっている「エフェクト合成」。`merge` は、その先で「レイヤー合成」に入るところ。
+    /// 映像の線の途中にあるか、そこに挟めるノードか。「エフェクト合成」だけにつないだエフェクトは含まない
+    public func isOnImagePath(_ id: UUID) -> Bool {
+        guard let node = self[id], node.hasImageOutput else { return false }
+        return !node.isEffect || node.mainInput != nil || links.contains { $0.from == id && $0.to.signal == .image }
+    }
+
+    /// ソースと、そのソースだけの映像が通るエフェクトと「エフェクト合成」。`merge` は、その先で「レイヤー合成」に入るところ。
     func chain(from item: UUID) -> (nodes: [UUID], merge: InputSocket?) {
         let links = links
         var chain = [item]
         while true {
-            let next = links.filter { $0.from == chain.last }
+            let next = links.filter { $0.from == chain.last && $0.to.signal == .image }
             guard next.count == 1, let node = self[next[0].to.node] else { return (chain, nil) }
             if node.kind == .merge { return (chain, next[0].to) }
-            guard node.isStack, next[0].to.port == .image(0) else { return (chain, nil) }
+            guard node.isStack || node.isEffect, next[0].to.port == .image(0) else { return (chain, nil) }
             chain.append(node.id)
         }
     }
@@ -238,13 +246,13 @@ public struct Graph: Codable, Equatable, Sendable {
 
     /// 出力の映像に使われているノード。
     public var usedNodes: Set<UUID> {
-        var used = Set<UUID>()
-        var rest = output.map { [$0.id] } ?? []
-        while let id = rest.popLast() {
-            guard used.insert(id).inserted else { continue }
-            if let node = self[id] { rest += node.contentInputs + node.controlInputs }
+        var used = Set<Output>()
+        var rest = output.map { [Output(node: $0.id, signal: .image)] } ?? []
+        while let next = rest.popLast() {
+            guard used.insert(next).inserted, let node = self[next.node] else { continue }
+            rest += node.contents(for: next.signal) + node.controlInputs.map { Output(node: $0, signal: .number) }
         }
-        return used
+        return Set(used.map(\.node))
     }
 
     /// 出力にいちばん近い「レイヤー合成」。なければ出力の直前に作る。
@@ -270,14 +278,14 @@ public struct Graph: Codable, Equatable, Sendable {
     /// 手前から順に並べたソース。出力につながっていないものは最後に来る。
     public var items: [SceneItem] {
         var result: [SceneItem] = []
-        var visited = Set<UUID>()
-        func visit(_ id: UUID) {
-            guard visited.insert(id).inserted, let node = self[id] else { return }
+        var visited = Set<Output>()
+        func visit(_ next: Output) {
+            guard visited.insert(next).inserted, let node = self[next.node] else { return }
             if case .source(let item) = node.kind { result.append(item) }
-            node.contentInputs.forEach(visit)
+            node.contents(for: next.signal).forEach(visit)
         }
-        if let output { visit(output.id) }
-        for case .source(let item) in nodes.map(\.kind) where !visited.contains(item.id) { result.append(item) }
+        if let output { visit(Output(node: output.id, signal: .image)) }
+        for case .source(let item) in nodes.map(\.kind) where !result.contains(where: { $0.id == item.id }) { result.append(item) }
         return result
     }
 
@@ -358,7 +366,7 @@ public struct Graph: Codable, Equatable, Sendable {
 }
 
 /// 線を流れるもの。同じ種類の出口と入口だけがつながる。
-public enum Signal: Sendable {
+public enum Signal: Hashable, Sendable {
     case image
     /// 「エフェクト合成」でかけるエフェクト
     case effect
@@ -368,11 +376,17 @@ public enum Signal: Sendable {
     case toggle
 }
 
+/// ノードの出口 1 つ
+struct Output: Hashable {
+    var node: UUID
+    var signal: Signal
+}
+
 public struct Node: Codable, Equatable, Identifiable, Sendable {
     public enum Kind: Codable, Equatable, Sendable {
         /// シーンに置いたソース。`SceneItem.id` はノードの ID と同じ
         case source(SceneItem)
-        /// エフェクト 1 つ。「エフェクト合成」につなぐ
+        /// エフェクト 1 つ。映像の線の途中に挟むか、「エフェクト合成」につなぐ
         case effect(Effect)
         /// 映像に、つないだエフェクトを上から順にかける
         case stack([UUID])
@@ -398,7 +412,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     var isMuted = false
     /// スイッチにつないだノード。つないでいる間は `isSwitchedOn` を使わない
     public internal(set) var switchInput: UUID?
-    /// 映像の入力。エフェクトでは、`@input` に書いた追加の入力
+    /// 映像の入力。エフェクトでは、1 本目がかける映像で、2 本目からが `@input` に書いた追加の入力
     public internal(set) var inputs: [UUID?] = []
 
     init(id: UUID = UUID(), kind: Kind, x: Double, y: Double) {
@@ -411,7 +425,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     init(item: SceneItem, x: Double, y: Double) { self.init(id: item.id, kind: .source(item), x: x, y: y) }
 
     /// 映像の通り道になっている入力
-    public var mainInput: UUID? { isEffect ? nil : inputs.first ?? nil }
+    public var mainInput: UUID? { inputs.first ?? nil }
 
     public var item: SceneItem? { if case .source(let item) = kind { item } else { nil } }
     public internal(set) var effect: Effect? {
@@ -434,23 +448,23 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         }
     }
     /// 数を出すノードの、時間で変わらない数。数値の周期では、幅の真ん中の値。数を出さないノードなら nil
-    public var number: Double? { signal == .number ? value ?? cycle.map { ($0.valueMinimum + $0.valueMaximum) / 2 } : nil }
+    public var number: Double? { outputs.contains(.number) ? value ?? cycle.map { ($0.valueMinimum + $0.valueMaximum) / 2 } : nil }
     public var isSource: Bool { item != nil }
 
-    /// 出口から出るもの。出口がなければ nil
-    public var signal: Signal? {
+    /// 出口から出るもの。エフェクトには、かけた後の映像と、「エフェクト合成」でかけるための出口がある
+    public var outputs: [Signal] {
         switch kind {
-        case .source, .stack, .merge: .image
-        case .effect: .effect
-        case .output: nil
-        case .value, .cycle: .number
-        case .switchCycle: .toggle
+        case .source, .stack, .merge: [.image]
+        case .effect: [.image, .effect]
+        case .output: []
+        case .value, .cycle: [.number]
+        case .switchCycle: [.toggle]
         }
     }
     public var hasImageInput: Bool { !isSource && !isControl }
-    public var hasImageOutput: Bool { signal == .image }
+    public var hasImageOutput: Bool { outputs.contains(.image) }
     /// オン・オフできるか
-    public var hasSwitch: Bool { hasImageOutput || isEffect }
+    public var hasSwitch: Bool { hasImageOutput }
     /// 手で切り替えるスイッチ。オフの間、ソースは映らず、エフェクトはかからず、合成のノードは最初の入力をそのまま通す
     public var isSwitchedOn: Bool {
         get { item?.isVisible ?? !isMuted }
@@ -464,10 +478,16 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         }
     }
     /// 映像の通り道ではなく、ほかのノードを動かすためのノードか
-    public var isControl: Bool { signal.map { $0 != .image } ?? false }
+    public var isControl: Bool { !hasImageOutput && kind != .output }
 
     /// 映像の中身を作るのにつないだノード。スイッチと設定は含まない
     var contentInputs: [UUID] { inputs.compactMap { $0 } + effects }
+
+    /// `signal` の出口から出すものを作るのに、実際に使うもの。「エフェクト合成」でかけるときは、エフェクトの 1 本目の映像を使わない
+    func contents(for signal: Signal) -> [Output] {
+        (signal == .effect ? inputs.dropFirst() : inputs[...]).compactMap { $0.map { Output(node: $0, signal: .image) } }
+            + effects.map { Output(node: $0, signal: .effect) }
+    }
 
     /// スイッチと設定につないだノード
     var controlInputs: [UUID] { (switchInput.map { [$0] } ?? []) + (effect.map { Array($0.valueInputs.values) } ?? []) }
@@ -508,7 +528,7 @@ private extension [UUID?] {
 /// 線のつなぎ先。
 public struct InputSocket: Hashable, Sendable {
     public enum Port: Hashable, Sendable {
-        /// 映像の入力。エフェクトでは `@input` の順。上から何番目か
+        /// 映像の入力。上から何番目か。エフェクトでは、0 がかける映像で、1 からが `@input` の順
         case image(Int)
         /// 「エフェクト合成」のエフェクト。上から何番目か
         case effect(Int)
