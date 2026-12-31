@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.mainMenu = MainMenu.make(view: viewMenu.menu, scene: sceneMenu.menu, camera: cameraMenu.menu)
             statusMenu = StatusMenu(studio: studio) { [weak self] in self?.showWindow() }
             studio.start()
-            if !Self.launchedAtLogin { showWindow() }
+            if !Self.launchedAtLogin, !Studio.isHidden { showWindow() }
         } catch {
             let alert = NSAlert()
             alert.messageText = "\(AppInfo.name)を起動できません"
@@ -37,9 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    /// 「開き直す」で起動されたときは、前の自分が終わるのを待つ。
+    /// 自動で開き直したときは、前の自分が終わるのを待つ。
     private func waitForPreviousInstance() -> Bool {
-        let pid = pid_t(UserDefaults.standard.integer(forKey: Studio.previousPIDKey))
+        let pid = Studio.previousPID
         guard pid > 0 else { return false }
         let deadline = Date().addingTimeInterval(5)
         while kill(pid, 0) == 0 {
