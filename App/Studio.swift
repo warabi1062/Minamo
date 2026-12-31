@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import MinamoCore
+import MinamoShared
 import Observation
 import ServiceManagement
 import UniformTypeIdentifiers
@@ -36,6 +37,21 @@ final class Studio {
     private(set) var filterEntries: [FilterLibrary.Entry] = []
     private(set) var syphonServers: [SyphonServer] = []
     var showsTestPattern = false { didSet { engine.setShowsTestPattern(showsTestPattern) } }
+    /// 仮想カメラに出す大きさとコマ数。シーンの切り替えで通話の映像が途切れないように、アプリ全体で 1 つにする
+    var outputSize = UserDefaults.standard.string(forKey: outputSizeKey).flatMap(OutputSize.init) ?? .fullHD {
+        didSet {
+            UserDefaults.standard.set(outputSize.rawValue, forKey: Self.outputSizeKey)
+            engine.setFormat(OutputFormat(outputSize, outputRate))
+        }
+    }
+    var outputRate = OutputRate(rawValue: UserDefaults.standard.integer(forKey: outputRateKey)) ?? .standard {
+        didSet {
+            UserDefaults.standard.set(outputRate.rawValue, forKey: Self.outputRateKey)
+            engine.setFormat(OutputFormat(outputSize, outputRate))
+        }
+    }
+    private static let outputSizeKey = "outputSize"
+    private static let outputRateKey = "outputRate"
     /// 画面に出す知らせ
     var notice: String?
 
@@ -74,6 +90,7 @@ final class Studio {
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "仮想カメラに映像を送り続けるため")
         engine.setDocument(document)
+        engine.setFormat(OutputFormat(outputSize, outputRate))
         engine.filters.start { [weak self] entries in
             Task { @MainActor in self?.filterEntries = entries }
         }
