@@ -162,6 +162,10 @@ final class Compositor {
         var placement = Placement()
         /// A composited image of the same size as `canvas`
         var isCanvas = false
+        /// The thickness given by a filter, for the filters after it to draw. Merging makes it flat again
+        var depth = 0.0
+        /// The radius of its rounded edges
+        var round = 0.0
 
         /// The area it covers in the output
         var frame: CGRect {
@@ -263,6 +267,10 @@ final class Compositor {
         var previousPadding: Float
         /// 1 to overlay the original on a `@behind` filter
         var overlaysOriginal: Float
+        /// The thickness of the source
+        var depth: Float
+        /// The radius of its rounded edges
+        var round: Float
     }
 
     /// Filters that can't be read or have an unconnected input pass the image through.
@@ -286,13 +294,14 @@ final class Compositor {
         }
 
         // A composited image keeps the output size
-        let padding = layer.isCanvas ? 0 : definition.paddingPixels(values: settings)
+        let padding = layer.isCanvas ? 0 : definition.paddingPixels(
+            values: settings, size: CGSize(width: input.width, height: input.height))
         guard let target = makeTexture(width: input.width + padding * 2, height: input.height + padding * 2)
         else { return unfiltered }
 
         var uniforms = FilterUniforms(
             width: Float(input.width), height: Float(input.height), padding: Float(padding), time: Float(frame.time),
-            previousPadding: -1, overlaysOriginal: effect.overlaysOriginal ? 1 : 0)
+            previousPadding: -1, overlaysOriginal: effect.overlaysOriginal ? 1 : 0, depth: Float(layer.depth), round: Float(layer.round))
         if definition.usesPrevious {
             let history = histories[key].flatMap { $0.filter === filter && $0.inputSize == (input.width, input.height) ? $0 : nil }
             uniforms.previousPadding = history.map { Float($0.padding) } ?? -1
@@ -311,6 +320,8 @@ final class Compositor {
             }
         }
         layer.texture = target
+        layer.depth = definition.depthPixels(values: settings) ?? layer.depth
+        layer.round = definition.roundPixels(values: settings) ?? layer.round
         layer.origin.x -= Double(padding)
         layer.origin.y -= Double(padding)
         return layer

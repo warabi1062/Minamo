@@ -101,6 +101,7 @@ private struct SampleScene {
     /// Always the same ID, for filters that use the previous image
     private let stackID = UUID()
     private let effectID = UUID()
+    private let rotationID = UUID()
 
     init?() {
         guard let folder = Bundle.module.url(forResource: "Samples", withExtension: nil) else { return nil }
@@ -128,6 +129,13 @@ private struct SampleScene {
         var instance = filter.map { FilterInstance(file: $0.file) }
         instance?.values = filter?.definition.sampleValues ?? [:]
         document.filters = instance.map { [$0] } ?? []
+        // Show the sides of an image with a thickness by swinging it
+        var rotation: FilterInstance?
+        if case .parameter = filter?.definition.depth {
+            rotation = FilterInstance(file: "rotate.metal")
+            rotation?.values = ["speed": 0, "angle": sin(time * 2 * .pi / 4) * 50]
+        }
+        document.filters += rotation.map { [$0] } ?? []
         let usesShape = filter?.definition.inputs.isEmpty == false
         if usesShape { document.sources.append(shape) }
         document.updateGraph { graph in
@@ -150,8 +158,12 @@ private struct SampleScene {
                 graph.connect(stackID, to: InputSocket(node: merge, index: 0))
                 return
             }
-            // Filters that draw outside the shape show no effect unless the image has a cutout
-            if filter.definition.paddingPixels(values: instance.values) > 0 {
+            if let rotation {
+                graph.add(Node(id: rotationID, kind: .effect(Effect(filterID: rotation.id)), x: 0, y: 0))
+                graph.update(stackID) { $0.effects.append(rotationID) }
+            }
+            // Filters that draw outside the shape or make it solid show no effect unless the image has a cutout
+            if filter.definition.paddingPixels(values: instance.values, size: PlacementEditing.canvas) > 0 || filter.definition.depth != nil {
                 graph.connect(item.id, to: InputSocket(node: stackID, index: 0))
                 graph.disconnect(InputSocket(node: merge, index: 0))
                 graph.connect(stackID, to: InputSocket(node: merge, index: 0))

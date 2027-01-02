@@ -43,6 +43,7 @@ enum SourceProviders {
         case .syphon(let settings): SyphonProvider(settings: settings, device: device)
         case .image(let settings): ImageProvider(settings: settings, device: device)
         case .color(let settings): ColorProvider(settings: settings, device: device)
+        case .text(let settings): TextProvider(settings: settings, device: device)
         }
     }
 }

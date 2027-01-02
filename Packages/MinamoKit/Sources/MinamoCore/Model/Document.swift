@@ -75,12 +75,14 @@ public enum SourceKind: Codable, Equatable, Sendable {
     case syphon(SyphonSettings)
     case image(ImageSettings)
     case color(ColorSettings)
+    case text(TextSettings)
 
     public var label: String {
         switch self {
         case .syphon: "Syphon"
         case .image: "画像"
         case .color: "単色"
+        case .text: "文字"
         }
     }
 
@@ -89,6 +91,7 @@ public enum SourceKind: Codable, Equatable, Sendable {
         case .syphon: "dot.radiowaves.left.and.right"
         case .image: "photo"
         case .color: "paintpalette"
+        case .text: "textformat"
         }
     }
 }
@@ -146,6 +149,37 @@ public struct ColorSettings: Codable, Equatable, Sendable {
         self.alpha = alpha
         self.width = width
         self.height = height
+    }
+}
+
+public struct TextSettings: Codable, Equatable, Sendable {
+    public static let sizes = 8.0...1000.0
+
+    /// May have several lines
+    public var text: String
+    /// The name of a font family. nil for the system font
+    public var family: String?
+    public var isBold: Bool
+    /// The font size, in pixels
+    public var size: Double
+    /// 0 to 1 in sRGB
+    public var red: Double
+    public var green: Double
+    public var blue: Double
+    public var alpha: Double
+
+    public init(
+        _ text: String, family: String? = nil, isBold: Bool = true, size: Double = 200,
+        red: Double = 1, green: Double = 1, blue: Double = 1, alpha: Double = 1
+    ) {
+        self.text = text
+        self.family = family
+        self.isBold = isBold
+        self.size = size
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
     }
 }
 

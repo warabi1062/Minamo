@@ -69,6 +69,26 @@ extension Document {
         change(&sources[index])
     }
 
+    /// Changes a text source. Keeps its center in place in every scene, since the size follows the text.
+    public mutating func updateText(_ id: UUID, _ change: (inout TextSettings) -> Void) {
+        guard case .text(let old) = source(id)?.kind else { return }
+        var new = old
+        change(&new)
+        updateSource(id) { $0.kind = .text(new) }
+        guard let before = TextProvider.size(of: old), let after = TextProvider.size(of: new), before != after else { return }
+        for index in scenes.indices {
+            for item in scenes[index].items where item.sourceID == id {
+                let previous = item.crop.size(of: before), current = item.crop.size(of: after)
+                scenes[index].graph.update(item.id) { node in
+                    var item = item
+                    item.placement.x += (previous.width - current.width) * item.placement.scaleX / 2
+                    item.placement.y += (previous.height - current.height) * item.placement.scaleY / 2
+                    node.kind = .source(item)
+                }
+            }
+        }
+    }
+
     public func uniqueSourceName(_ base: String) -> String {
         Self.uniqueName(base, among: sources.map(\.name))
     }

@@ -428,9 +428,24 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case (.image, .image):
             guard let url = studio.chooseImage() else { return }
             studio.document.updateSource(source.id) { $0.kind = .image(ImageSettings(path: url.path)) }
-        case (.color, .color(let color)):
+        case (.color(let red, let green, let blue, let alpha), _):
             let anchor = window?.convertToScreen(convert(frame, to: nil))
+            let color = NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
             SourceColorPanel.shared.show(color, source: source.id, studio: studio, near: anchor, on: window?.screen)
+        case (.choice(.font, _, _), .text(let settings)):
+            let menu = fontMenu(settings, source: source.id)
+            menu.popUp(positioning: menu.items.first { $0.state == .on }, at: CGPoint(x: frame.minX, y: frame.minY), in: self)
+        case (.text, .text(let settings)):
+            edit(settings.text, label: "表示する文字", frame: frame, isNumber: false) { [studio] text in
+                studio.document.updateText(source.id) { $0.text = text }
+            }
+        case (.bold(let isOn), .text):
+            studio.document.updateText(source.id) { $0.isBold = !isOn }
+        case (.textSize(let size), .text):
+            editNumber(size, label: "文字の大きさ", frame: frame) { [studio] value in
+                let sizes = TextSettings.sizes
+                studio.document.updateText(source.id) { $0.size = min(max(value, sizes.lowerBound), sizes.upperBound) }
+            }
         default: break
         }
     }
@@ -456,6 +471,22 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if menu.items.isEmpty {
             menu.addItem(NSMenuItem(title: "Syphonで出力しているアプリがありません。アプリ側の出力をオンにしてください", action: nil, keyEquivalent: ""))
         }
+        return menu
+    }
+
+    private func fontMenu(_ settings: TextSettings, source: UUID) -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ family: String?) {
+            let item = ClosureMenuItem(title: title) { [studio] in studio.document.updateText(source) { $0.family = family } }
+            item.state = family == settings.family ? .on : .off
+            menu.addItem(item)
+        }
+        add("標準", nil)
+        menu.addItem(.separator())
+        var fonts = NSFontManager.shared.availableFontFamilies.map { (family: $0, name: NodeLayout.fontName($0)) }
+        // Keep the chosen font in the list even if it is not installed on this Mac
+        if let family = settings.family, !fonts.contains(where: { $0.family == family }) { fonts.append((family, "\(family)（ありません）")) }
+        for font in fonts.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { add(font.name, font.family) }
         return menu
     }
 
@@ -717,6 +748,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if addsAnywhere || togglesNew {
             addSource(.syphon, .syphon)
             addSource(.image, .image)
+            addSource(.text, .text)
             addSource(.color, .color)
             for source in studio.sourcesInOtherScenes { addSource(.source(source), .existing(source.id)) }
         }
@@ -882,14 +914,14 @@ private final class InlineField: NSTextField, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ notification: Notification) { end(commits: true) }
 }
 
-/// The standard macOS panel, used to pick the color of a color source.
+/// The standard macOS panel, used to pick the color of a color or text source.
 @MainActor
 private final class SourceColorPanel: NSObject {
     static let shared = SourceColorPanel()
     private var source: UUID?
     private weak var studio: Studio?
 
-    func show(_ color: ColorSettings, source: UUID, studio: Studio, near anchor: CGRect?, on screen: NSScreen?) {
+    func show(_ color: NSColor, source: UUID, studio: Studio, near anchor: CGRect?, on screen: NSScreen?) {
         let panel = NSColorPanel.shared
         // Detach first, so that the previously selected source doesn't change color
         panel.setTarget(nil)
@@ -897,7 +929,7 @@ private final class SourceColorPanel: NSObject {
         self.source = source
         self.studio = studio
         panel.showsAlpha = true
-        panel.color = NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
+        panel.color = color
         panel.setTarget(self)
         panel.setAction(#selector(changed))
         if !panel.isVisible, let anchor, let area = screen?.visibleFrame {
@@ -911,13 +943,9 @@ private final class SourceColorPanel: NSObject {
     }
 
     @objc private func changed(_ panel: NSColorPanel) {
-        guard let source, let studio, let value = panel.color.usingColorSpace(.sRGB),
-              case .color(var color) = studio.document.source(source)?.kind else { return }
-        color.red = value.redComponent
-        color.green = value.greenComponent
-        color.blue = value.blueComponent
-        color.alpha = value.alphaComponent
-        studio.setColor(color, ofSource: source)
+        guard let source, let studio, let value = panel.color.usingColorSpace(.sRGB) else { return }
+        studio.setColor(
+            red: value.redComponent, green: value.greenComponent, blue: value.blueComponent, alpha: value.alphaComponent, ofSource: source)
     }
 }
 

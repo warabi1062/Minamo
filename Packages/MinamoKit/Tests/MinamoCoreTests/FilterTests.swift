@@ -4,6 +4,22 @@ import Testing
 @testable import MinamoCore
 
 struct FilterDefinitionTests {
+    @Test func readsThicknessAndPaddingForTurns() throws {
+        let definition = try FilterDefinition.parse("// @depth thick\n// @param thick \"a\" 0 100 40\n// @padding diagonal")
+        #expect(definition.depthPixels(values: [:]) == 40 && definition.depthPixels(values: ["thick": 70]) == 70)
+        // The diagonal is 500, and a quarter more makes 625
+        #expect(definition.paddingPixels(values: [:], size: CGSize(width: 400, height: 300)) == 163)
+        #expect(try FilterDefinition.parse("// @depth 0").depthPixels(values: [:]) == 0)
+        #expect(try FilterDefinition.parse("").depthPixels(values: [:]) == nil)
+        #expect(try FilterDefinition.parse("// @round 12").roundPixels(values: [:]) == 12 && definition.roundPixels(values: [:]) == nil)
+        // A parameter of this name keeps its meaning
+        let named = try FilterDefinition.parse("// @padding diagonal\n// @param diagonal \"a\" 0 100 40")
+        #expect(named.paddingPixels(values: [:], size: CGSize(width: 400, height: 300)) == 40)
+        for text in ["// @depth", "// @depth -1", "// @depth missing", "// @round missing"] {
+            #expect(throws: FilterDefinition.ParseError.self) { try FilterDefinition.parse(text) }
+        }
+    }
+
     @Test func readsParametersAndPadding() throws {
         let definition = try FilterDefinition.parse("""
         // Description
@@ -15,9 +31,9 @@ struct FilterDefinitionTests {
             .init(name: "strength", label: "Strength", minimum: 0, maximum: 1, defaultValue: 0.5),
             .init(name: "width", label: "Width", minimum: -5, maximum: 40, defaultValue: 8),
         ])
-        #expect(definition.paddingPixels(values: [:]) == 8)
-        #expect(definition.paddingPixels(values: ["width": 12.2]) == 13)
-        #expect(definition.paddingPixels(values: ["width": -3]) == 0)
+        #expect(definition.paddingPixels(values: [:], size: CGSize(width: 100, height: 100)) == 8)
+        #expect(definition.paddingPixels(values: ["width": 12.2], size: CGSize(width: 100, height: 100)) == 13)
+        #expect(definition.paddingPixels(values: ["width": -3], size: CGSize(width: 100, height: 100)) == 0)
     }
 
     @Test(arguments: [
@@ -39,7 +55,7 @@ struct FilterDefinitionTests {
 
     @Test func paddingIsLimited() throws {
         let definition = try FilterDefinition.parse("// @padding 99999")
-        #expect(definition.paddingPixels(values: [:]) == FilterDefinition.maximumPadding)
+        #expect(definition.paddingPixels(values: [:], size: CGSize(width: 100, height: 100)) == FilterDefinition.maximumPadding)
     }
 
     @Test func savedValuesAreClamped() {
@@ -117,7 +133,7 @@ struct FilterLibraryTests {
         let library = FilterLibrary(device: device, userFolder: folder)
         library.reloadAndWait()
         #expect(Set(library.entries.map(\.name)) == [
-            "色調補正", "縁取り", "ビネット", "影", "マスク", "グリッチ", "データモッシュ", "データ化け", "フリーズ", "走査線", "モザイク", "色相", "波打ち", "ネオン",
+            "色調補正", "縁取り", "ビネット", "影", "マスク", "グリッチ", "3D化", "回転", "データモッシュ", "データ化け", "フリーズ", "走査線", "モザイク", "色相", "波打ち", "ネオン",
             "残像", "フィードバック", "色収差",
             "ぼかし", "切り抜き・角丸", "クロマキー", "シャープ", "端をなじませる", "反射", "外枠",
             "発光", "リムライト", "光の筋", "きらめき", "オーラ",

@@ -73,6 +73,8 @@ public struct FilterCompiler: Sendable {
                 }
             """
         }
+        // Filters written before these existed may have an input of the same name
+        func member(_ name: String) -> String { definition.inputs.contains { $0.name == name } ? "minamo_\(name)" : name }
         return """
         \(ShaderSource.common)
 
@@ -89,6 +91,10 @@ public struct FilterCompiler: Sendable {
             float2 size;
             /// Elapsed time, in seconds
             float time;
+            /// How thick the source is, in pixels. 0 if it is flat
+            float \(member("depth"));
+            /// The radius of its rounded edges, in pixels. 0 if they are sharp
+            float \(member("round"));
 
             /// The color of the source. Color and alpha are 0 to 1, and the color is not premultiplied.
             /// Transparent outside the source.
@@ -104,13 +110,13 @@ public struct FilterCompiler: Sendable {
         };
         #line 1 "minamo"
 
-        struct MinamoUniforms { float2 size; float padding; float time; float previousPadding; float overlaysOriginal; };
+        struct MinamoUniforms { float2 size; float padding; float time; float previousPadding; float overlaysOriginal; float depth; float round; };
 
         fragment float4 minamo_fragment(MinamoVertex vertexOut [[stage_in]],
                                         constant MinamoUniforms &uniforms [[buffer(0)]],
                                         constant float *parameters [[buffer(1)]],
                                         texture2d<float> texture [[texture(0)]]\(inputArguments)) {
-            Input input = { texture, uniforms.size, uniforms.time\(inputValues) };
+            Input input = { texture, uniforms.size, uniforms.time, uniforms.depth, uniforms.round\(inputValues) };
             MinamoFilter minamo;
         \(assignments)
             float2 uv = (vertexOut.position.xy - uniforms.padding) / uniforms.size;

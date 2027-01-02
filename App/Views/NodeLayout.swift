@@ -41,10 +41,13 @@ struct NodeLayout {
         case choice(Choice, label: String, value: String)
         case flip(Bool)
         case image(path: String)
-        case color(ColorSettings)
+        case text(String)
+        case bold(Bool)
+        case textSize(Double)
+        case color(red: Double, green: Double, blue: Double, alpha: Double)
     }
 
-    enum Choice: Equatable { case server, alpha }
+    enum Choice: Equatable { case server, alpha, font }
 
     static let width: CGFloat = 200
     static let header: CGFloat = 28
@@ -140,9 +143,20 @@ struct NodeLayout {
                 .flip(settings.flipsVertically),
             ]
         case .image(let settings): return [.image(path: settings.path)]
-        case .color(let settings): return [.color(settings)]
+        case .color(let settings):
+            return [.color(red: settings.red, green: settings.green, blue: settings.blue, alpha: settings.alpha)]
+        case .text(let settings):
+            return [
+                .text(settings.text),
+                .choice(.font, label: "フォント", value: settings.family.map(Self.fontName) ?? "標準"),
+                .bold(settings.isBold), .textSize(settings.size),
+                .color(red: settings.red, green: settings.green, blue: settings.blue, alpha: settings.alpha),
+            ]
         }
     }
+
+    /// The name of a font family in the user's language
+    static func fontName(_ family: String) -> String { NSFontManager.shared.localizedName(forFamily: family, face: nil) }
 
     var height: CGFloat { Self.header + CGFloat(rows.count) * Self.row + Self.bottom }
     var frame: CGRect { CGRect(x: node.x, y: node.y, width: Self.width, height: height) }
