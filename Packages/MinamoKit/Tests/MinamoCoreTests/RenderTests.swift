@@ -197,7 +197,7 @@ struct RenderTests {
         return Image(try #require(engine.drawFrame(time: 1)).buffer)
     }
 
-    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon", "trail", "feedback", "chromatic-aberration"])
+    @Test(arguments: ["glitch", "scanlines", "mosaic", "hue", "wave", "neon", "trail", "feedback", "chromatic-aberration", "datamosh", "freeze", "corruption"])
     func zeroStrengthKeepsTheImageAndTransparencyNeverTurnsBlack(_ name: String) throws {
         let engine = try engine(filters: ["pattern.metal": pattern])
         let original = try patternImage(engine, filter: nil)
@@ -211,8 +211,8 @@ struct RenderTests {
             }
         }
         #expect(differences == 0)
-        // A trail doesn't change a still image
-        #expect(name == "trail" ? changed == 0 : changed > 300, "\(changed)")
+        // A trail and the remains of movement don't change a still image
+        #expect(["trail", "datamosh", "freeze"].contains(name) ? changed == 0 : changed > 300, "\(changed)")
         #expect(on[5, 5].isClose(to: Pixel(r: 255, g: 255, b: 255)), "\(on[5, 5])")
     }
 
