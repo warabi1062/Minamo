@@ -93,7 +93,7 @@ public final class FilterSampler: @unchecked Sendable {
 private struct SampleScene {
     private let background: Source
     private let character: Source
-    /// A circle for the second and later inputs of filters that have them
+    /// A circle for the second and later inputs of filters that apply to the whole image
     private let shape: Source
     private let backgroundItem: SceneItem
     private let characterItem: SceneItem
@@ -163,7 +163,8 @@ private struct SampleScene {
                 graph.update(stackID) { $0.effects.append(rotationID) }
             }
             // Filters that draw outside the shape or make it solid show no effect unless the image has a cutout
-            if filter.definition.paddingPixels(values: instance.values, size: PlacementEditing.canvas) > 0 || filter.definition.depth != nil {
+            let isCutout = filter.definition.paddingPixels(values: instance.values, size: PlacementEditing.canvas) > 0 || filter.definition.depth != nil
+            if isCutout {
                 graph.connect(item.id, to: InputSocket(node: stackID, index: 0))
                 graph.disconnect(InputSocket(node: merge, index: 0))
                 graph.connect(stackID, to: InputSocket(node: merge, index: 0))
@@ -172,6 +173,11 @@ private struct SampleScene {
                 graph.connect(stackID, to: InputSocket(node: output, index: 0))
             }
             guard usesShape else { return }
+            // Filters that apply to the cutout get what is behind it
+            if isCutout {
+                for index in filter.definition.inputs.indices { graph.connect(backgroundItem.id, to: InputSocket(node: effectID, index: index + 1)) }
+                return
+            }
             var mask = shapeItem
             mask.placement = Placement(x: 170 + sway * 60, y: 30)
             graph.add(Node(item: mask, x: 0, y: 0))
