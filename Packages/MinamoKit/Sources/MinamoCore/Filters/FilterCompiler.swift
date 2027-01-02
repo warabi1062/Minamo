@@ -92,6 +92,12 @@ public struct FilterCompiler: Sendable {
                 }
             """
         }
+        // A pattern has no image to read
+        let sourceMember = definition.isSource ? "" : """
+                /// The color of the source. Color and alpha are 0 to 1, and the color is not premultiplied.
+                /// Transparent outside the source.
+                float4 source(float2 uv) const { return minamo_sample(minamo_texture, uv); }
+            """
         // Filters written before these existed may have an input of the same name
         func member(_ name: String) -> String { definition.inputs.contains { $0.name == name } ? "minamo_\(name)" : name }
         return """
@@ -115,9 +121,7 @@ public struct FilterCompiler: Sendable {
             /// The radius of its rounded edges, in pixels. 0 if they are sharp
             float \(member("round"));
 
-            /// The color of the source. Color and alpha are 0 to 1, and the color is not premultiplied.
-            /// Transparent outside the source.
-            float4 source(float2 uv) const { return minamo_sample(minamo_texture, uv); }
+        \(sourceMember)
         \(inputMembers)
         \(previousMembers)
         \(distanceMembers)
@@ -166,7 +170,8 @@ public struct FilterCompiler: Sendable {
         var lines: [String] = []
         for match in description.matches(of: /filter\.metal:(\d+):\d+: (error|warning): ([^\n]+)/)
         where match.2 == "error" {
-            let hint = match.3.contains("no member named 'previous'") ? "（in.previous を使うには、// @previous と書いてください）" : ""
+            let hint = match.3.contains("no member named 'previous'") ? "（in.previous を使うには、// @previous と書いてください）"
+                : match.3.contains("no member named 'source'") ? "（// @source と書いた模様には元の絵がないので、in.source は使えません）" : ""
             lines.append("\(match.1)行目: \(match.3)\(hint)")
         }
         if !lines.isEmpty { return lines.joined(separator: "\n") }

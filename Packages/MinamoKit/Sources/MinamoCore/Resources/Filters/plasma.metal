@@ -1,13 +1,10 @@
 // @name "プラズマ"
-// @about "色がゆっくり混ざり合う模様を、絵の後ろに広げる"
-// @category "背景"
-//
-// Applied to a cutout, it spreads behind the image. Turn off overlaying the original to get only the pattern.
+// @about "色がゆっくり混ざり合う模様"
 //
 // How it works:
 //   Adds waves in different directions, and distorts more waves with the result. The final value is mapped to rainbow colors.
 
-// @behind
+// @source
 // @param opacity "濃さ"         0.0 1.0 1.0
 // @param size    "模様の大きさ" 0.2 3.0 1.0
 // @param speed   "速さ"         0.0 2.0 0.4

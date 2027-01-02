@@ -12,7 +12,7 @@ source → effects → merge → effects → final output → virtual camera
 
 | Node | Japanese | What it does |
 |---|---|---|
-| Source | ソース | Video from a Syphon app, an image, text, or a solid color |
+| Source | ソース | Video from a Syphon app, an image, text, a solid color, or a moving pattern (模様) |
 | Effect | エフェクト | One filter with its settings |
 | Stack | エフェクト合成 | Applies the connected effects to one video, from the top down |
 | Merge | レイヤー合成 | Layers several videos. Higher inputs are in front |
@@ -100,7 +100,7 @@ They work on any source with a transparent background. Put them before a merge, 
 - **Drive several settings with one number**: drag from a gray socket to empty space and choose 値, then connect the new node to the other settings
 - **Give several sources one shadow**: combine them in a merge node, and apply the shadow after it
 - **Distort only the shadow**: turn off 元の絵も重ねる on the shadow, put a glitch below it in the same stack, and connect the source to the top of the merge node as well
-- **Add a moving background behind an avatar**: insert プラズマ (plasma), 集中線 (speed lines), トンネル (tunnel) or 光の粒 (particles) into its link
+- **Add a moving background behind an avatar**: add one from 模様 (patterns), such as 六角形 (hexagons) or 青海波 (overlapping waves), and connect it below the avatar in the merge node. 流れる線 (flowing lines) and 光の粒 (particles) have a transparent background, and so do patterns with 背景の濃さ at 0, so they can go in front of another pattern. For 集中線 (speed lines), insert the filter into the avatar's link
 
 ## Scenes
 

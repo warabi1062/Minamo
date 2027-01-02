@@ -1,14 +1,11 @@
 // @name "トンネル"
-// @about "奥へ吸い込まれていく模様を、絵の後ろに広げる"
-// @category "背景"
-//
-// Applied to a cutout, it spreads behind the image. Turn off overlaying the original to get only the pattern.
+// @about "奥へ吸い込まれていく模様"
 //
 // How it works:
 //   Treating the inverse of the distance from the center as depth makes the center look far away.
 //   Draws a checkerboard from depth and angle. Moving the depth with time looks like going through a tunnel.
 
-// @behind
+// @source
 // @param opacity "濃さ"     0.0  1.0 1.0
 // @param speed   "進む速さ" -2.0 2.0 0.5
 // @param twist   "ねじれ"   -1.0 1.0 0.3
@@ -29,10 +26,12 @@ float4 filter(float2 uv, Input in) {
     float depth = 0.4 / radius + in.time * speed * 2.0;
     float around = atan2(d.y, d.x) / (2.0 * M_PI_F) + twist * 0.15 / radius * 0.4 + in.time * twist * 0.05;
 
+    // An even number, so that the checkerboard has no seam where the angle comes around
+    float sectors = 2.0 * max(round(count * 0.5), 1.0);
     // Light up the borders of the cells. The far end is too fine and would flicker, so darken it
-    float2 grid = abs(fract(float2(around * floor(count), depth)) - 0.5) * 2.0;
+    float2 grid = abs(fract(float2(around * sectors, depth)) - 0.5) * 2.0;
     float line = smoothstep(0.8, 0.98, grid.x) + smoothstep(0.8, 0.98, grid.y);
-    float2 cell = floor(float2(around * floor(count), depth));
+    float2 cell = floor(float2(around * sectors, depth));
     float check = fract((cell.x + cell.y) * 0.5) * 2.0;
     float3 color = rainbow(hue + colors * 0.5 * sin(depth * 0.7));
     color = color * (0.12 + 0.28 * check) + color * saturate(line) * 0.9 + pow(saturate(line - 0.9), 2.0) * 0.3;

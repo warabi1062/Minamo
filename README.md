@@ -8,9 +8,9 @@ It does one thing: make the picture your camera shows. There is no streaming, re
 
 ## Features
 
-- **Sources**: video from any app that supports [Syphon](https://syphon.info), images, text, and solid colors
+- **Sources**: video from any app that supports [Syphon](https://syphon.info), images, text, solid colors, and 13 moving patterns such as hexagons, cubes and overlapping waves
 - **Node editor**: chain, branch and share effects, and let them switch on or change over time
-- **64 built-in filters**: from blur, shadow and chroma key to glitch, hologram and rotating 3D text
+- **61 built-in filters**: from blur, shadow and chroma key to glitch, hologram and rotating 3D text
 - **Your own filters**: a single Metal file each, applied to the live video every time you save
 - **Scenes**: switch between setups without interrupting the call
 

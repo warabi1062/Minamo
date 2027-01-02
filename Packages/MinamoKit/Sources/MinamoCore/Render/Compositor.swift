@@ -30,6 +30,7 @@ final class Compositor {
 
     private var slots: [UUID: Slot] = [:]
     private var pool: [MTLTexture] = []
+    private var blank: MTLTexture?
     private var usedThisFrame: [MTLTexture] = []
 
     /// What a filter with `@previous` output in the last frame
@@ -103,7 +104,14 @@ final class Compositor {
 
         var infos: [UUID: SourceInfo] = [:]
         var sources: [UUID: MTLTexture] = [:]
+        var patterns: [UUID: PatternSettings] = [:]
         for source in document.sources {
+            // Drawn for each node, because what is connected to its parameters differs by node
+            if case .pattern(let settings) = source.kind {
+                patterns[source.id] = settings
+                infos[source.id] = SourceInfo(size: library.compiled(settings.file) == nil ? nil : canvas, status: .ready)
+                continue
+            }
             let imported = importSource(source.id, commands: commands)
             sources[source.id] = imported
             infos[source.id] = SourceInfo(
@@ -112,7 +120,7 @@ final class Compositor {
         }
 
         var frame = Frame(
-            graph: document.currentScene.graph, sources: sources,
+            graph: document.currentScene.graph, sources: sources, patterns: patterns,
             filters: Dictionary(document.filters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), cycles: cycles,
             size: (Int(canvas.width), Int(canvas.height)), time: time, commands: commands)
         let layer = frame.graph.output?.mainInput.flatMap { draw($0, in: &frame) }
@@ -127,7 +135,7 @@ final class Compositor {
         let ids = Set(sources.map(\.id))
         for id in slots.keys where !ids.contains(id) { slots[id] = nil }
         for source in sources where slots[source.id]?.provider.update(source.kind) != true {
-            slots[source.id] = Slot(provider: SourceProviders.make(source.kind, device: device))
+            slots[source.id] = SourceProviders.make(source.kind, device: device).map { Slot(provider: $0) }
         }
     }
 
@@ -190,6 +198,7 @@ final class Compositor {
     private struct Frame {
         let graph: Graph
         let sources: [UUID: MTLTexture]
+        let patterns: [UUID: PatternSettings]
         let filters: [UUID: FilterInstance]
         let cycles: [UUID: CycleReading]
         let size: (width: Int, height: Int)
@@ -207,8 +216,9 @@ final class Compositor {
         let layer: Layer?
         switch node.kind {
         case .source(let item):
-            layer = frame.graph.isOn(node, cycles: frame.cycles)
-                ? frame.sources[item.sourceID].flatMap { cropped($0, by: item.crop, commands: frame.commands) }.map { Layer(texture: $0, placement: item.placement) } : nil
+            let isOn = frame.graph.isOn(node, cycles: frame.cycles)
+            let texture = !isOn ? nil : frame.patterns[item.sourceID].map { draw($0, at: node, in: frame) } ?? frame.sources[item.sourceID]
+            layer = texture.flatMap { cropped($0, by: item.crop, commands: frame.commands) }.map { Layer(texture: $0, placement: item.placement) }
         case .stack(let effects):
             let isOn = frame.graph.isOn(node, cycles: frame.cycles)
             var current = node.mainInput.flatMap { draw($0, in: &frame) }
@@ -233,6 +243,18 @@ final class Compositor {
         }
         frame.finished[id] = .some(layer)
         return layer
+    }
+
+    /// Draws a pattern at the size of the canvas.
+    private func draw(_ pattern: PatternSettings, at node: Node, in frame: Frame) -> MTLTexture? {
+        guard let filter = library.compiled(pattern.file), filter.definition.isSource else { return nil }
+        // Something has to be bound in place of the image, although nothing reads it
+        blank = blank ?? allocate(width: 1, height: 1, mipmapped: false)
+        guard let blank else { return nil }
+        return run(
+            filter, on: [blank], settings: frame.graph.values(pattern.values, at: node, cycles: frame.cycles),
+            uniforms: FilterUniforms(width: Float(frame.size.width), height: Float(frame.size.height), time: Float(frame.time)),
+            key: HistoryKey(owner: node.id, index: 0), commands: frame.commands)
     }
 
     /// Crops video as it leaves the source, so that the filters after it apply to the cropped shape.
@@ -270,16 +292,16 @@ final class Compositor {
     private struct FilterUniforms {
         var width: Float
         var height: Float
-        var padding: Float
+        var padding: Float = 0
         var time: Float
         /// The margin of the previous image. Negative if there is none
-        var previousPadding: Float
+        var previousPadding: Float = -1
         /// 1 to overlay the original on a `@behind` filter
-        var overlaysOriginal: Float
+        var overlaysOriginal: Float = 0
         /// The thickness of the source
-        var depth: Float
+        var depth: Float = 0
         /// The radius of its rounded edges
-        var round: Float
+        var round: Float = 0
     }
 
     /// Filters that can't be read or have an unconnected input pass the image through.
@@ -290,9 +312,9 @@ final class Compositor {
         let instance = frame.filters[effect.filterID]
         let filter = instance.flatMap { library.compiled($0.file) }
         let unfiltered = effect.overlaysOriginal || filter?.definition.drawsBehind == false ? layer : nil
-        guard let instance, let filter, isOn else { return unfiltered }
+        guard let instance, let filter, isOn, !filter.definition.isSource else { return unfiltered }
         let definition = filter.definition
-        let settings = frame.graph.values(of: instance, at: effect, cycles: frame.cycles)
+        let settings = frame.graph.values(instance.values, at: node, cycles: frame.cycles)
         let input = layer.texture
 
         var textures = [input]
@@ -305,26 +327,40 @@ final class Compositor {
         // A composited image keeps the output size
         let padding = layer.isCanvas ? 0 : definition.paddingPixels(
             values: settings, size: CGSize(width: input.width, height: input.height))
-        guard let target = makeTexture(width: input.width + padding * 2, height: input.height + padding * 2)
-        else { return unfiltered }
-
-        var uniforms = FilterUniforms(
+        let uniforms = FilterUniforms(
             width: Float(input.width), height: Float(input.height), padding: Float(padding), time: Float(frame.time),
-            previousPadding: -1, overlaysOriginal: effect.overlaysOriginal ? 1 : 0, depth: Float(layer.depth), round: Float(layer.round))
+            overlaysOriginal: effect.overlaysOriginal ? 1 : 0, depth: Float(layer.depth), round: Float(layer.round))
+        guard let target = run(filter, on: textures, settings: settings, uniforms: uniforms, key: key, commands: frame.commands)
+        else { return unfiltered }
+        layer.texture = target
+        layer.depth = definition.depthPixels(values: settings) ?? layer.depth
+        layer.round = definition.roundPixels(values: settings) ?? layer.round
+        layer.origin.x -= Double(padding)
+        layer.origin.y -= Double(padding)
+        return layer
+    }
+
+    /// - Parameter images: The image to process, followed by the extra inputs
+    private func run(
+        _ filter: CompiledFilter, on images: [MTLTexture], settings: [String: Double], uniforms: FilterUniforms,
+        key: HistoryKey, commands: MTLCommandBuffer
+    ) -> MTLTexture? {
+        let definition = filter.definition, size = (width: Int(uniforms.width), height: Int(uniforms.height)), padding = Int(uniforms.padding)
+        guard let target = makeTexture(width: size.width + padding * 2, height: size.height + padding * 2) else { return nil }
+        var textures = images, uniforms = uniforms
         if definition.usesPrevious {
-            let history = histories[key].flatMap { $0.filter === filter && $0.inputSize == (input.width, input.height) ? $0 : nil }
+            let history = histories[key].flatMap { $0.filter === filter && $0.inputSize == size ? $0 : nil }
             uniforms.previousPadding = history.map { Float($0.padding) } ?? -1
-            textures.append(history?.texture ?? input)
-            nextHistories[key] = History(
-                texture: target, padding: padding, inputSize: (input.width, input.height), filter: filter)
+            textures.append(history?.texture ?? images[0])
+            nextHistories[key] = History(texture: target, padding: padding, inputSize: size, filter: filter)
         }
         if definition.usesDistance {
-            guard let distances = distances(of: input, commands: frame.commands) else { return unfiltered }
+            guard let distances = distances(of: images[0], commands: commands) else { return nil }
             textures.append(distances)
         }
         var values = definition.parameters.map { Float($0.value(in: settings)) }
         if values.isEmpty { values = [0] }
-        encode(filter.pipeline, into: target, textures: textures, commands: frame.commands) {
+        encode(filter.pipeline, into: target, textures: textures, commands: commands) {
             $0.setFragmentBytes(&uniforms, length: MemoryLayout<FilterUniforms>.size, index: 0)
             if values.count * 4 <= 4096 {
                 $0.setFragmentBytes(values, length: values.count * 4, index: 1)
@@ -332,12 +368,7 @@ final class Compositor {
                 $0.setFragmentBuffer(device.makeBuffer(bytes: values, length: values.count * 4), offset: 0, index: 1)
             }
         }
-        layer.texture = target
-        layer.depth = definition.depthPixels(values: settings) ?? layer.depth
-        layer.round = definition.roundPixels(values: settings) ?? layer.round
-        layer.origin.x -= Double(padding)
-        layer.origin.y -= Double(padding)
-        return layer
+        return target
     }
 
     /// Redraws a second or later input so that it lines up with the first image as they appear in the output.

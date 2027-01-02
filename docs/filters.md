@@ -129,6 +129,25 @@ An image is flat, but a filter can say how thick the object in it is. The filter
 - A filter that draws the thickness itself should have `@depth 0`, because its result is flat
 - Merging makes the image flat again
 
+## Patterns: `@source`
+
+A file with `// @source` draws a picture of its own, such as a moving background. It appears under 模様 (patterns) in the add menu, and is used as a source instead of an effect.
+
+```metal
+// @name "Stripes"
+// @source
+// @param speed "Speed" 0.0 2.0 0.5
+
+float4 filter(float2 uv, Input in) {
+    float stripe = step(0.5, fract(uv.x * 10.0 + in.time * speed));
+    return float4(0.2, 0.4, 0.8, stripe);
+}
+```
+
+- There is no image to read, so `in.source` and the directives about it (`@input`, `@padding`, `@behind`, `@distance`, `@depth` and `@round`) can't be used. `@previous` can
+- `in.size` is the size of the output, 1920 x 1080. Samples are smaller, so express sizes as a part of `in.size.y`
+- `@category` isn't used, because all patterns are in one section
+
 ## More inputs: `@input`
 
 ```metal

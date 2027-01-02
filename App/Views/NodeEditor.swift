@@ -74,8 +74,9 @@ struct NodeEditor: View {
             entry(.syphon) { studio.addSource(.syphon) }, entry(.image) { studio.addSource(.image) }, entry(.text) { studio.addSource(.text) },
             entry(.color) { studio.addSource(.color) },
         ]
+            + studio.patternEntries.map { pattern in entry(.filter(pattern)) { studio.addSource(.pattern(file: pattern.id)) } }
             + studio.sourcesInOtherScenes.map { source in entry(.source(source)) { studio.addSource(.existing(source.id)) } }
-            + studio.filterEntries.map { filter in entry(.filter(filter)) { studio.insertNode(.filter(file: filter.id)) } }
+            + studio.effectEntries.map { filter in entry(.filter(filter)) { studio.insertNode(.filter(file: filter.id)) } }
             + [
                 entry(.stack) { studio.insertNode(.stack) }, entry(.merge) { studio.insertNode(.merge) },
                 entry(.value) { studio.addValue() }, entry(.cycle) { studio.addCycle() }, entry(.switchCycle) { studio.addSwitchCycle() },
@@ -430,12 +431,9 @@ private struct NodeView: View {
     /// A parameter connected to a value or cycle node can't be changed here, so drop the frame and show only the number.
     @ViewBuilder private func parameterBar(_ parameter: FilterDefinition.Parameter) -> some View {
         let graph = studio.document.currentScene.graph
-        let values = node.effect.flatMap { effect in
-            studio.document.filter(effect.filterID).map { graph.values(of: $0, at: effect, cycles: studio.cycles) }
-        }
-        let value = parameter.value(in: values ?? [:])
+        let value = parameter.value(in: graph.values(studio.document.values(of: node), at: node, cycles: studio.cycles))
         let text = value.formatted(parameter.format)
-        if node.effect?.valueInputs[parameter.name] != nil {
+        if node.valueInputs[parameter.name] != nil {
             HStack(spacing: 4 * zoom) {
                 Text(parameter.label).lineLimit(1)
                 Spacer(minLength: 0)

@@ -4,13 +4,14 @@ import SwiftUI
 /// An item in the add menu.
 struct AddEntry: Identifiable {
     enum Section: Hashable {
-        case source, otherScenes, merge, value, file
+        case source, pattern, otherScenes, merge, value, file
         /// Grouped by category. nil if there is none
         case filter(String?)
 
         var title: String {
             switch self {
             case .source: "ソース"
+            case .pattern: "模様"
             case .otherScenes: "ほかのシーンのソース"
             case .filter(let category): "フィルター › \(category ?? "その他")"
             case .merge: "合成"
@@ -22,7 +23,7 @@ struct AddEntry: Identifiable {
         /// These tend to grow in number, so they go in a submenu of the context menu
         var isNested: Bool {
             switch self {
-            case .otherScenes, .filter: true
+            case .pattern, .otherScenes, .filter: true
             case .source, .merge, .value, .file: false
             }
         }
@@ -34,7 +35,7 @@ struct AddEntry: Identifiable {
         let categories = groups.keys.compactMap { section -> String?? in
             if case .filter(let category) = section { .some(category) } else { nil }
         }
-        let order: [Section] = [.source, .otherScenes] + FilterLibrary.orderedCategories(categories).map { .filter($0) } + [.merge, .value, .file]
+        let order: [Section] = [.source, .pattern, .otherScenes] + FilterLibrary.orderedCategories(categories).map { .filter($0) } + [.merge, .value, .file]
         return order.compactMap { section in groups[section].map { (section, $0) } }
     }
 
@@ -74,11 +75,12 @@ struct AddEntry: Identifiable {
             Content(title: source.name, section: .otherScenes, symbol: source.kind.symbolName, keyword: "", about: "ほかのシーンと同じソースを、このシーンにも置く")
         }
 
+        /// For an effect or a pattern.
         /// - Parameter parameter: The parameter to connect to, when the choice includes one
         static func filter(_ entry: FilterLibrary.Entry, parameter: FilterDefinition.Parameter? = nil) -> Content {
             Content(
-                title: parameter.map { "\(entry.name) › \($0.label)" } ?? entry.name, section: .filter(entry.definition?.category),
-                symbol: "camera.filters", keyword: "\(entry.id) \(entry.definition?.category ?? "")", about: about(entry), sample: entry.definition == nil ? nil : entry.id)
+                title: parameter.map { "\(entry.name) › \($0.label)" } ?? entry.name, section: entry.isPattern ? .pattern : .filter(entry.definition?.category),
+                symbol: "camera.filters", keyword: "\(entry.id) \(entry.isPattern ? "pattern 背景" : entry.definition?.category ?? "")", about: about(entry), sample: entry.definition == nil ? nil : entry.id)
         }
 
         private static func about(_ entry: FilterLibrary.Entry) -> String {
@@ -260,7 +262,8 @@ private struct AddDetail: View {
                 .clipShape(.rect(cornerRadius: 6))
                 Text(content.title).font(.headline)
                 Text(content.about).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if content.sample != nil {
+                // A pattern doesn't apply to anything
+                if content.sample != nil, content.section != .pattern {
                     HStack(alignment: .bottom, spacing: 8) {
                         FilterSampleView(sampler: studio.sampler, shows: \.original)
                             .frame(width: 96, height: 54).clipShape(.rect(cornerRadius: 4))

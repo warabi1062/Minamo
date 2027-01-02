@@ -50,6 +50,9 @@ public struct FilterDefinition: Equatable, Sendable {
     /// An upper limit, so that a large margin doesn't slow down rendering
     public static let maximumPadding = 256
 
+    /// Draws a picture of its own instead of changing one. Used as a source
+    public var isSource = false
+
     /// The name to show. nil if not specified
     public var name: String?
     /// A short description of what the filter does. nil if not specified
@@ -119,12 +122,14 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public static func parse(_ text: String) throws -> FilterDefinition {
         var definition = FilterDefinition()
+        var sourceLine = 0, imageDirectives: [(name: String, line: Int)] = []
         var paddingLine = 0, previousInputLine = 0, distanceInputLine = 0, behindLine = 0, depthLine = 0, roundLine = 0, sampleLines: [String: Int] = [:]
         for (index, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = index + 1
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmed.hasPrefix("//") else { continue }
             let body = trimmed.drop { $0 == "/" }.trimmingCharacters(in: .whitespaces)
+            if let name = imageDirectiveNames.first(where: { directive($0, in: body) != nil }) { imageDirectives.append((name, line)) }
 
             if let rest = directive("@name", in: body) {
                 guard let match = rest.wholeMatch(of: /"([^"]*\S[^"]*)"/) else {
@@ -173,6 +178,9 @@ public struct FilterDefinition: Equatable, Sendable {
                 definition.inputs.append(input)
                 if input.name == "previous" { previousInputLine = line }
                 if input.name == "distance" { distanceInputLine = line }
+            } else if directive("@source", in: body) != nil {
+                definition.isSource = true
+                sourceLine = line
             } else if directive("@previous", in: body) != nil {
                 definition.usesPrevious = true
             } else if directive("@distance", in: body) != nil {
@@ -190,6 +198,9 @@ public struct FilterDefinition: Equatable, Sendable {
                 definition.round = try parsePixels(rest, of: "@round", line: line)
                 roundLine = line
             }
+        }
+        if definition.isSource, let other = imageDirectives.first {
+            throw ParseError(line: max(sourceLine, other.line), message: "@source は元の絵がないので、\(other.name) と一緒に使えません")
         }
         if definition.padding == .parameter("diagonal"), !definition.parameters.contains(where: { $0.name == "diagonal" }) {
             definition.padding = .pixels(0)
@@ -220,6 +231,9 @@ public struct FilterDefinition: Equatable, Sendable {
         }
         return definition
     }
+
+    /// Directives about the image that a filter applies to
+    private static let imageDirectiveNames = ["@input", "@padding", "@behind", "@distance", "@depth", "@round"]
 
     /// Rewrites `@name`, or adds it at the top if missing.
     static func settingName(_ name: String, in text: String) -> String {

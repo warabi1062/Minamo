@@ -17,7 +17,7 @@ struct ValueNodeTests {
 
     private func strength(_ document: Document, _ node: UUID) -> Double? {
         let graph = document.currentScene.graph
-        return graph[node]?.effect.flatMap { effect in document.filter(effect.filterID).map { graph.values(of: $0, at: effect) } }?["strength"]
+        return graph[node].map { graph.values(document.values(of: $0), at: $0) }?["strength"]
     }
 
     private func expectRefused(_ connected: Bool) { #expect(!connected) }
