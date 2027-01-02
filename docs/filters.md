@@ -96,6 +96,23 @@ float4 filter(float2 uv, Input in) {
 - Can't be combined with `@previous`
 - Don't use it for filters that change the image itself
 
+## Distance from the outline: `@distance`
+
+With `// @distance`, `in.distance(uv)` returns how far a point is from the outline of the image, in pixels. It is positive inside, negative outside, and never beyond 150 inside the image. This is much faster than looking around each point yourself.
+
+```metal
+// @distance
+// @param width "太さ" 1.0 50.0 10.0
+
+float4 filter(float2 uv, Input in) {
+    float4 c = in.source(uv);
+    return in.distance(uv) < width ? float4(1.0, 1.0, 1.0, c.a) : c;
+}
+```
+
+- The outline is where the opacity is 0.5. The edges of the image count as part of it
+- It is measured anew in every frame, so leave it out of filters that don't need it
+
 ## Thickness: `@depth`, `@round`
 
 An image is flat, but a filter can say how thick the object in it is. The filters after it read this as `in.depth`. The built-in 3D化 (extrude) and 回転 (rotate) work together this way.

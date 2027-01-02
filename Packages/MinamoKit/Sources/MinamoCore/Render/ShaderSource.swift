@@ -68,6 +68,26 @@ enum ShaderSource {
     }
 
     // Converts to what the virtual camera takes (sRGB, opaque)
+    /// 1 for the solid pixels, or for the empty ones
+    fragment float4 minamo_mask(MinamoVertex in [[stage_in]], texture2d<float> source [[texture(0)]],
+                                constant int &wantsSolid [[buffer(0)]]) {
+        bool isSolid = source.read(uint2(in.position.xy)).a >= 0.5;
+        return float4(isSolid == (wantsSolid != 0) ? 1.0 : 0.0);
+    }
+
+    /// Distances between pixel centers, turned into the distance from the outline between them
+    fragment float4 minamo_distance(MinamoVertex in [[stage_in]], texture2d<float> source [[texture(0)]],
+                                    texture2d<float> toSolid [[texture(1)]], texture2d<float> toEmpty [[texture(2)]],
+                                    constant float &limit [[buffer(0)]]) {
+        uint2 position = uint2(in.position.xy);
+        float a = source.read(position).a;
+        float d = a >= 0.5 ? toEmpty.read(position).r : toSolid.read(position).r;
+        // Right at the outline, the opacity tells where in the pixel it runs
+        if (d <= 1.0) { return float4(a - 0.5); }
+        d = min(d - 0.5, limit);
+        return float4(a >= 0.5 ? d : -d);
+    }
+
     fragment float4 minamo_output(MinamoVertex in [[stage_in]], texture2d<float> texture [[texture(0)]]) {
         constexpr sampler smooth(filter::linear, address::clamp_to_edge);
         float4 c = texture.sample(smooth, in.uv);
