@@ -33,7 +33,7 @@ struct FilterSamplerTests {
         let library = FilterLibrary(device: try #require(MTLCreateSystemDefaultDevice()), userFolder: folder)
         library.reloadAndWait()
         let sampler = try FilterSampler(device: try #require(MTLCreateSystemDefaultDevice()), filters: library)
-        #expect(library.entries.count >= 50)
+        #expect(library.entries.count >= 64)
         for entry in library.entries {
             #expect(entry.definition?.about != nil, "\(entry.id) has no description")
             // The sample images load on another thread
