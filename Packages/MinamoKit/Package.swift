@@ -28,6 +28,8 @@ let package = Package(
             resources: [.copy("Resources/Filters"), .copy("Resources/Samples"), .copy("Resources/Licenses")],
             swiftSettings: [.enableUpcomingFeature("BareSlashRegexLiterals")]
         ),
+        // A development tool that shows samples of all filters. Not part of the app
+        .executableTarget(name: "FilterGallery", dependencies: ["MinamoCore"]),
         .testTarget(name: "MinamoCoreTests", dependencies: ["MinamoCore", "MinamoShared"],
                     swiftSettings: [.enableUpcomingFeature("BareSlashRegexLiterals")]),
     ],

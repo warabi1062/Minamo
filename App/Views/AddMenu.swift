@@ -249,7 +249,7 @@ private struct AddDetail: View {
             if let content {
                 Group {
                     if content.sample != nil {
-                        FilterSampleView(studio: studio, shows: \.filtered)
+                        FilterSampleView(sampler: studio.sampler, shows: \.filtered)
                     } else {
                         Image(systemName: content.symbol).font(.system(size: 44)).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity).background(.primary.opacity(0.06))
@@ -261,7 +261,7 @@ private struct AddDetail: View {
                 Text(content.about).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if content.sample != nil {
                     HStack(alignment: .bottom, spacing: 8) {
-                        FilterSampleView(studio: studio, shows: \.original)
+                        FilterSampleView(sampler: studio.sampler, shows: \.original)
                             .frame(width: 96, height: 54).clipShape(.rect(cornerRadius: 4))
                         Text("かける前").font(.caption).foregroundStyle(.secondary)
                     }
@@ -274,52 +274,5 @@ private struct AddDetail: View {
         .onAppear { studio.sampler?.show(content?.sample) }
         .onChange(of: content?.sample) { studio.sampler?.show(content?.sample) }
         .onDisappear { studio.sampler?.show(nil) }
-    }
-}
-
-/// The sample video.
-private struct FilterSampleView: NSViewRepresentable {
-    let studio: Studio
-    let shows: KeyPath<FilterSampler.Frame, CVPixelBuffer>
-
-    func makeNSView(context: Context) -> SampleCanvas { SampleCanvas(sampler: studio.sampler, shows: shows) }
-    func updateNSView(_ view: SampleCanvas, context: Context) {}
-}
-
-@MainActor
-private final class SampleCanvas: NSView {
-    private let sampler: FilterSampler?
-    private let shows: KeyPath<FilterSampler.Frame, CVPixelBuffer>
-    private var refresh: CADisplayLink?
-
-    init(sampler: FilterSampler?, shows: KeyPath<FilterSampler.Frame, CVPixelBuffer>) {
-        self.sampler = sampler
-        self.shows = shows
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.contentsGravity = .resizeAspectFill
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("Not used") }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        refresh?.invalidate()
-        refresh = nil
-        guard window != nil else { return }
-        let link = displayLink(target: self, selector: #selector(update))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
-        link.add(to: .main, forMode: .common)
-        refresh = link
-    }
-
-    @objc private func update() {
-        // Keep the previous image until the next sample is drawn, to avoid flicker
-        guard let frame = sampler?.latestFrame else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer?.contents = CVPixelBufferGetIOSurface(frame[keyPath: shows])?.takeUnretainedValue()
-        CATransaction.commit()
     }
 }
