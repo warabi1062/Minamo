@@ -24,6 +24,7 @@ A virtual camera app for Mac, made of a Swift app and a camera extension (CoreMe
 ## Commands
 
 - Test: `swift test --package-path Packages/MinamoKit`
+- See samples of all filters side by side: `swift run --package-path Packages/MinamoKit FilterGallery`
 - Sign, notarize and install in `/Applications`: `Scripts/build.sh --install`
 - Try changes without notarizing, when the extension hasn't changed: `Scripts/build.sh --install --skip-notarize`
 
