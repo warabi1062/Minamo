@@ -73,6 +73,25 @@ public struct FilterCompiler: Sendable {
                 }
             """
         }
+        var distanceMembers = ""
+        if definition.usesDistance {
+            let index = definition.inputs.count + (definition.usesPrevious ? 2 : 1)
+            inputArguments += ",\n    texture2d<float> distances [[texture(\(index))]]"
+            inputValues += ", distances"
+            distanceMembers = """
+                texture2d<float> minamo_distances;
+                /// How far the point is from the outline, in pixels. Positive inside and negative outside.
+                /// Distances longer than \(FilterDefinition.maximumDistance) are returned as \(FilterDefinition.maximumDistance)
+                float distance(float2 uv) const {
+                    constexpr sampler linearSampler(filter::linear, address::clamp_to_edge);
+                    // The edges of the source are part of the outline
+                    float2 border = (0.5 - abs(uv - 0.5)) * size;
+                    float away = length(min(border, 0.0));
+                    float d = minamo_distances.sample(linearSampler, uv, level(0)).r;
+                    return away > 0.0 ? min(d, 0.0) - away : min(d, min(border.x, border.y));
+                }
+            """
+        }
         // Filters written before these existed may have an input of the same name
         func member(_ name: String) -> String { definition.inputs.contains { $0.name == name } ? "minamo_\(name)" : name }
         return """
@@ -101,6 +120,7 @@ public struct FilterCompiler: Sendable {
             float4 source(float2 uv) const { return minamo_sample(minamo_texture, uv); }
         \(inputMembers)
         \(previousMembers)
+        \(distanceMembers)
         };
 
         struct MinamoFilter {

@@ -331,7 +331,34 @@ struct RenderTests {
         #expect(try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document)) == document)
     }
 
-    @Test(arguments: ["depth", "round"]) func inputsNamedLikeNewValuesStillWork(_ name: String) throws {
+    @Test func measuresTheDistanceFromTheOutline() throws {
+        // Shows distances from -100 to 100 as brightness
+        let show = "// @distance\n// @padding 50\nfloat4 filter(float2 uv, Input in) { return float4(float3((in.distance(uv) + 100.0) / 200.0), 1.0); }"
+        let engine = try engine(filters: ["show.metal": show])
+        var document = Document()
+        // Solid up to its edges, and then with an outline of its own inside a margin
+        let item = document.addSource(name: "a", kind: color(1, 0, 0, width: 200, height: 100), placement: Placement(x: 400, y: 400))
+        document.addFilter("show.metal", after: item.id)
+        let image = try draw(engine, document)
+        func expect(_ x: Int, _ y: Int, _ distance: Double) {
+            let wanted = (distance + 100) / 200 * 255
+            #expect(abs(Double(image[x, y].r) - wanted) <= 3, "\(x), \(y): \(image[x, y]), not \(wanted)")
+        }
+        expect(500, 450, 50)
+        expect(420, 450, 20)
+        expect(500, 410, 10)
+        expect(370, 450, -30)
+        expect(370, 360, -50)
+    }
+
+    @Test func solidObjectsHaveNoHolesWhenSeenEdgeOn() throws {
+        for (angle, radius) in [(90.0, 0.0), (90, 20), (-90, 20), (89, 20), (270 - 360, 50)] {
+            let image = try turned(["extrude.metal", "rotate.metal"], values: ["angle": angle], radius: radius)
+            for y in stride(from: 430, through: 570, by: 1) { #expect(image[500, y].r > 30, "\(angle), \(radius), \(y)") }
+        }
+    }
+
+    @Test(arguments: ["depth", "round", "distance"]) func inputsNamedLikeNewValuesStillWork(_ name: String) throws {
         let engine = try engine(filters: ["own.metal": "// @input \(name) \"a\"\nfloat4 filter(float2 uv, Input in) { return in.\(name)(uv); }"])
         #expect(engine.filters.entries.first { $0.id == "own.metal" }?.error == nil)
     }

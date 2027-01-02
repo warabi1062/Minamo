@@ -4,6 +4,12 @@ import Testing
 @testable import MinamoCore
 
 struct FilterDefinitionTests {
+    @Test func readsDistance() throws {
+        #expect(try FilterDefinition.parse("// @distance").usesDistance)
+        #expect(try !FilterDefinition.parse("").usesDistance)
+        #expect(throws: FilterDefinition.ParseError.self) { try FilterDefinition.parse("// @distance\n// @input distance \"a\"") }
+    }
+
     @Test func readsThicknessAndPaddingForTurns() throws {
         let definition = try FilterDefinition.parse("// @depth thick\n// @param thick \"a\" 0 100 40\n// @padding diagonal")
         #expect(definition.depthPixels(values: [:]) == 40 && definition.depthPixels(values: ["thick": 70]) == 70)

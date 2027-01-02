@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Metal
+import MetalPerformanceShaders
 import MinamoShared
 
 /// Composites the current scene into one image. Used only on the rendering queue.
@@ -8,6 +9,7 @@ import MinamoShared
 /// Walks the scene's `Graph` back from the output. Each node is drawn once per frame, and its result is reused.
 final class Compositor {
     static let workingFormat = MTLPixelFormat.rgba16Float
+    private static let distanceFormat = MTLPixelFormat.r16Float
 
     let device: MTLDevice
     private let library: FilterLibrary
@@ -15,6 +17,9 @@ final class Compositor {
     private let imagePipeline: MTLRenderPipelineState
     private let quadPipeline: MTLRenderPipelineState
     private let outputPipeline: MTLRenderPipelineState
+    private let maskPipeline: MTLRenderPipelineState
+    private let distancePipeline: MTLRenderPipelineState
+    private let distanceTransform: MPSImageEuclideanDistanceTransform
 
     private struct Slot {
         var provider: SourceProvider
@@ -69,6 +74,10 @@ final class Compositor {
         imagePipeline = try pipeline("minamo_vertex", "minamo_import_image", Self.workingFormat)
         quadPipeline = try pipeline("minamo_quad_vertex", "minamo_quad_fragment", Self.workingFormat, blends: true)
         outputPipeline = try pipeline("minamo_vertex", "minamo_output", outputFormat)
+        maskPipeline = try pipeline("minamo_vertex", "minamo_mask", Self.distanceFormat)
+        distancePipeline = try pipeline("minamo_vertex", "minamo_distance", Self.distanceFormat)
+        distanceTransform = MPSImageEuclideanDistanceTransform(device: device)
+        distanceTransform.searchLimitRadius = Float(FilterDefinition.maximumDistance)
     }
 
     /// The state of the sources, for the selection frame and lists in the UI.
@@ -309,6 +318,10 @@ final class Compositor {
             nextHistories[key] = History(
                 texture: target, padding: padding, inputSize: (input.width, input.height), filter: filter)
         }
+        if definition.usesDistance {
+            guard let distances = distances(of: input, commands: frame.commands) else { return unfiltered }
+            textures.append(distances)
+        }
         var values = definition.parameters.map { Float($0.value(in: settings)) }
         if values.isEmpty { values = [0] }
         encode(filter.pipeline, into: target, textures: textures, commands: frame.commands) {
@@ -383,6 +396,23 @@ final class Compositor {
         encoder.endEncoding()
     }
 
+    /// How far each pixel is from the outline of the image, positive inside and negative outside.
+    private func distances(of source: MTLTexture, commands: MTLCommandBuffer) -> MTLTexture? {
+        func make() -> MTLTexture? { makeTexture(width: source.width, height: source.height, format: Self.distanceFormat) }
+        guard let mask = make(), let toSolid = make(), let toEmpty = make(), let result = make() else { return nil }
+        // The transform finds the closest pixel that isn't 0, so it runs once for the solid pixels and once for the empty ones
+        for (wantsSolid, target) in [(Int32(1), toSolid), (Int32(0), toEmpty)] {
+            var flag = wantsSolid
+            encode(maskPipeline, into: mask, textures: [source], commands: commands) { $0.setFragmentBytes(&flag, length: 4, index: 0) }
+            distanceTransform.encode(commandBuffer: commands, sourceTexture: mask, destinationTexture: target)
+        }
+        var limit = Float(FilterDefinition.maximumDistance)
+        encode(distancePipeline, into: result, textures: [source, toSolid, toEmpty], commands: commands) {
+            $0.setFragmentBytes(&limit, length: 4, index: 0)
+        }
+        return result
+    }
+
     private func mipmapped(_ source: MTLTexture, commands: MTLCommandBuffer) -> MTLTexture {
         guard let target = makeTexture(width: source.width, height: source.height, mipmapped: true),
               target.mipmapLevelCount > 1,
@@ -397,24 +427,28 @@ final class Compositor {
     // MARK: Intermediate images
 
     /// Reuses images from the last frame. Those not used in the current frame are released.
-    private func makeTexture(width: Int, height: Int, mipmapped: Bool = false) -> MTLTexture? {
+    private func makeTexture(
+        width: Int, height: Int, mipmapped: Bool = false, format: MTLPixelFormat = workingFormat
+    ) -> MTLTexture? {
         let texture: MTLTexture?
         if let index = pool.firstIndex(where: {
-            $0.width == width && $0.height == height && ($0.mipmapLevelCount > 1) == (mipmapped && max(width, height) > 1)
+            $0.width == width && $0.height == height && $0.pixelFormat == format && ($0.mipmapLevelCount > 1) == (mipmapped && max(width, height) > 1)
         }) {
             texture = pool.remove(at: index)
         } else {
-            texture = allocate(width: width, height: height, mipmapped: mipmapped)
+            texture = allocate(width: width, height: height, mipmapped: mipmapped, format: format)
         }
         if let texture { usedThisFrame.append(texture) }
         return texture
     }
 
-    private func allocate(width: Int, height: Int, mipmapped: Bool) -> MTLTexture? {
+    private func allocate(
+        width: Int, height: Int, mipmapped: Bool, format: MTLPixelFormat = workingFormat
+    ) -> MTLTexture? {
         guard width <= 16384, height <= 16384 else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: Self.workingFormat, width: width, height: height, mipmapped: mipmapped)
-        descriptor.usage = [.renderTarget, .shaderRead]
+            pixelFormat: format, width: width, height: height, mipmapped: mipmapped)
+        descriptor.usage = format == Self.distanceFormat ? [.renderTarget, .shaderRead, .shaderWrite] : [.renderTarget, .shaderRead]
         descriptor.storageMode = .private
         return device.makeTexture(descriptor: descriptor)
     }

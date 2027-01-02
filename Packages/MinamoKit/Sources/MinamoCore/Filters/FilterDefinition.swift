@@ -67,6 +67,10 @@ public struct FilterDefinition: Equatable, Sendable {
     public static let maximumTurnPadding = 1024
     /// Reads what the filter itself drew one frame ago
     public var usesPrevious = false
+    /// Reads how far each point is from the outline
+    public var usesDistance = false
+    /// The longest distance from the outline that is measured
+    public static let maximumDistance = 150
     /// Returns only what goes behind the original. Each node can choose whether to overlay the original
     public var drawsBehind = false
 
@@ -115,7 +119,7 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public static func parse(_ text: String) throws -> FilterDefinition {
         var definition = FilterDefinition()
-        var paddingLine = 0, previousInputLine = 0, behindLine = 0, depthLine = 0, roundLine = 0, sampleLines: [String: Int] = [:]
+        var paddingLine = 0, previousInputLine = 0, distanceInputLine = 0, behindLine = 0, depthLine = 0, roundLine = 0, sampleLines: [String: Int] = [:]
         for (index, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = index + 1
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -168,8 +172,11 @@ public struct FilterDefinition: Equatable, Sendable {
                 }
                 definition.inputs.append(input)
                 if input.name == "previous" { previousInputLine = line }
+                if input.name == "distance" { distanceInputLine = line }
             } else if directive("@previous", in: body) != nil {
                 definition.usesPrevious = true
+            } else if directive("@distance", in: body) != nil {
+                definition.usesDistance = true
             } else if directive("@behind", in: body) != nil {
                 definition.drawsBehind = true
                 behindLine = line
@@ -203,6 +210,9 @@ public struct FilterDefinition: Equatable, Sendable {
         // Existing filters with an input of this name keep working unless they declare @previous
         if definition.usesPrevious, previousInputLine > 0 {
             throw ParseError(line: previousInputLine, message: "@previous を使うときは、@input に previous という名前を付けられません")
+        }
+        if definition.usesDistance, distanceInputLine > 0 {
+            throw ParseError(line: distanceInputLine, message: "@distance を使うときは、@input に distance という名前を付けられません")
         }
         // It would be unclear whether the previous image includes the overlaid original
         if definition.drawsBehind, definition.usesPrevious {

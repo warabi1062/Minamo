@@ -12,11 +12,12 @@
 // How it works:
 //   Follows the line of sight from the camera through each pixel. Instead of turning the object, turns the line the other
 //   way, and looks for where it first meets the front, the back or a side.
-//   Rounded edges make the object thinner toward its outline. At a height near the front or back, a point is inside only
-//   if it is far enough from the outline, which is checked with a ring of points around it.
+//   The distance to the outline tells how far the line can go without touching anything, so it gets there in a few leaps.
+//   Rounded edges follow from the same distance: near the front and back, the object gets thinner toward its outline.
 
 // @depth 0
 // @round 0
+// @distance
 // @padding diagonal
 // @param speed       "速さ（回転/秒）"     -3.0   3.0   0.25
 // @param angle       "角度（度）"          -180.0 180.0 0.0
@@ -41,15 +42,10 @@ float cut(float z, float radius, Input in) {
     return over > 0.0 ? radius - sqrt(max(radius * radius - over * over, 0.0)) : 0.0;
 }
 
-bool isInside(float3 point, float radius, Input in) {
-    if (opacity(point.xy, in) < 0.5) { return false; }
-    float back = cut(point.z, radius, in);
-    if (back < 0.25) { return true; }
-    for (int i = 0; i < 12; i++) {
-        float turn = float(i) * 0.5236;
-        if (opacity(point.xy + float2(cos(turn), sin(turn)) * back, in) < 0.5) { return false; }
-    }
-    return true;
+// How far a point is from the surface of the object, at most. Negative inside
+float gap(float3 point, float radius, Input in) {
+    float2 over = float2(radius - in.distance(point.xy / in.size + 0.5), abs(point.z) - in.depth / 2.0 + radius);
+    return min(max(over.x, over.y), 0.0) + length(max(over, 0.0)) - radius;
 }
 
 // The color of the surface at a point, lit from the upper left on the camera's side
@@ -79,51 +75,62 @@ float3 surface(float3 point, float2 along, float radius, float3 axisOfTurn, floa
     return saturate(mix(c.rgb * shade, float3(1.0), radius > 0.0 ? shine : 0.0));
 }
 
-// Premultiplied color seen along one line of sight
-float4 look(float2 pixel, float3 axisOfTurn, float radians, Input in) {
+// A line of sight, and the part of it inside the box around the object
+struct Sight {
+    float3 from, along;
+    float enter, leave;
+    bool meetsFront;
+};
+
+Sight sight(float2 pixel, float3 axisOfTurn, float radians, Input in) {
     // x goes right, y down, and z away from the camera
     float away = max(in.size.x, in.size.y) * 1.2 / max(perspective, 0.01);
-    float3 from = turned(float3(0.0, 0.0, -away), axisOfTurn, -radians);
-    float3 along = turned(normalize(float3(pixel, away)), axisOfTurn, -radians);
-    along = select(along, float3(1e-6), abs(along) < 1e-6);
+    Sight s;
+    s.from = turned(float3(0.0, 0.0, -away), axisOfTurn, -radians);
+    s.along = turned(normalize(float3(pixel, away)), axisOfTurn, -radians);
+    s.along = select(s.along, float3(1e-6), abs(s.along) < 1e-6);
 
-    // Where the line enters and leaves the box around the object
     float3 box = float3(in.size, max(in.depth, 0.02)) / 2.0;
-    float3 a = (-box - from) / along, b = (box - from) / along;
+    float3 a = (-box - s.from) / s.along, b = (box - s.from) / s.along;
     float3 nearest = min(a, b), farthest = max(a, b);
-    float enter = max(max(nearest.x, nearest.y), nearest.z), leave = min(min(farthest.x, farthest.y), farthest.z);
-    if (enter >= leave) { return float4(0.0); }
+    s.enter = max(max(nearest.x, nearest.y), nearest.z);
+    s.leave = min(min(farthest.x, farthest.y), farthest.z);
+    s.meetsFront = nearest.z >= max(nearest.x, nearest.y);
+    return s;
+}
 
-    float radius = min(in.round, in.depth / 2.0);
+// Goes along the line until the surface is closer than `near`, and returns how far that is. Negative if it never is
+float reach(Sight s, float start, float near, float radius, Input in) {
+    float here = start, free = 0.0;
+    for (int i = 0; i < 128; i++) {
+        if (here > s.leave) { return -1.0; }
+        free = gap(s.from + s.along * here, radius, in);
+        // The shortest step may have gone a little too far
+        if (free < near) { return max(here + min(free, 0.0), start); }
+        here += max(free, 0.75);
+    }
+    // Still going along a surface that is almost parallel to the line
+    return free < 2.0 ? here : -1.0;
+}
+
+// Premultiplied color seen along one line of sight
+float4 look(float2 pixel, float start, float radius, float3 axisOfTurn, float radians, Input in) {
+    Sight s = sight(pixel, axisOfTurn, radians, in);
+    if (s.enter >= s.leave) { return float4(0.0); }
+
     float4 result = float4(0.0);
-    if (nearest.z >= max(nearest.x, nearest.y)) {
-        // The flat part of the front or back
-        float3 point = from + along * enter;
-        float4 c = in.source(point.xy / in.size + 0.5);
-        if (radius <= 0.0) { result = float4(c.rgb * c.a, c.a); } else if (isInside(point, radius, in)) { return float4(c.rgb * c.a, c.a); }
-        if (in.depth <= 0.0 || result.a > 0.99) { return result; }
+    if (s.meetsFront && radius <= 0.0) {
+        // The flat front or back keeps the opacity of the image
+        float4 c = in.source((s.from + s.along * s.enter).xy / in.size + 0.5);
+        result = float4(c.rgb * c.a, c.a);
+        if (result.a > 0.99) { return result; }
     }
     if (in.depth <= 0.0) { return result; }
 
-    // Go through the inside until something is there, in steps of at most 2 pixels along the image,
-    // and small enough not to skip a rounded edge
-    float distance = leave - enter;
-    float needed = max(length(along.xy) * distance / 2.0, radius > 0.0 ? abs(along.z) * distance / max(radius / 4.0, 1.0) : 0.0);
-    int steps = int(clamp(needed, 2.0, 160.0));
-    float stride = distance / float(steps), empty = enter;
-    for (int i = 0; i < steps; i++) {
-        float here = enter + stride * (float(i) + 0.5);
-        if (!isInside(from + along * here, radius, in)) { empty = here; continue; }
-        // Narrow down where the surface is. The steps are already small on rounded edges
-        float solid = here;
-        for (int j = 0; j < (radius > 0.0 ? 4 : 5); j++) {
-            float middle = (empty + solid) / 2.0;
-            if (isInside(from + along * middle, radius, in)) { solid = middle; } else { empty = middle; }
-        }
-        float3 color = surface(from + along * solid, along.xy, radius, axisOfTurn, radians, in);
-        return result + float4(color, 1.0) * (1.0 - result.a);
-    }
-    return result;
+    float here = reach(s, max(s.enter, start), 0.05, radius, in);
+    if (here < 0.0) { return result; }
+    float3 color = surface(s.from + s.along * here, s.along.xy, radius, axisOfTurn, radians, in);
+    return result + float4(color, 1.0) * (1.0 - result.a);
 }
 
 float4 filter(float2 uv, Input in) {
@@ -132,11 +139,21 @@ float4 filter(float2 uv, Input in) {
     float3 axisOfTurn = float3(sin(direction) * cos(lean), cos(direction) * cos(lean), sin(lean));
 
     float2 pixel = (uv - 0.5) * in.size;
+    float radius = min(in.round, in.depth / 2.0), start = 0.0;
+    if (in.depth > 0.0) {
+        // Most of the image is usually empty. One line tells whether any of the four could meet something, and from where on
+        Sight s = sight(pixel, axisOfTurn, radians, in);
+        s.enter -= 2.0;
+        s.leave += 2.0;
+        start = reach(s, s.enter, 1.5, radius, in);
+        if (start < 0.0) { return float4(0.0); }
+    }
+
     // Look through four points in each pixel for smooth edges
     float4 sum = float4(0.0);
     for (int i = 0; i < 4; i++) {
         float2 shift = float2(i % 2 == 0 ? -0.125 : 0.375, i == 0 ? -0.375 : i == 1 ? -0.125 : i == 2 ? 0.375 : 0.125);
-        sum += look(pixel + shift, axisOfTurn, radians, in) / 4.0;
+        sum += look(pixel + shift, start, radius, axisOfTurn, radians, in) / 4.0;
     }
     return sum.a > 0.0 ? float4(sum.rgb / sum.a, sum.a) : float4(0.0);
 }
