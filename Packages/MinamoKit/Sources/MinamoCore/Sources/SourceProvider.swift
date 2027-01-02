@@ -38,12 +38,14 @@ protocol SourceProvider: AnyObject {
 }
 
 enum SourceProviders {
-    static func make(_ kind: SourceKind, device: MTLDevice) -> SourceProvider {
+    /// nil for patterns, which `Compositor` draws itself
+    static func make(_ kind: SourceKind, device: MTLDevice) -> SourceProvider? {
         switch kind {
         case .syphon(let settings): SyphonProvider(settings: settings, device: device)
         case .image(let settings): ImageProvider(settings: settings, device: device)
         case .color(let settings): ColorProvider(settings: settings, device: device)
         case .text(let settings): TextProvider(settings: settings, device: device)
+        case .pattern: nil
         }
     }
 }

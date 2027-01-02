@@ -290,6 +290,32 @@ extension Document {
         change(&filters[index])
     }
 
+    /// The filter file that an effect or a pattern uses. nil for other nodes
+    public func file(of node: Node) -> String? {
+        if let effect = node.effect { return filter(effect.filterID)?.file }
+        return pattern(of: node)?.file
+    }
+
+    /// The parameter values set on an effect or a pattern, without those from connected nodes
+    public func values(of node: Node) -> [String: Double] {
+        node.effect.flatMap { filter($0.filterID) }?.values ?? pattern(of: node)?.values ?? [:]
+    }
+
+    private func pattern(of node: Node) -> PatternSettings? {
+        if case .pattern(let settings) = node.item.flatMap({ source($0.sourceID) })?.kind { settings } else { nil }
+    }
+
+    /// Changes a parameter of an effect or a pattern. nil brings back the default.
+    public mutating func setValue(_ value: Double?, of name: String, at node: UUID) {
+        guard let node = currentScene.graph[node] else { return }
+        if let effect = node.effect {
+            updateFilter(effect.filterID) { $0.values[name] = value }
+        } else if let item = node.item, var settings = pattern(of: node) {
+            settings.values[name] = value
+            updateSource(item.sourceID) { $0.kind = .pattern(settings) }
+        }
+    }
+
     /// The position among settings of the same filter, starting at 1. Tells them apart on screen.
     public func number(ofFilter id: UUID) -> Int {
         guard let filter = filter(id) else { return 1 }

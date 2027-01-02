@@ -102,6 +102,7 @@ private struct SampleScene {
     private let stackID = UUID()
     private let effectID = UUID()
     private let rotationID = UUID()
+    private let patternItem = SceneItem(sourceID: UUID())
 
     init?() {
         guard let folder = Bundle.module.url(forResource: "Samples", withExtension: nil) else { return nil }
@@ -116,8 +117,22 @@ private struct SampleScene {
         shapeItem = SceneItem(sourceID: shape.id)
     }
 
+    /// A pattern by itself
+    private func document(showing file: String, values: [String: Double]) -> Document {
+        var document = Document(), source = Source(name: file, kind: .pattern(PatternSettings(file: file, values: values)))
+        source.id = patternItem.sourceID
+        document.sources = [source]
+        document.updateGraph { graph in
+            let merge = graph.mainMerge()
+            graph.add(Node(item: patternItem, x: 0, y: 0))
+            graph.connect(patternItem.id, to: InputSocket(node: merge, index: 0))
+        }
+        return document
+    }
+
     /// - Parameter isLifted: Makes the character smaller and lifts it, for filters that draw below it
     func document(at time: Double, isLifted: Bool = false, filter: (file: String, definition: FilterDefinition)? = nil) -> Document {
+        if let filter, filter.definition.isSource { return document(showing: filter.file, values: filter.definition.sampleValues) }
         let sway = sin(time * 2 * .pi / 4)
         var item = characterItem
         let hop = abs(cos(time * 2 * .pi / 2)) * 8

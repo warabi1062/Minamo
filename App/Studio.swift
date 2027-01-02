@@ -150,7 +150,7 @@ final class Studio {
             case .text(var settings):
                 (settings.red, settings.green, settings.blue, settings.alpha) = (red, green, blue, alpha)
                 source.kind = .text(settings)
-            case .syphon, .image: break
+            case .syphon, .image, .pattern: break
             }
         }
         editGrouping.end()
@@ -276,6 +276,7 @@ final class Studio {
     /// A kind of source to add
     enum NewSource {
         case syphon, image, text, color
+        case pattern(file: String)
         /// A source already used in another scene
         case existing(UUID)
     }
@@ -310,6 +311,8 @@ final class Studio {
             item = document.addSource(
                 name: url.deletingPathExtension().lastPathComponent, kind: .image(ImageSettings(path: url.path)),
                 placement: PlacementEditing.initial(forImageAt: url), at: point, to: socket)
+        case .pattern(let file):
+            item = document.addSource(name: filterEntry(file)?.name ?? "模様", kind: .pattern(PatternSettings(file: file)), at: point, to: socket)
         case .existing(let id): item = document.place(id, at: point, to: socket)
         }
         selectedItemID = item.id
@@ -435,8 +438,8 @@ final class Studio {
 
     /// Adds a value node. When connected to a parameter, it takes over the current value so that nothing changes on screen.
     func addValue(at point: CGPoint? = nil, to socket: InputSocket? = nil) {
-        let filter = socket.flatMap { document.currentScene.graph[$0.node]?.effect }.flatMap { document.filter($0.filterID) }
-        let value = socket.flatMap { parameter(at: $0) }?.value(in: filter?.values ?? [:])
+        let values = socket.flatMap { document.currentScene.graph[$0.node] }.map { document.values(of: $0) }
+        let value = socket.flatMap { parameter(at: $0) }?.value(in: values ?? [:])
         selectedNodeIDs = [document.addValue(value ?? 0.5, at: point, to: socket).id]
     }
 
@@ -534,6 +537,12 @@ final class Studio {
 
     func filterEntry(_ file: String) -> FilterLibrary.Entry? { filterEntries.first { $0.id == file } }
 
+    /// The files that can be used as effects
+    var effectEntries: [FilterLibrary.Entry] { filterEntries.filter { !$0.isPattern } }
+
+    /// The files that can be used as sources
+    var patternEntries: [FilterLibrary.Entry] { filterEntries.filter(\.isPattern) }
+
     /// The name to show. Numbered when several instances of the same filter exist.
     func filterTitle(_ id: UUID) -> String {
         guard let file = document.filter(id)?.file else { return "" }
@@ -561,7 +570,7 @@ final class Studio {
         panel.allowsMultipleSelection = true
         panel.message = "取り込むフィルターのファイル（.\(FilterLibrary.fileExtension)）を選んでください"
         guard panel.runModal() == .OK, let file = importFilters(panel.urls).last else { return }
-        insertNode(.filter(file: file))
+        if filterEntry(file)?.isPattern == true { addSource(.pattern(file: file)) } else { insertNode(.filter(file: file)) }
     }
 
     /// Imports filters dropped from Finder and adds nodes for them, without connecting them.
@@ -569,7 +578,8 @@ final class Studio {
         beginDrag()
         defer { endDrag() }
         for (index, file) in importFilters(urls).enumerated() {
-            addNode(.filter(file: file), at: CGPoint(x: point.x + CGFloat(index) * 40, y: point.y + CGFloat(index) * 40))
+            let place = CGPoint(x: point.x + CGFloat(index) * 40, y: point.y + CGFloat(index) * 40)
+            if filterEntry(file)?.isPattern == true { addSource(.pattern(file: file), at: place) } else { addNode(.filter(file: file), at: place) }
         }
     }
 

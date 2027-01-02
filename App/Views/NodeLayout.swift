@@ -75,6 +75,7 @@ struct NodeLayout {
             var rows: [Row] = [.output(source?.kind.label ?? ""), .toggle]
             rows += (source.map { Self.settings($0.kind) } ?? []).map { .setting($0) }
             if let message = studio.frameInfo.statuses[item.sourceID]?.message { rows.append(.message(message)) }
+            if case .pattern(let settings) = source?.kind { rows += Self.rows(settings, studio: studio) }
             self.rows = rows
         case .effect(let effect):
             rows = [.through, .effectOutput, .toggle] + Self.rows(effect, inputs: Array(node.inputs.dropFirst()), studio: studio)
@@ -110,15 +111,11 @@ struct NodeLayout {
 
     private static func rows(_ effect: Effect, inputs: [UUID?], studio: Studio) -> [Row] {
         let file = studio.document.filter(effect.filterID)?.file
-        let entry = file.flatMap(studio.filterEntry), definition = entry?.definition
-        var rows: [Row] = []
-        if let error = entry?.error {
-            let state = definition == nil ? "エラーのため、このフィルターは効いていません。ファイルを直して保存すると、また効きます。"
-                : "エラーのため、直す前の内容で動いています。ファイルを直して保存すると、反映されます。"
-            rows.append(.message("\(state)\n\n\(error)"))
-        } else if entry == nil, let file, !studio.filterEntries.isEmpty {
-            rows.append(.message("\(file) が見つかりません。ファイルを戻すと、また使えます。"))
+        let definition = file.flatMap(studio.filterEntry)?.definition
+        if let definition, definition.isSource {
+            return [.message("これは模様なので、ソースとして使います。このノードを消して、「追加」の「模様」から置き直してください。")]
         }
+        var rows = problems(file, studio: studio)
         guard effect.isExpanded else { return rows }
         // Keep existing links visible even while the definition can't be read
         let labels = definition?.inputs.map(\.label) ?? []
@@ -126,6 +123,28 @@ struct NodeLayout {
         rows += (0..<count).map { .input($0 + 1, labels.indices.contains($0) ? labels[$0] : "入力 \($0 + 2)") }
         if definition?.drawsBehind == true { rows.append(.original) }
         return rows + (definition?.parameters ?? []).map { .parameter($0) }
+    }
+
+    private static func rows(_ pattern: PatternSettings, studio: Studio) -> [Row] {
+        let definition = studio.filterEntry(pattern.file)?.definition
+        if let definition, !definition.isSource {
+            return [.message("\(pattern.file) に // @source がないので、模様として使えません。")]
+        }
+        return problems(pattern.file, studio: studio) + (definition?.parameters ?? []).map { .parameter($0) }
+    }
+
+    /// What is wrong with the file of an effect or a pattern
+    private static func problems(_ file: String?, studio: Studio) -> [Row] {
+        let entry = file.flatMap(studio.filterEntry)
+        if let error = entry?.error {
+            let state = entry?.definition == nil ? "エラーのため、使えていません。ファイルを直して保存すると、また使えます。"
+                : "エラーのため、直す前の内容で動いています。ファイルを直して保存すると、反映されます。"
+            return [.message("\(state)\n\n\(error)")]
+        }
+        if entry == nil, let file, !studio.filterEntries.isEmpty {
+            return [.message("\(file) が見つかりません。ファイルを戻すと、また使えます。")]
+        }
+        return []
     }
 
     private static func duration(_ seconds: Double) -> String {
@@ -143,6 +162,7 @@ struct NodeLayout {
                 .flip(settings.flipsVertically),
             ]
         case .image(let settings): return [.image(path: settings.path)]
+        case .pattern: return []
         case .color(let settings):
             return [.color(red: settings.red, green: settings.green, blue: settings.blue, alpha: settings.alpha)]
         case .text(let settings):
@@ -320,8 +340,8 @@ extension Studio {
 
     /// The parameter that `socket` feeds
     func parameter(at socket: InputSocket) -> FilterDefinition.Parameter? {
-        guard case .value(let name) = socket.port, let effect = document.currentScene.graph[socket.node]?.effect,
-              let file = document.filter(effect.filterID)?.file else { return nil }
+        guard case .value(let name) = socket.port, let node = document.currentScene.graph[socket.node],
+              let file = document.file(of: node) else { return nil }
         return filterEntry(file)?.definition?.parameters.first { $0.name == name }
     }
 

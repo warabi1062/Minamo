@@ -30,7 +30,7 @@ public struct Graph: Codable, Equatable, Sendable {
             }
             let toggle = node.switchInput.map { NodeLink(from: $0, to: InputSocket(switchOf: node.id)) }
             let effects = node.effects.enumerated().map { NodeLink(from: $1, to: InputSocket(node: node.id, effect: $0)) }
-            let values = (node.effect?.valueInputs ?? [:]).sorted { $0.key < $1.key }
+            let values = node.valueInputs.sorted { $0.key < $1.key }
                 .map { NodeLink(from: $1, to: InputSocket(node: node.id, parameter: $0)) }
             return images + (toggle.map { [$0] } ?? []) + effects + values
         }
@@ -62,7 +62,7 @@ public struct Graph: Codable, Equatable, Sendable {
         guard let node = self[socket.node] else { return nil }
         switch socket.port {
         case .toggle: return node.switchInput
-        case .value(let name): return node.effect?.valueInputs[name]
+        case .value(let name): return node.valueInputs[name]
         case .effect(let index): return node.effects.indices.contains(index) ? node.effects[index] : nil
         case .image(let index): return node.inputs.indices.contains(index) ? node.inputs[index] : nil
         }
@@ -80,7 +80,7 @@ public struct Graph: Codable, Equatable, Sendable {
         guard let source = self[from], let node = self[socket.node], availableOutputs(of: source).contains(socket.signal) else { return false }
         switch socket.port {
         case .toggle: return node.hasSwitch
-        case .value: return node.isEffect
+        case .value: return node.isEffect || node.isSource
         case .effect(let index): return index >= 0 && node.isStack && !isUsed(node.id, by: from)
         case .image(0) where node.isEffect && !availableOutputs(of: node).contains(.image): return false
         case .image(let index): return index >= 0 && node.hasImageInput && !isUsed(node.id, by: from)
@@ -94,7 +94,7 @@ public struct Graph: Codable, Equatable, Sendable {
         update(socket.node) { node in
             switch socket.port {
             case .toggle: node.switchInput = from
-            case .value(let name): node.effect?.valueInputs[name] = from
+            case .value(let name): node.valueInputs[name] = from
             case .effect(let index): node.effects.insert(from, at: min(index, node.effects.count))
             case .image(let index) where node.kind == .merge: node.inputs.insert(from, at: min(index, node.inputs.count))
             case .image(let index): node.inputs.set(from, at: index)
@@ -107,7 +107,7 @@ public struct Graph: Codable, Equatable, Sendable {
         update(socket.node) { node in
             switch socket.port {
             case .toggle: node.switchInput = nil
-            case .value(let name): node.effect?.valueInputs[name] = nil
+            case .value(let name): node.valueInputs[name] = nil
             case .effect(let index): if node.effects.indices.contains(index) { node.effects.remove(at: index) }
             case .image(let index):
                 guard node.inputs.indices.contains(index) else { return }
@@ -240,8 +240,8 @@ public struct Graph: Codable, Equatable, Sendable {
 
     /// Parameter values, with those that have a number node connected replaced by its number.
     /// - Parameter cycles: The current state of the cycle nodes. Those missing use the middle of their range
-    public func values(of filter: FilterInstance, at effect: Effect, cycles: [UUID: CycleReading] = [:]) -> [String: Double] {
-        filter.values.merging(effect.valueInputs.compactMapValues { cycles[$0]?.value ?? self[$0]?.number }) { $1 }
+    public func values(_ saved: [String: Double], at node: Node, cycles: [UUID: CycleReading] = [:]) -> [String: Double] {
+        saved.merging(node.valueInputs.compactMapValues { cycles[$0]?.value ?? self[$0]?.number }) { $1 }
     }
 
     /// Whether the node is on. Follows whatever is connected to its switch, if anything.
@@ -360,7 +360,7 @@ public struct Graph: Codable, Equatable, Sendable {
             node.mapImageInputs { ids[$0] }
             node.switchInput = node.switchInput.flatMap { ids[$0] }
             node.effects = node.effects.compactMap { ids[$0] }
-            if let inputs = node.effect?.valueInputs { node.effect?.valueInputs = inputs.compactMapValues { ids[$0] } }
+            node.valueInputs = node.valueInputs.compactMapValues { ids[$0] }
             if case .source(var item) = node.kind {
                 item.id = node.id
                 node.kind = .source(item)
@@ -376,7 +376,7 @@ public enum Signal: Hashable, Sendable {
     case image
     /// An effect, to be applied by a stack node
     case effect
-    /// A number that drives an effect parameter
+    /// A number that drives a parameter
     case number
     /// On or off, which flips a node's switch
     case toggle
@@ -393,7 +393,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
         /// Draws higher inputs in front
         case merge
         case output
-        /// Outputs a number. Connects to an effect parameter
+        /// Outputs a number. Connects to a parameter of an effect or a pattern
         case value(Double)
         /// Outputs a number that changes over time. Connects to the same places as a value
         case cycle(CycleSettings)
@@ -436,6 +436,17 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     public internal(set) var effects: [UUID] {
         get { if case .stack(let effects) = kind { effects } else { [] } }
         set { if isStack { kind = .stack(newValue) } }
+    }
+    /// The number nodes connected to the parameters of an effect or a pattern, by `@param` name
+    public internal(set) var valueInputs: [String: UUID] {
+        get { effect?.valueInputs ?? item?.valueInputs ?? [:] }
+        set {
+            effect?.valueInputs = newValue
+            if case .source(var item) = kind {
+                item.valueInputs = newValue
+                kind = .source(item)
+            }
+        }
     }
     public var isEffect: Bool { effect != nil }
     public var isStack: Bool { if case .stack = kind { true } else { false } }
@@ -484,7 +495,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     var contentInputs: [UUID] { inputs.compactMap { $0 } + effects }
 
     /// The nodes connected to the switch and the parameters
-    var controlInputs: [UUID] { (switchInput.map { [$0] } ?? []) + (effect.map { Array($0.valueInputs.values) } ?? []) }
+    var controlInputs: [UUID] { (switchInput.map { [$0] } ?? []) + valueInputs.values }
 
     /// Replaces the nodes connected to the video inputs.
     mutating func mapImageInputs(_ transform: (UUID) -> UUID?) { inputs = inputs.map { $0.flatMap(transform) } }
@@ -493,7 +504,7 @@ public struct Node: Codable, Equatable, Identifiable, Sendable {
     mutating func disconnectControls(where shouldRemove: (UUID) -> Bool) {
         if let id = switchInput, shouldRemove(id) { switchInput = nil }
         effects.removeAll(where: shouldRemove)
-        if let inputs = effect?.valueInputs { effect?.valueInputs = inputs.filter { !shouldRemove($0.value) } }
+        valueInputs = valueInputs.filter { !shouldRemove($0.value) }
     }
 }
 
@@ -528,7 +539,7 @@ public struct InputSocket: Hashable, Sendable {
         case effect(Int)
         /// The node's switch
         case toggle
-        /// An effect parameter, by `@param` name
+        /// A parameter of an effect or a pattern, by `@param` name
         case value(String)
     }
 

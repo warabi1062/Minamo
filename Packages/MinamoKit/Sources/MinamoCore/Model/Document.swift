@@ -76,6 +76,8 @@ public enum SourceKind: Codable, Equatable, Sendable {
     case image(ImageSettings)
     case color(ColorSettings)
     case text(TextSettings)
+    /// Drawn by a filter file that declares `@source`
+    case pattern(PatternSettings)
 
     public var label: String {
         switch self {
@@ -83,6 +85,7 @@ public enum SourceKind: Codable, Equatable, Sendable {
         case .image: "画像"
         case .color: "単色"
         case .text: "文字"
+        case .pattern: "模様"
         }
     }
 
@@ -92,6 +95,7 @@ public enum SourceKind: Codable, Equatable, Sendable {
         case .image: "photo"
         case .color: "paintpalette"
         case .text: "textformat"
+        case .pattern: "swirl.circle.righthalf.filled"
         }
     }
 }
@@ -149,6 +153,18 @@ public struct ColorSettings: Codable, Equatable, Sendable {
         self.alpha = alpha
         self.width = width
         self.height = height
+    }
+}
+
+public struct PatternSettings: Codable, Equatable, Sendable {
+    /// The file name, including the extension
+    public var file: String
+    /// The values that were changed, as in `FilterInstance`
+    public var values: [String: Double]
+
+    public init(file: String, values: [String: Double] = [:]) {
+        self.file = file
+        self.values = values
     }
 }
 
@@ -217,6 +233,14 @@ public struct SceneItem: Codable, Equatable, Identifiable, Sendable {
     public var crop: Crop {
         get { cropping ?? Crop() }
         set { cropping = newValue == Crop() ? nil : newValue }
+    }
+
+    /// Optional for the same reason
+    private var linkedValues: [String: UUID]?
+    /// The number nodes connected to the parameters of a pattern, by `@param` name
+    var valueInputs: [String: UUID] {
+        get { linkedValues ?? [:] }
+        set { linkedValues = newValue.isEmpty ? nil : newValue }
     }
 
     public init(sourceID: UUID) { self.sourceID = sourceID }

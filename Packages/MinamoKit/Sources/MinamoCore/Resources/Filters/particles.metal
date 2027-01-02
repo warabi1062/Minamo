@@ -1,8 +1,5 @@
 // @name "光の粒"
 // @about "ぼけた丸い光が漂う。雪や花びらのようにもできる"
-// @category "背景"
-//
-// Applied to a cutout, it spreads behind the image. Turn off overlaying the original to get only the pattern.
 //
 // Snow and petals:
 //   Snow: set `fall` to 0.5, `soft` to 0.8, a smaller size, and white.
@@ -10,7 +7,7 @@
 // How it works:
 //   Divides the canvas into cells with one particle each. Three layers of different sizes and speeds give it depth.
 
-// @behind
+// @source
 // @param opacity "濃さ"       0.0  1.0 0.8
 // @param size    "大きさ"     0.1  1.0 0.5
 // @param amount  "多さ"       0.0  1.0 0.6

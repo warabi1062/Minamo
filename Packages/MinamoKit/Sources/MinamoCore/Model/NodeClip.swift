@@ -15,7 +15,7 @@ extension Document {
         let nodes = currentScene.graph.nodes.filter { ids.contains($0.id) && $0.kind != .output }
         guard !nodes.isEmpty else { return nil }
         let sourceIDs = Set(nodes.compactMap { $0.item?.sourceID }), filterIDs = Set(nodes.compactMap(\.effect?.filterID))
-        let values = Set(nodes.compactMap(\.effect).flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
+        let values = Set(nodes.flatMap(\.valueInputs.values)).subtracting(nodes.map(\.id))
         return NodeClip(
             nodes: nodes, sources: sources.filter { sourceIDs.contains($0.id) }, filters: filters.filter { filterIDs.contains($0.id) },
             values: Dictionary(uniqueKeysWithValues: values.compactMap { id in currentScene.graph[id]?.number.map { (id, $0) } }))
@@ -41,6 +41,10 @@ extension Document {
             node.effects = original.effects.compactMap(control)
             // Don't leave a node on after it is cut off from its cycle
             if original.switchInput != nil, node.switchInput == nil { node.isSwitchedOn = false }
+            let inputs = original.valueInputs
+            node.valueInputs = inputs.compactMapValues(control)
+            /// The numbers of parameters that were cut off from their number nodes
+            let kept = inputs.filter { node.valueInputs[$0.key] == nil }.compactMapValues { clip.values[$0] }
             switch node.kind {
             case .source(var item):
                 item.id = node.id
@@ -49,19 +53,19 @@ extension Document {
                     guard var source = clip.sources.first(where: { $0.id == item.sourceID }) else { continue }
                     source.id = UUID()
                     source.name = uniqueSourceName(source.name)
+                    if case .pattern(var settings) = source.kind {
+                        settings.values.merge(kept) { $1 }
+                        source.kind = .pattern(settings)
+                    }
                     sources.append(source)
                     item.sourceID = source.id
                 }
                 node.kind = .source(item)
             case .effect(var effect):
-                let inputs = effect.valueInputs
-                effect.valueInputs = inputs.compactMapValues(control)
                 if !linked || filter(effect.filterID) == nil {
                     guard var filter = clip.filters.first(where: { $0.id == effect.filterID }) else { continue }
                     filter.id = UUID()
-                    for (name, id) in inputs where effect.valueInputs[name] == nil {
-                        if let value = clip.values[id] { filter.values[name] = value }
-                    }
+                    filter.values.merge(kept) { $1 }
                     filters.append(filter)
                     effect.filterID = filter.id
                 }

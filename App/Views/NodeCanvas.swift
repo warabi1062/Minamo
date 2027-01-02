@@ -33,7 +33,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case detach(start: CGPoint, clicked: UUID)
         case link
         case reorder(UUID, index: Int)
-        case parameter(FilterDefinition.Parameter, filter: UUID, start: CGPoint, value: Double)
+        case parameter(FilterDefinition.Parameter, node: UUID, start: CGPoint, value: Double)
         case value(UUID, start: CGPoint, value: Double)
         case cycle(UUID, CycleSettings.Field, start: CGPoint, value: Double)
     }
@@ -118,7 +118,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
                 case .original: return .original(layout.node.id)
                 case .addEffect: return .addEffect(layout.node.id, frame)
                 case .effect(let index, _): return .entry(InputSocket(node: layout.node.id, effect: index), index: index)
-                case .parameter(let parameter) where layout.node.effect?.valueInputs[parameter.name] == nil:
+                case .parameter(let parameter) where layout.node.valueInputs[parameter.name] == nil:
                     return .parameter(layout.node.id, parameter, frame)
                 case .value: return layout.node.value.map { .value(layout.node.id, $0, frame) }
                 case .range(_, let minimum, let maximum):
@@ -215,12 +215,14 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             showMessage(text, at: state.toView(frame))
         case .parameter(let id, let parameter, let frame):
             studio.selectedNodeIDs = [id]
-            guard let filter = graph[id]?.effect.flatMap({ studio.document.filter($0.filterID) }) else { return }
+            guard let value = graph[id].map({ parameter.value(in: studio.document.values(of: $0)) }) else { return }
             if event.clickCount == 2 {
-                editValue(parameter, filter: filter, frame: state.toView(frame))
+                editNumber(value, label: "\(parameter.label) の値", frame: state.toView(frame)) { [studio] in
+                    studio.document.setValue(min(max($0, parameter.minimum), parameter.maximum), of: parameter.name, at: id)
+                }
                 return
             }
-            drag = .parameter(parameter, filter: filter.id, start: view, value: parameter.value(in: filter.values))
+            drag = .parameter(parameter, node: id, start: view, value: value)
         case .value(let id, let value, let frame):
             studio.selectedNodeIDs = [id]
             if event.clickCount == 2 {
@@ -312,11 +314,9 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             studio.document.updateGraph { $0.moveInput(of: id, from: old, to: index) }
             drag = .reorder(id, index: index)
             state.movingInput = graph[id]?.isStack == true ? InputSocket(node: id, effect: index) : InputSocket(node: id, index: index)
-        case .parameter(let parameter, let filter, let start, let value):
+        case .parameter(let parameter, let node, let start, let value):
             let new = value + change(from: start, to: view, span: parameter.maximum - parameter.minimum, event)
-            studio.document.updateFilter(filter) {
-                $0.values[parameter.name] = min(max(new, parameter.minimum), parameter.maximum)
-            }
+            studio.document.setValue(min(max(new, parameter.minimum), parameter.maximum), of: parameter.name, at: node)
         case .value(let id, let start, let value):
             let new = value + change(from: start, to: view, span: studio.valueSpan(id), event)
             // Snap to the digits shown on screen
@@ -522,14 +522,6 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         popover.show(relativeTo: frame, of: self, preferredEdge: .maxY)
     }
 
-    private func editValue(_ parameter: FilterDefinition.Parameter, filter: FilterInstance, frame: CGRect) {
-        editNumber(parameter.value(in: filter.values), label: "\(parameter.label) の値", frame: frame) { [studio] value in
-            studio.document.updateFilter(filter.id) {
-                $0.values[parameter.name] = min(max(value, parameter.minimum), parameter.maximum)
-            }
-        }
-    }
-
     private func editNumber(_ value: Double, label: String, frame: CGRect, onCommit: @escaping (Double) -> Void) {
         let text = value.formatted(.number.precision(.fractionLength(0...3)).grouping(.never))
         edit(text, label: label, frame: frame, isNumber: true) { text in
@@ -662,7 +654,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
 
     /// What can be applied at the end of a stack node.
     private func effectEntries(_ stack: UUID) -> [AddEntry] {
-        studio.filterEntries.map { entry in
+        studio.effectEntries.map { entry in
             AddEntry(.filter(entry)) { [studio] in studio.applyFilter(entry.id, after: stack) }
         }
     }
@@ -688,7 +680,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             entries.append(AddEntry(.switchCycle) { [studio] in studio.addSwitchCycle(at: place, to: socket) })
         }
         if let socket, socket.signal == .effect {
-            return studio.filterEntries.map { entry in
+            return studio.effectEntries.map { entry in
                 AddEntry(.filter(entry)) { [studio] in
                     let id = studio.addNode(.filter(file: entry.id), at: place)
                     studio.document.updateGraph { $0.connect(id, to: socket) }
@@ -697,7 +689,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         }
         if let socket, socket.signal != .image { return entries }
         if let previous {
-            entries += studio.filterEntries.map { entry in
+            entries += studio.effectEntries.map { entry in
                 AddEntry(.filter(entry)) { [studio] in studio.insertNode(.filter(file: entry.id), after: previous) }
             }
             return entries + [
@@ -710,7 +702,8 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             for entry in studio.filterEntries {
                 for parameter in entry.definition?.parameters ?? [] {
                     entries.append(AddEntry(.filter(entry, parameter: parameter)) { [studio] in
-                        let id = studio.addNode(.filter(file: entry.id), at: place)
+                        let id = entry.isPattern ? studio.addSource(.pattern(file: entry.id), at: place) : studio.addNode(.filter(file: entry.id), at: place)
+                        guard let id else { return }
                         studio.document.updateGraph { $0.connect(from, to: InputSocket(node: id, parameter: parameter.name)) }
                     })
                 }
@@ -750,9 +743,10 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             addSource(.image, .image)
             addSource(.text, .text)
             addSource(.color, .color)
+            for entry in studio.patternEntries { addSource(.filter(entry), .pattern(file: entry.id)) }
             for source in studio.sourcesInOtherScenes { addSource(.source(source), .existing(source.id)) }
         }
-        for entry in studio.filterEntries { addNode(.filter(entry), .filter(file: entry.id)) }
+        for entry in studio.effectEntries { addNode(.filter(entry), .filter(file: entry.id)) }
         addNode(.stack, .stack)
         addNode(.merge, .merge)
         return entries
@@ -810,8 +804,7 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         case .parameter(let node, let parameter, _):
             id = node
             add("「\(parameter.label)」を初期値に戻す") { [studio] in
-                guard let filter = studio.document.currentScene.graph[node]?.effect?.filterID else { return }
-                studio.document.updateFilter(filter) { $0.values[parameter.name] = nil }
+                studio.document.setValue(nil, of: parameter.name, at: node)
             }
             menu.addItem(.separator())
         }
@@ -826,6 +819,14 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
             menu.insertItem(.separator(), at: 1)
         }
         if let effect = node.effect { addEffectItems(effect, of: id, to: menu) }
+        if let entry = studio.document.file(of: node).flatMap(studio.filterEntry) {
+            if entry.isBuiltIn {
+                add("コピーを作って編集…") { [studio] in studio.copyFilterForEditing(entry) }
+            } else {
+                add("ファイルを開く…") { [studio] in studio.openFilter(entry) }
+            }
+            menu.addItem(.separator())
+        }
         if node.kind == .output || graph.isOnImagePath(id) {
             menu.addItem(insertItem(node.kind == .output ? "この前に挟む" : "この後に挟む", addEntries(at: point, after: id)))
             menu.addItem(.separator())
@@ -860,14 +861,6 @@ final class NodeCanvasView: NSView, NSMenuItemValidation {
         if studio.document.users(ofFilter: effect.filterID) > 1 {
             add("設定の共有を解除") { [studio] in studio.document.makeFilterIndependent(node) }
         }
-        if let entry = studio.document.filter(effect.filterID).flatMap({ studio.filterEntry($0.file) }) {
-            if entry.isBuiltIn {
-                add("コピーを作って編集…") { [studio] in studio.copyFilterForEditing(entry) }
-            } else {
-                add("ファイルを開く…") { [studio] in studio.openFilter(entry) }
-            }
-        }
-        menu.addItem(.separator())
     }
 }
 

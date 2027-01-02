@@ -119,9 +119,9 @@ struct CycleTests {
         read.repair()
         #expect(read == document)
 
-        let graph = document.currentScene.graph, effect = graph[filter.effect]!.effect!, instance = document.filter(filter.filterID)!
-        #expect(graph.values(of: instance, at: effect) == ["strength": 0.4, "blur": 0.4])
-        #expect(graph.values(of: instance, at: effect, cycles: [cycle.id: CycleReading(value: 0.7, remaining: 0, isActive: true)]) == ["strength": 0.7, "blur": 0.7])
+        let graph = document.currentScene.graph, effect = graph[filter.effect]!, saved = document.values(of: effect)
+        #expect(graph.values(saved, at: effect) == ["strength": 0.4, "blur": 0.4])
+        #expect(graph.values(saved, at: effect, cycles: [cycle.id: CycleReading(value: 0.7, remaining: 0, isActive: true)]) == ["strength": 0.7, "blur": 0.7])
         #expect(!graph.canConnect(cycle.id, to: InputSocket(node: filter.id, index: 0)))
 
         // Even when left behind in another scene, the middle of the range is carried over

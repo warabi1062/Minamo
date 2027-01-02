@@ -146,9 +146,10 @@ struct FilterLibraryTests {
             "発光", "リムライト", "光の筋", "きらめき", "オーラ",
             "2色刷り", "網点", "ドット絵", "VHS", "ホログラム", "文字アート", "鉛筆画", "サーモグラフィ",
             "万華鏡", "ミラー", "タイル", "ズームブラー", "渦", "ディゾルブ", "帯ずらし",
-            "プラズマ", "集中線", "トンネル", "光の粒",
+            "集中線",
+            "プラズマ", "トンネル", "光の粒", "三角形", "六角形", "立方体", "青海波", "麻の葉", "回る輪", "重なる多角形", "重なる同心円", "流れる線", "水玉",
         ])
-        #expect(Set(library.entries.map { $0.definition?.category }) == Set(FilterLibrary.categories))
+        #expect(Set(library.entries.filter { !$0.isPattern }.map { $0.definition?.category }) == Set(FilterLibrary.categories))
         for entry in library.entries {
             #expect(entry.error == nil, "\(entry.name)")
             #expect(entry.definition?.parameters.isEmpty == false)

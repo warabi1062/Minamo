@@ -9,12 +9,21 @@ struct FilterGallery: View {
     @State private var query = ""
     @State private var showsOriginal = false
 
-    private var sections: [(category: String?, entries: [FilterLibrary.Entry])] {
+    private struct Section: Identifiable {
+        let title: String
+        let entries: [FilterLibrary.Entry]
+        var id: String { title }
+    }
+
+    /// Patterns first, and then the filters by category
+    private var sections: [Section] {
         let matches = entries.filter {
-            SearchText.matches(query, in: [$0.name, $0.id, $0.definition?.category ?? "", $0.definition?.about ?? ""])
+            SearchText.matches(query, in: [$0.name, $0.id, $0.definition?.category ?? "", $0.definition?.about ?? "", $0.isPattern ? "模様" : ""])
         }
-        let groups = Dictionary(grouping: matches) { $0.definition?.category }
-        return FilterLibrary.orderedCategories(Array(groups.keys)).map { ($0, groups[$0] ?? []) }
+        let patterns = matches.filter(\.isPattern)
+        let groups = Dictionary(grouping: matches.filter { !$0.isPattern }) { $0.definition?.category }
+        return (patterns.isEmpty ? [] : [Section(title: "模様（ソース）", entries: patterns)])
+            + FilterLibrary.orderedCategories(Array(groups.keys)).map { Section(title: "フィルター › \($0 ?? "その他")", entries: groups[$0] ?? []) }
     }
 
     var body: some View {
@@ -31,11 +40,11 @@ struct FilterGallery: View {
             ScrollView {
                 // Lazy, so that only the filters on screen are drawn
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
-                    ForEach(sections, id: \.category) { section in
-                        Section {
+                    ForEach(sections) { section in
+                        SwiftUI.Section {
                             ForEach(section.entries) { FilterTile(engine: engine, entry: $0, showsOriginal: showsOriginal) }
                         } header: {
-                            Text(section.category ?? "その他").font(.title3.bold())
+                            Text(section.title).font(.title3.bold())
                         }
                     }
                 }
@@ -65,7 +74,7 @@ private struct FilterTile: View {
                     if entry.definition == nil {
                         Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.secondary)
                     } else if let sampler {
-                        FilterSampleView(sampler: sampler, shows: showsOriginal ? \.original : \.filtered)
+                        FilterSampleView(sampler: sampler, shows: showsOriginal && !entry.isPattern ? \.original : \.filtered)
                     }
                 }
                 .clipShape(.rect(cornerRadius: 6))

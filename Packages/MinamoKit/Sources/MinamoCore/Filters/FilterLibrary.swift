@@ -18,6 +18,9 @@ public final class FilterLibrary: @unchecked Sendable {
 
         /// The name to show. The file name if there is no `@name`
         public var name: String { definition?.name ?? (id as NSString).deletingPathExtension }
+
+        /// Whether it is used as a source instead of an effect
+        public var isPattern: Bool { definition?.isSource ?? false }
     }
 
     public static let fileExtension = "metal"
