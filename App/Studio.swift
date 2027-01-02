@@ -140,9 +140,19 @@ final class Studio {
     func endDrag() { editGrouping.end() }
 
     /// Makes a run of changes in the color panel undoable in one step.
-    func setColor(_ color: ColorSettings, ofSource id: UUID) {
+    func setColor(red: Double, green: Double, blue: Double, alpha: Double, ofSource id: UUID) {
         editGrouping.begin(continuing: id, at: ProcessInfo.processInfo.systemUptime)
-        document.updateSource(id) { $0.kind = .color(color) }
+        document.updateSource(id) { source in
+            switch source.kind {
+            case .color(var settings):
+                (settings.red, settings.green, settings.blue, settings.alpha) = (red, green, blue, alpha)
+                source.kind = .color(settings)
+            case .text(var settings):
+                (settings.red, settings.green, settings.blue, settings.alpha) = (red, green, blue, alpha)
+                source.kind = .text(settings)
+            case .syphon, .image: break
+            }
+        }
         editGrouping.end()
     }
 
@@ -265,7 +275,7 @@ final class Studio {
 
     /// A kind of source to add
     enum NewSource {
-        case syphon, image, color
+        case syphon, image, text, color
         /// A source already used in another scene
         case existing(UUID)
     }
@@ -291,6 +301,10 @@ final class Studio {
         case .color:
             let color = ColorSettings(red: 0.16, green: 0.32, blue: 0.4)
             item = document.addSource(name: "単色", kind: .color(color), at: point, to: socket)
+        case .text:
+            let text = TextSettings("テキスト")
+            item = document.addSource(
+                name: "文字", kind: .text(text), placement: PlacementEditing.initial(for: text), at: point, to: socket)
         case .image:
             guard let url = chooseImage() else { return nil }
             item = document.addSource(

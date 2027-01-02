@@ -53,6 +53,7 @@ struct AddEntry: Identifiable {
             title: "Syphon", section: .source, symbol: "antenna.radiowaves.left.and.right", keyword: "syphon",
             about: "Syphonで映像を送っているアプリの画面を映す")
         static let image = Content(title: "画像…", section: .source, symbol: "photo", keyword: "image", about: "画像のファイルを映す")
+        static let text = Content(title: "文字", section: .source, symbol: "textformat", keyword: "text title", about: "文字を映す。フォント・大きさ・色を変えられる")
         static let color = Content(title: "単色", section: .source, symbol: "paintpalette", keyword: "color", about: "1色で塗りつぶす。背景に使う")
         static let merge = Content(
             title: "レイヤー合成", section: .merge, symbol: "square.3.layers.3d", keyword: "merge",

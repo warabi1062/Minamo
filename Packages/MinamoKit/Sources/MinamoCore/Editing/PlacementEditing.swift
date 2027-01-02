@@ -160,6 +160,11 @@ public enum PlacementEditing {
         return placement
     }
 
+    /// The initial placement of a text source: the center of the canvas.
+    public static func initial(for text: TextSettings) -> Placement {
+        TextProvider.size(of: text).map { center(Placement(), size: $0) } ?? Placement()
+    }
+
     /// Moves to the center without resizing.
     public static func center(_ placement: Placement, size: CGSize) -> Placement {
         centered(size, scaleX: placement.scaleX, scaleY: placement.scaleY)

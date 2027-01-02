@@ -12,7 +12,7 @@ source → effects → merge → effects → final output → virtual camera
 
 | Node | Japanese | What it does |
 |---|---|---|
-| Source | ソース | Video from a Syphon app, an image, or a solid color |
+| Source | ソース | Video from a Syphon app, an image, text, or a solid color |
 | Effect | エフェクト | One filter with its settings |
 | Stack | エフェクト合成 | Applies the connected effects to one video, from the top down |
 | Merge | レイヤー合成 | Layers several videos. Higher inputs are in front |
@@ -72,6 +72,17 @@ An effect is used in one of two ways. Put it directly into a video link, or conn
 | Command + C, X, V | Copy, cut and paste, also between scenes |
 | X or Delete | Delete. The two sides reconnect |
 | Command + Z | Undo |
+
+### Text
+
+Add a 文字 source, then click its rows to change the text, font, size and color. Option + Return starts a new line while typing. The text stays centered where it is as its size changes.
+
+To make it turn in 3D, connect these two effects after it, in this order:
+
+1. 3D化 gives it a thickness (厚み) and rounded edges (丸み)
+2. 回転 turns it and draws its sides. It turns around the vertical axis at first. 軸の向き at 90 makes the axis horizontal, and 軸を奥へ倒す at 90 points it at you
+
+They work on any source with a transparent background. Put them before a merge, because merging makes everything flat again.
 
 ### Getting around
 

@@ -270,6 +270,72 @@ struct RenderTests {
         #expect(empty[100, 150] == blue)
     }
 
+    /// A red square turned sideways, 200 pixels wide with its center at (500, 500)
+    private func turned(_ filters: [String], values: [String: Double], radius: Double = 0) throws -> Image {
+        let engine = try engine()
+        var document = Document()
+        var last = document.addSource(name: "a", kind: color(1, 0, 0, width: 200, height: 200), placement: Placement(x: 400, y: 400)).id
+        for file in filters {
+            let filter = document.addFilter(file, after: last)
+            document.updateFilter(filter.filterID) { $0.values = file == "rotate.metal" ? values.merging(["speed": 0]) { a, _ in a } : ["thickness": 100, "radius": radius] }
+            last = filter.id
+        }
+        return try draw(engine, document)
+    }
+
+    @Test func rotationShowsTheSideOnlyOfImagesWithAThickness() throws {
+        let black = Pixel(r: 0, g: 0, b: 0), red = Pixel(r: 255, g: 0, b: 0)
+        let front = try turned(["rotate.metal"], values: [:])
+        #expect(front[500, 500] == red && front[405, 405] == red && front[395, 500] == black)
+        // Edge on, a thin card almost disappears, but a solid object shows its side, 100 pixels wide and darker
+        let card = try turned(["rotate.metal"], values: ["angle": 90])
+        #expect(card[480, 500] == black && card[520, 500] == black)
+        let solid = try turned(["extrude.metal", "rotate.metal"], values: ["angle": 90])
+        for x in [460, 500, 540] { #expect(solid[x, 500].r > 50 && solid[x, 500].r < 250 && solid[x, 500].g == 0, "\(solid[x, 500])") }
+        #expect(solid[430, 500] == black && solid[570, 500] == black)
+        // Rounded edges cut off the corners of the side
+        let rounded = try turned(["extrude.metal", "rotate.metal"], values: ["angle": 90], radius: 50)
+        #expect(solid[448, 391] != black && rounded[448, 391] == black && rounded[500, 500] != black)
+        // Other filters in between keep the thickness
+        #expect(try turned(["extrude.metal", "hue.metal", "rotate.metal"], values: ["angle": 90])[540, 500] != black)
+    }
+
+    @Test func rotationAxisCanBeChanged() throws {
+        let black = Pixel(r: 0, g: 0, b: 0)
+        // Turned by 60 degrees, the image gets narrower across the axis and keeps its length along it
+        let y = try turned(["rotate.metal"], values: ["angle": 60]), x = try turned(["rotate.metal"], values: ["angle": 60, "axis": 90])
+        #expect(y[500, 410] != black && y[420, 500] == black)
+        #expect(x[410, 500] != black && x[500, 420] == black)
+        // Around the line of sight, the corners move to the left and right, outside the original image
+        let z = try turned(["rotate.metal"], values: ["angle": 45, "tilt": 90])
+        #expect(z[370, 500] != black && z[410, 410] == black)
+    }
+
+    @Test func drawsTextAndKeepsItsCenterWhenItChanges() throws {
+        let engine = try engine()
+        var document = Document()
+        let text = TextSettings("I", size: 300, red: 0, green: 1, blue: 0)
+        let item = document.addSource(name: "t", kind: .text(text), placement: PlacementEditing.initial(for: text))
+        let image = try draw(engine, document)
+        #expect(image[960, 540] == Pixel(r: 0, g: 255, b: 0) && image[700, 540] == Pixel(r: 0, g: 0, b: 0))
+
+        document.updateText(item.sourceID) { $0.text = "IIIIIII" }
+        let size = try #require(TextProvider.size(of: TextSettings("IIIIIII", size: 300)))
+        let center = document.currentScene.items[0].placement.frame(for: size)
+        #expect(abs(center.midX - 960) < 1 && abs(center.midY - 540) < 1)
+        #expect(try draw(engine, document)[960, 540] == Pixel(r: 0, g: 255, b: 0))
+
+        #expect(TextProvider.size(of: TextSettings(" \n")) == nil)
+        let long = try #require(TextProvider.size(of: TextSettings(String(repeating: "あ", count: 500), size: 1000)))
+        #expect(long.width <= 4096 && long.width > 3900)
+        #expect(try JSONDecoder().decode(Document.self, from: JSONEncoder().encode(document)) == document)
+    }
+
+    @Test(arguments: ["depth", "round"]) func inputsNamedLikeNewValuesStillWork(_ name: String) throws {
+        let engine = try engine(filters: ["own.metal": "// @input \(name) \"a\"\nfloat4 filter(float2 uv, Input in) { return in.\(name)(uv); }"])
+        #expect(engine.filters.entries.first { $0.id == "own.metal" }?.error == nil)
+    }
+
     @Test func chromaKeyRemovesOnlyGreen() throws {
         let engine = try engine()
         func center(_ r: Double, _ g: Double, _ b: Double) throws -> Pixel {

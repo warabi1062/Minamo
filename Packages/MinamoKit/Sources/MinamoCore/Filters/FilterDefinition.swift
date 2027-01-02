@@ -41,9 +41,9 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public static let maximumInputs = 4
 
-    public enum Padding: Equatable, Sendable {
+    public enum Pixels: Equatable, Sendable {
         case pixels(Double)
-        /// Extends by the value of the given `@param`
+        /// The value of the given `@param`
         case parameter(String)
     }
 
@@ -60,15 +60,44 @@ public struct FilterDefinition: Equatable, Sendable {
     public var sampleValues: [String: Double] = [:]
     public var parameters: [Parameter] = []
     public var inputs: [Input] = []
-    public var padding: Padding = .pixels(0)
+    public var padding: Pixels = .pixels(0)
+    /// Extends enough for the image to turn in any direction
+    public var fitsTurns = false
+    /// An upper limit for images that turn
+    public static let maximumTurnPadding = 1024
     /// Reads what the filter itself drew one frame ago
     public var usesPrevious = false
     /// Returns only what goes behind the original. Each node can choose whether to overlay the original
     public var drawsBehind = false
 
+    /// How thick the image is after this filter. nil leaves the thickness as it was
+    public var depth: Pixels?
+    /// The radius of the rounded edges of an image with a thickness. nil leaves it as it was
+    public var round: Pixels?
+
     public init() {}
 
-    public func paddingPixels(values: [String: Double]) -> Int {
+    /// The thickness in pixels. nil leaves it as it was
+    public func depthPixels(values: [String: Double]) -> Double? { pixels(depth, values: values) }
+
+    /// The radius of the edges in pixels. nil leaves it as it was
+    public func roundPixels(values: [String: Double]) -> Double? { pixels(round, values: values) }
+
+    private func pixels(_ amount: Pixels?, values: [String: Double]) -> Double? {
+        switch amount {
+        case .pixels(let pixels): pixels
+        case .parameter(let name): max(parameters.first { $0.name == name }?.value(in: values) ?? 0, 0)
+        case nil: nil
+        }
+    }
+
+    /// - Parameter size: The size of the image the filter applies to
+    public func paddingPixels(values: [String: Double], size: CGSize) -> Int {
+        if fitsTurns {
+            // A little more than the diagonal, because perspective enlarges the near side
+            let length = hypot(size.width, size.height) * 1.25
+            return min(Int(((length - min(size.width, size.height)) / 2).rounded(.up)), Self.maximumTurnPadding)
+        }
         let raw: Double
         switch padding {
         case .pixels(let pixels): raw = pixels
@@ -86,7 +115,7 @@ public struct FilterDefinition: Equatable, Sendable {
 
     public static func parse(_ text: String) throws -> FilterDefinition {
         var definition = FilterDefinition()
-        var paddingLine = 0, previousInputLine = 0, behindLine = 0, sampleLines: [String: Int] = [:]
+        var paddingLine = 0, previousInputLine = 0, behindLine = 0, depthLine = 0, roundLine = 0, sampleLines: [String: Int] = [:]
         for (index, rawLine) in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let line = index + 1
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,20 +174,28 @@ public struct FilterDefinition: Equatable, Sendable {
                 definition.drawsBehind = true
                 behindLine = line
             } else if let rest = directive("@padding", in: body) {
-                let word = rest.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
-                if let pixels = Double(word), pixels.isFinite, pixels >= 0 {
-                    definition.padding = .pixels(pixels)
-                } else if isIdentifier(word) {
-                    definition.padding = .parameter(word)
-                } else {
-                    throw ParseError(line: line, message: "@padding には、0以上の数か @param の名前を書いてください")
-                }
+                definition.padding = try parsePixels(rest, of: "@padding", line: line)
                 paddingLine = line
+            } else if let rest = directive("@depth", in: body) {
+                definition.depth = try parsePixels(rest, of: "@depth", line: line)
+                depthLine = line
+            } else if let rest = directive("@round", in: body) {
+                definition.round = try parsePixels(rest, of: "@round", line: line)
+                roundLine = line
             }
+        }
+        if definition.padding == .parameter("diagonal"), !definition.parameters.contains(where: { $0.name == "diagonal" }) {
+            definition.padding = .pixels(0)
+            definition.fitsTurns = true
         }
         if case .parameter(let name) = definition.padding,
            !definition.parameters.contains(where: { $0.name == name }) {
             throw ParseError(line: paddingLine, message: "@padding の \(name) に当たる @param がありません")
+        }
+        for (directive, amount, line) in [("@depth", definition.depth, depthLine), ("@round", definition.round, roundLine)] {
+            if case .parameter(let name) = amount, !definition.parameters.contains(where: { $0.name == name }) {
+                throw ParseError(line: line, message: "\(directive) の \(name) に当たる @param がありません")
+            }
         }
         for (name, line) in sampleLines.sorted(by: { $0.value < $1.value }) where !definition.parameters.contains(where: { $0.name == name }) {
             throw ParseError(line: line, message: "@sample の \(name) に当たる @param がありません")
@@ -192,6 +229,16 @@ public struct FilterDefinition: Equatable, Sendable {
         let rest = body.dropFirst(name.count)
         guard rest.isEmpty || rest.first!.isWhitespace else { return nil }
         return rest.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A number of pixels, or the name of a parameter
+    private static func parsePixels(_ text: String, of directive: String, line: Int) throws -> Pixels {
+        let word = text.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
+        if let pixels = Double(word), pixels.isFinite, pixels >= 0 { return .pixels(pixels) }
+        guard isIdentifier(word) else {
+            throw ParseError(line: line, message: "\(directive) には、0以上の数か @param の名前を書いてください")
+        }
+        return .parameter(word)
     }
 
     private static func parseParameter(_ text: String, line: Int) throws -> Parameter {

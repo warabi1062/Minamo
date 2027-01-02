@@ -35,6 +35,8 @@ float4 filter(float2 uv, Input in) {
 | `in.source(uv)` | The color at that position. Transparent outside the image |
 | `in.size` | The size of the original image in pixels. `offset / in.size` converts pixels to `uv` |
 | `in.time` | Elapsed time in seconds |
+| `in.depth` | How thick the image is, in pixels. 0 unless an earlier filter gave it a thickness |
+| `in.round` | The radius of its rounded edges, in pixels. 0 if they are sharp |
 
 Both `rgb` and `a` (opacity) are 0 to 1. `rgb` holds sRGB values, the same as in an image editor, and is not premultiplied by `a`. Return colors in the same form.
 
@@ -73,6 +75,8 @@ Filters normally draw only within the size of the original image. For outlines, 
 
 The name of a `@param` adds as much as its value. In the added area, `uv` is below 0 or above 1. The maximum is 256.
 
+`// @padding diagonal` adds enough for the image to turn in any direction, up to 1024.
+
 ## Drawing behind the image: `@behind`
 
 Use this to add something behind the original, such as a shadow. `filter` returns **only the addition**, and the app draws the original on top.
@@ -91,6 +95,22 @@ float4 filter(float2 uv, Input in) {
 - Fill the area hidden by the original too. Otherwise a hole shows when the addition is moved on its own
 - Can't be combined with `@previous`
 - Don't use it for filters that change the image itself
+
+## Thickness: `@depth`, `@round`
+
+An image is flat, but a filter can say how thick the object in it is. The filters after it read this as `in.depth`. The built-in 3D化 (extrude) and 回転 (rotate) work together this way.
+
+```metal
+// @depth 60
+// @depth thickness
+// @round 20
+```
+
+- The name of a `@param` uses its value
+- `@round` is the radius of the edges, read as `in.round`. It works the same way
+- Without `@depth`, the thickness passes through unchanged, so color filters can go in between
+- A filter that draws the thickness itself should have `@depth 0`, because its result is flat
+- Merging makes the image flat again
 
 ## More inputs: `@input`
 

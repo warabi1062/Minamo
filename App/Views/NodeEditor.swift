@@ -71,7 +71,8 @@ struct NodeEditor: View {
             .init(title: title, section: .file, symbol: symbol, keyword: "file", about: about)
         }
         return [
-            entry(.syphon) { studio.addSource(.syphon) }, entry(.image) { studio.addSource(.image) }, entry(.color) { studio.addSource(.color) },
+            entry(.syphon) { studio.addSource(.syphon) }, entry(.image) { studio.addSource(.image) }, entry(.text) { studio.addSource(.text) },
+            entry(.color) { studio.addSource(.color) },
         ]
             + studio.sourcesInOtherScenes.map { source in entry(.source(source)) { studio.addSource(.existing(source.id)) } }
             + studio.filterEntries.map { filter in entry(.filter(filter)) { studio.insertNode(.filter(file: filter.id)) } }
@@ -359,10 +360,23 @@ private struct NodeView: View {
                 Text(path.isEmpty ? "選んでください" : (path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
                 Image(systemName: "folder").font(.system(size: 9 * zoom)).foregroundStyle(.secondary)
             }
-        case .color(let color):
+        case .text(let text):
+            bar("文字") {
+                Text(text.isEmpty ? "入れてください" : text.split(whereSeparator: \.isNewline).joined(separator: " "))
+                    .lineLimit(1).truncationMode(.tail)
+                Image(systemName: "pencil").font(.system(size: 9 * zoom)).foregroundStyle(.secondary)
+            }
+        case .bold(let isOn):
+            bar("太字") {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13 * zoom)).foregroundStyle(isOn ? Color.accentColor : .secondary)
+            }
+        case .textSize(let size):
+            bar("大きさ") { Text(size.formatted(.number.precision(.fractionLength(0...1)).grouping(.never))).monospacedDigit() }
+        case .color(let red, let green, let blue, let alpha):
             bar("色") {
                 RoundedRectangle(cornerRadius: 3 * zoom)
-                    .fill(Color(.sRGB, red: color.red, green: color.green, blue: color.blue, opacity: color.alpha))
+                    .fill(Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha))
                     .overlay { RoundedRectangle(cornerRadius: 3 * zoom).strokeBorder(.primary.opacity(0.3), lineWidth: 1) }
                     .frame(width: 100 * zoom, height: 14 * zoom)
             }
